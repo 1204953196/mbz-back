@@ -6,12 +6,16 @@ from api.contracts.common import ContractModel, GradeResultDTO, QuestionDTO
 
 
 class AvailableVideo(ContractModel):
-    """可选视频。"""
+    """可选视频（02 文档 §6.4）。
+
+    D-14：videoId 是**字符串**（上游雪花 ID 2038618714734256130，超 JS 安全整数）。
+    D-15：durationSeconds 是**浮点秒**；durationMinutes = durationSeconds / 60，不取整。
+    """
 
     video_id: str
     title: str
-    duration_seconds: int = 0
-    duration_minutes: int = 0
+    duration_seconds: float = 0
+    duration_minutes: float = 0
     content_length: int = 0
     has_content: bool = False
     completed: bool = False
@@ -24,7 +28,7 @@ class AvailableVideosResponse(ContractModel):
 
 
 class VideoRef(ContractModel):
-    """练习引用的视频（仅 videoId）。"""
+    """练习引用的视频（仅 videoId，字符串）。"""
 
     video_id: str
 
@@ -41,6 +45,7 @@ class PracticeStartRequest(ContractModel):
     """发起自主练习。
 
     D-01：练习准入时长由前端校验（45–120 分钟），后端不重复校验。
+    D-14：courseId / videos[].videoId 均为外部透传字符串。
     """
 
     student_id: str
@@ -58,6 +63,17 @@ class ChapterExamRequest(ContractModel):
     course_id: str
     course_title: str | None = None
     videos: list[ChapterExamVideoRef] = []
+
+
+class PracticeAnswerDTO(GradeResultDTO):
+    """练习详情里的作答记录：判分结果 + 学生原始作答。
+
+    依据 02 文档 §6.4：GET /practice/{practiceId} 的 responses.answers[] 带
+    answer 字段（回顾页要展示学生当时怎么答的），而 /practice/submit 的
+    results[] 不带 answer —— 两者形状不同，不能共用同一个模型。
+    """
+
+    answer: object = None
 
 
 class PracticeStartResponse(ContractModel):
@@ -133,4 +149,4 @@ class PracticeDetailResponse(ContractModel):
     total_score: float | None = None
     full_score: float = 100
     questions: list[QuestionDTO] = []
-    answers: list[GradeResultDTO] = []
+    answers: list[PracticeAnswerDTO] = []

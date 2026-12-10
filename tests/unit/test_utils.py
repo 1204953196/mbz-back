@@ -16,7 +16,14 @@ from shared.common.util.date_util import (
     to_iso_utc,
     utcnow,
 )
-from shared.common.util.id_util import ID_PREFIXES, is_valid_id, new_id, new_practice_id
+from shared.common.util.id_util import (
+    ID_PREFIXES,
+    external_id,
+    is_external_id,
+    is_valid_id,
+    new_id,
+    new_practice_id,
+)
 from shared.common.util.json_util import safe_dumps, safe_loads, try_parse_json
 from shared.common.util.string_util import (
     contains_any,
@@ -55,10 +62,30 @@ def test_is_valid_id():
 
 
 def test_id_prefix_table_matches_contract():
-    """02 文档 §2 前缀表。"""
+    """02 文档 §2.2 自建 ID 前缀表（D-14：只有 8 个前缀是本系统生成的）。"""
     assert set(ID_PREFIXES) == {
-        "stu", "cou", "cha", "vid", "pr", "q", "ans", "msg", "conv", "lead", "doc", "chunk",
+        "pr", "q", "ans", "msg", "conv", "lead", "doc", "chunk",
     }
+
+
+def test_new_id_rejects_external_prefixes():
+    """D-14：外部透传 ID 不由本系统生成。"""
+    for prefix in ("stu", "cou", "cha", "vid"):
+        with pytest.raises(ValueError):
+            new_id(prefix)
+
+
+def test_external_id_keeps_snowflake_precision():
+    """D-14 JS 精度红线：19 位雪花 ID 必须字符串化，不能丢精度。"""
+    assert external_id(2038618714734256130) == "2038618714734256130"
+    assert external_id("2038618714734256130") == "2038618714734256130"
+    assert external_id(None) == ""
+
+
+def test_external_id_detection():
+    assert is_external_id("2038618714734256130")
+    assert is_external_id("1947866074820304898")
+    assert not is_external_id("pr_0123456789ab")
 
 
 # --- date_util ---

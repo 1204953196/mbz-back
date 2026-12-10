@@ -8,13 +8,14 @@ from decimal import Decimal
 from sqlalchemy import JSON, DateTime, Integer, Numeric, String
 from sqlalchemy.orm import Mapped, mapped_column
 
-from shared.infrastructure.db.base import Base, utcnow
+from shared.infrastructure.db.base import MYSQL_TABLE_ARGS, Base, utcnow
 
 
 class PracticeSession(Base):
     """练习 / 章节考试会话；totalScore 按 D-03 归一到百分制，fullScore 恒为 100。"""
 
     __tablename__ = "practice_sessions"
+    __table_args__ = MYSQL_TABLE_ARGS
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, comment="pr_xxx")
     student_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True, comment="学生")

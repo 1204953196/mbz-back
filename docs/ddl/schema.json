@@ -1,0 +1,1767 @@
+{
+  "tableCount": 13,
+  "tables": [
+    {
+      "name": "chapters",
+      "category": "同步缓存表",
+      "owner": "组长",
+      "purpose": "章节，整章 Markdown 是出题与答疑的主要上下文",
+      "columns": [
+        {
+          "name": "id",
+          "apiName": "chapterId",
+          "type": "VARCHAR(32)",
+          "nullable": false,
+          "primaryKey": true,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "外部透传：上游 chapterId"
+        },
+        {
+          "name": "course_id",
+          "apiName": "courseId",
+          "type": "VARCHAR(32)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": true,
+          "default": null,
+          "serverDefault": null,
+          "comment": "所属课程（外部透传，学情按课程聚合用）"
+        },
+        {
+          "name": "document_id",
+          "apiName": "documentId",
+          "type": "VARCHAR(36)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": true,
+          "default": null,
+          "serverDefault": null,
+          "comment": "所属文档"
+        },
+        {
+          "name": "title",
+          "apiName": "title",
+          "type": "VARCHAR(255)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "章节标题"
+        },
+        {
+          "name": "content_md",
+          "apiName": "contentMd",
+          "type": "LONGTEXT",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "整章 Markdown（保留标题与代码块）"
+        },
+        {
+          "name": "sort_order",
+          "apiName": "sortOrder",
+          "type": "INTEGER",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "0",
+          "serverDefault": "0",
+          "comment": "顺序"
+        },
+        {
+          "name": "created_at",
+          "apiName": "createdAt",
+          "type": "DATETIME",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "utcnow()",
+          "serverDefault": null,
+          "comment": "创建时间"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_chapters_course_id",
+          "columns": [
+            "course_id"
+          ],
+          "unique": false
+        },
+        {
+          "name": "ix_chapters_document_id",
+          "columns": [
+            "document_id"
+          ],
+          "unique": false
+        }
+      ]
+    },
+    {
+      "name": "courses",
+      "category": "同步缓存表",
+      "owner": "组长",
+      "purpose": "课程（同步缓存表），对外展示与练习归属",
+      "columns": [
+        {
+          "name": "id",
+          "apiName": "courseId",
+          "type": "VARCHAR(32)",
+          "nullable": false,
+          "primaryKey": true,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "外部透传：上游 courseId"
+        },
+        {
+          "name": "name",
+          "apiName": "courseName",
+          "type": "VARCHAR(255)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "课程名"
+        },
+        {
+          "name": "subject_id",
+          "apiName": "subjectId",
+          "type": "VARCHAR(36)",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": true,
+          "default": null,
+          "serverDefault": null,
+          "comment": "一级分类"
+        },
+        {
+          "name": "subject_name",
+          "apiName": "subjectName",
+          "type": "VARCHAR(255)",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "一级分类名"
+        },
+        {
+          "name": "sub_subject_id",
+          "apiName": "subSubjectId",
+          "type": "VARCHAR(36)",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": true,
+          "default": null,
+          "serverDefault": null,
+          "comment": "二级分类"
+        },
+        {
+          "name": "sub_subject_name",
+          "apiName": "subSubjectName",
+          "type": "VARCHAR(255)",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "二级分类名"
+        },
+        {
+          "name": "duration_minutes",
+          "apiName": "durationMinutes",
+          "type": "INTEGER",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "0",
+          "serverDefault": "0",
+          "comment": "时长（分钟）"
+        },
+        {
+          "name": "cover_url",
+          "apiName": "coverUrl",
+          "type": "VARCHAR(512)",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "封面"
+        },
+        {
+          "name": "intro",
+          "apiName": "intro",
+          "type": "TEXT",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "简介"
+        },
+        {
+          "name": "created_at",
+          "apiName": "createdAt",
+          "type": "DATETIME",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "utcnow()",
+          "serverDefault": null,
+          "comment": "创建时间"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_courses_sub_subject_id",
+          "columns": [
+            "sub_subject_id"
+          ],
+          "unique": false
+        },
+        {
+          "name": "ix_courses_subject_id",
+          "columns": [
+            "subject_id"
+          ],
+          "unique": false
+        }
+      ]
+    },
+    {
+      "name": "documents",
+      "category": "同步缓存表",
+      "owner": "组长",
+      "purpose": "课件文档（Markdown 源文件），章节的父级",
+      "columns": [
+        {
+          "name": "id",
+          "apiName": "documentId",
+          "type": "VARCHAR(36)",
+          "nullable": false,
+          "primaryKey": true,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "doc_xxx"
+        },
+        {
+          "name": "title",
+          "apiName": "title",
+          "type": "VARCHAR(255)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "文档标题"
+        },
+        {
+          "name": "source_path",
+          "apiName": "sourcePath",
+          "type": "VARCHAR(512)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "data/docs/xxx.md"
+        },
+        {
+          "name": "created_at",
+          "apiName": "createdAt",
+          "type": "DATETIME",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "utcnow()",
+          "serverDefault": null,
+          "comment": "创建时间"
+        }
+      ],
+      "indexes": []
+    },
+    {
+      "name": "leads",
+      "category": "业务表",
+      "owner": "组员2",
+      "purpose": "销售线索（留资），组员2 写入",
+      "columns": [
+        {
+          "name": "id",
+          "apiName": "leadId",
+          "type": "VARCHAR(36)",
+          "nullable": false,
+          "primaryKey": true,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "lead_xxx"
+        },
+        {
+          "name": "student_id",
+          "apiName": "studentId",
+          "type": "VARCHAR(36)",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": true,
+          "default": null,
+          "serverDefault": null,
+          "comment": "学生（游客为空）"
+        },
+        {
+          "name": "conversation_id",
+          "apiName": "conversationId",
+          "type": "VARCHAR(36)",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": true,
+          "default": null,
+          "serverDefault": null,
+          "comment": "关联会话"
+        },
+        {
+          "name": "phone",
+          "apiName": "phone",
+          "type": "VARCHAR(32)",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "联系电话"
+        },
+        {
+          "name": "wechat",
+          "apiName": "wechat",
+          "type": "VARCHAR(64)",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "微信"
+        },
+        {
+          "name": "intent_subject",
+          "apiName": "intentSubject",
+          "type": "VARCHAR(255)",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "意向方向"
+        },
+        {
+          "name": "intent_position",
+          "apiName": "intentPosition",
+          "type": "VARCHAR(255)",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "意向岗位"
+        },
+        {
+          "name": "channel",
+          "apiName": "channel",
+          "type": "VARCHAR(32)",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "leadChannel 枚举"
+        },
+        {
+          "name": "status",
+          "apiName": "status",
+          "type": "VARCHAR(32)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "new",
+          "serverDefault": "new",
+          "comment": "leadStatus 枚举"
+        },
+        {
+          "name": "remark",
+          "apiName": "remark",
+          "type": "TEXT",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "备注"
+        },
+        {
+          "name": "vip_reported",
+          "apiName": "vipReported",
+          "type": "BOOLEAN",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "False",
+          "serverDefault": "0",
+          "comment": "是否已挂接 VIP 报到"
+        },
+        {
+          "name": "created_at",
+          "apiName": "createdAt",
+          "type": "DATETIME",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "utcnow()",
+          "serverDefault": null,
+          "comment": "创建时间"
+        },
+        {
+          "name": "updated_at",
+          "apiName": "updatedAt",
+          "type": "DATETIME",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "utcnow()",
+          "serverDefault": null,
+          "comment": "更新时间"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_leads_conversation_id",
+          "columns": [
+            "conversation_id"
+          ],
+          "unique": false
+        },
+        {
+          "name": "ix_leads_student_id",
+          "columns": [
+            "student_id"
+          ],
+          "unique": false
+        }
+      ]
+    },
+    {
+      "name": "practice_answers",
+      "category": "业务表",
+      "owner": "组员1",
+      "purpose": "学生逐题作答与判分结果",
+      "columns": [
+        {
+          "name": "id",
+          "apiName": "answerId",
+          "type": "VARCHAR(36)",
+          "nullable": false,
+          "primaryKey": true,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "ans_xxx"
+        },
+        {
+          "name": "practice_id",
+          "apiName": "practiceId",
+          "type": "VARCHAR(36)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": true,
+          "default": null,
+          "serverDefault": null,
+          "comment": "所属练习"
+        },
+        {
+          "name": "question_id",
+          "apiName": "questionId",
+          "type": "VARCHAR(36)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": true,
+          "default": null,
+          "serverDefault": null,
+          "comment": "题目"
+        },
+        {
+          "name": "student_id",
+          "apiName": "studentId",
+          "type": "VARCHAR(36)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": true,
+          "default": null,
+          "serverDefault": null,
+          "comment": "学生"
+        },
+        {
+          "name": "answer_content",
+          "apiName": "answerContent",
+          "type": "JSON",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "学生作答"
+        },
+        {
+          "name": "is_correct",
+          "apiName": "isCorrect",
+          "type": "BOOLEAN",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "False",
+          "serverDefault": "0",
+          "comment": "是否正确"
+        },
+        {
+          "name": "score",
+          "apiName": "score",
+          "type": "NUMERIC(4, 2)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "0",
+          "serverDefault": "0",
+          "comment": "单题得分"
+        },
+        {
+          "name": "feedback",
+          "apiName": "feedback",
+          "type": "TEXT",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "批改反馈"
+        },
+        {
+          "name": "answered_at",
+          "apiName": "answeredAt",
+          "type": "DATETIME",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "utcnow()",
+          "serverDefault": null,
+          "comment": "作答时间"
+        },
+        {
+          "name": "created_at",
+          "apiName": "createdAt",
+          "type": "DATETIME",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "utcnow()",
+          "serverDefault": null,
+          "comment": "创建时间"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_practice_answers_practice_id",
+          "columns": [
+            "practice_id"
+          ],
+          "unique": false
+        },
+        {
+          "name": "ix_practice_answers_question_id",
+          "columns": [
+            "question_id"
+          ],
+          "unique": false
+        },
+        {
+          "name": "ix_practice_answers_student_id",
+          "columns": [
+            "student_id"
+          ],
+          "unique": false
+        }
+      ]
+    },
+    {
+      "name": "practice_questions",
+      "category": "业务表",
+      "owner": "组员1",
+      "purpose": "本次练习的题目（出题端口产物）",
+      "columns": [
+        {
+          "name": "id",
+          "apiName": "questionId",
+          "type": "VARCHAR(36)",
+          "nullable": false,
+          "primaryKey": true,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "q_xxx"
+        },
+        {
+          "name": "practice_id",
+          "apiName": "practiceId",
+          "type": "VARCHAR(36)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": true,
+          "default": null,
+          "serverDefault": null,
+          "comment": "所属练习"
+        },
+        {
+          "name": "video_id",
+          "apiName": "videoId",
+          "type": "VARCHAR(36)",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": true,
+          "default": null,
+          "serverDefault": null,
+          "comment": "来源视频"
+        },
+        {
+          "name": "question_type",
+          "apiName": "questionType",
+          "type": "VARCHAR(32)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "multi_choice/short_answer/code_fill/scenario"
+        },
+        {
+          "name": "content",
+          "apiName": "content",
+          "type": "JSON",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "题干/选项/代码/场景"
+        },
+        {
+          "name": "reference_answer",
+          "apiName": "referenceAnswer",
+          "type": "JSON",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "参考答案"
+        },
+        {
+          "name": "explanation",
+          "apiName": "explanation",
+          "type": "TEXT",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "解析"
+        },
+        {
+          "name": "status",
+          "apiName": "status",
+          "type": "VARCHAR(32)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "active",
+          "serverDefault": "active",
+          "comment": "questionStatus 枚举"
+        },
+        {
+          "name": "created_at",
+          "apiName": "createdAt",
+          "type": "DATETIME",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "utcnow()",
+          "serverDefault": null,
+          "comment": "创建时间"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_practice_questions_practice_id",
+          "columns": [
+            "practice_id"
+          ],
+          "unique": false
+        },
+        {
+          "name": "ix_practice_questions_video_id",
+          "columns": [
+            "video_id"
+          ],
+          "unique": false
+        }
+      ]
+    },
+    {
+      "name": "practice_sessions",
+      "category": "业务表",
+      "owner": "组员1",
+      "purpose": "练习 / 章节考试会话，承载总分与状态",
+      "columns": [
+        {
+          "name": "id",
+          "apiName": "practiceId",
+          "type": "VARCHAR(36)",
+          "nullable": false,
+          "primaryKey": true,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "pr_xxx"
+        },
+        {
+          "name": "student_id",
+          "apiName": "studentId",
+          "type": "VARCHAR(36)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": true,
+          "default": null,
+          "serverDefault": null,
+          "comment": "学生"
+        },
+        {
+          "name": "course_id",
+          "apiName": "courseId",
+          "type": "VARCHAR(36)",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": true,
+          "default": null,
+          "serverDefault": null,
+          "comment": "归属课程"
+        },
+        {
+          "name": "course_title",
+          "apiName": "courseTitle",
+          "type": "VARCHAR(255)",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "课程标题"
+        },
+        {
+          "name": "chapter_id",
+          "apiName": "chapterId",
+          "type": "VARCHAR(36)",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": true,
+          "default": null,
+          "serverDefault": null,
+          "comment": "章节（章节考试用）"
+        },
+        {
+          "name": "session_type",
+          "apiName": "sessionType",
+          "type": "VARCHAR(32)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "practice",
+          "serverDefault": "practice",
+          "comment": "sessionType 枚举"
+        },
+        {
+          "name": "video_ids",
+          "apiName": "videoIds",
+          "type": "JSON",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "本次选中视频列表"
+        },
+        {
+          "name": "question_count",
+          "apiName": "questionCount",
+          "type": "INTEGER",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "0",
+          "serverDefault": "0",
+          "comment": "题目总数"
+        },
+        {
+          "name": "correct_count",
+          "apiName": "correctCount",
+          "type": "INTEGER",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "0",
+          "serverDefault": "0",
+          "comment": "答对数"
+        },
+        {
+          "name": "total_score",
+          "apiName": "totalScore",
+          "type": "NUMERIC(5, 2)",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "百分制总分"
+        },
+        {
+          "name": "full_score",
+          "apiName": "fullScore",
+          "type": "NUMERIC(5, 2)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "100",
+          "serverDefault": "100",
+          "comment": "恒为 100"
+        },
+        {
+          "name": "started_at",
+          "apiName": "startedAt",
+          "type": "DATETIME",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "utcnow()",
+          "serverDefault": null,
+          "comment": "开始时间"
+        },
+        {
+          "name": "submitted_at",
+          "apiName": "submittedAt",
+          "type": "DATETIME",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "提交时间"
+        },
+        {
+          "name": "status",
+          "apiName": "status",
+          "type": "VARCHAR(32)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "in_progress",
+          "serverDefault": "in_progress",
+          "comment": "practiceStatus 枚举"
+        },
+        {
+          "name": "created_at",
+          "apiName": "createdAt",
+          "type": "DATETIME",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "utcnow()",
+          "serverDefault": null,
+          "comment": "创建时间"
+        },
+        {
+          "name": "updated_at",
+          "apiName": "updatedAt",
+          "type": "DATETIME",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "utcnow()",
+          "serverDefault": null,
+          "comment": "更新时间"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_practice_sessions_chapter_id",
+          "columns": [
+            "chapter_id"
+          ],
+          "unique": false
+        },
+        {
+          "name": "ix_practice_sessions_course_id",
+          "columns": [
+            "course_id"
+          ],
+          "unique": false
+        },
+        {
+          "name": "ix_practice_sessions_student_id",
+          "columns": [
+            "student_id"
+          ],
+          "unique": false
+        }
+      ]
+    },
+    {
+      "name": "sales_messages",
+      "category": "业务表",
+      "owner": "组员2",
+      "purpose": "营销客服会话消息（组员2 独占写入，表名即归属）",
+      "columns": [
+        {
+          "name": "id",
+          "apiName": "messageId",
+          "type": "VARCHAR(36)",
+          "nullable": false,
+          "primaryKey": true,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "msg_xxx"
+        },
+        {
+          "name": "conversation_id",
+          "apiName": "conversationId",
+          "type": "VARCHAR(36)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": true,
+          "default": null,
+          "serverDefault": null,
+          "comment": "会话归组（前端生成，conv_ 前缀）"
+        },
+        {
+          "name": "user_id",
+          "apiName": "userId",
+          "type": "VARCHAR(36)",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": true,
+          "default": null,
+          "serverDefault": null,
+          "comment": "用户（游客咨询为空）"
+        },
+        {
+          "name": "role",
+          "apiName": "role",
+          "type": "VARCHAR(16)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "conversationRole 枚举"
+        },
+        {
+          "name": "message",
+          "apiName": "message",
+          "type": "LONGTEXT",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "消息正文"
+        },
+        {
+          "name": "sources",
+          "apiName": "sources",
+          "type": "JSON",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "assistant 消息的溯源数组（FAQ 来源）"
+        },
+        {
+          "name": "created_at",
+          "apiName": "createdAt",
+          "type": "DATETIME",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "utcnow()",
+          "serverDefault": null,
+          "comment": "创建时间"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_sales_messages_conversation_id",
+          "columns": [
+            "conversation_id"
+          ],
+          "unique": false
+        },
+        {
+          "name": "ix_sales_messages_user_id",
+          "columns": [
+            "user_id"
+          ],
+          "unique": false
+        }
+      ]
+    },
+    {
+      "name": "student_courses",
+      "category": "同步缓存表",
+      "owner": "组长",
+      "purpose": "学生报名关系",
+      "columns": [
+        {
+          "name": "id",
+          "apiName": "id",
+          "type": "VARCHAR(36)",
+          "nullable": false,
+          "primaryKey": true,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": ""
+        },
+        {
+          "name": "student_id",
+          "apiName": "studentId",
+          "type": "VARCHAR(36)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": true,
+          "default": null,
+          "serverDefault": null,
+          "comment": "学生"
+        },
+        {
+          "name": "course_id",
+          "apiName": "courseId",
+          "type": "VARCHAR(36)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": true,
+          "default": null,
+          "serverDefault": null,
+          "comment": "课程"
+        },
+        {
+          "name": "enrolled_at",
+          "apiName": "enrolledAt",
+          "type": "DATETIME",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "utcnow()",
+          "serverDefault": null,
+          "comment": "报名时间"
+        },
+        {
+          "name": "created_at",
+          "apiName": "createdAt",
+          "type": "DATETIME",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "utcnow()",
+          "serverDefault": null,
+          "comment": "创建时间"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_student_courses_course_id",
+          "columns": [
+            "course_id"
+          ],
+          "unique": false
+        },
+        {
+          "name": "ix_student_courses_student_id",
+          "columns": [
+            "student_id"
+          ],
+          "unique": false
+        }
+      ]
+    },
+    {
+      "name": "student_video_progress",
+      "category": "同步缓存表",
+      "owner": "组长",
+      "purpose": "学生视频学习进度，completed_at 非空表示学完",
+      "columns": [
+        {
+          "name": "id",
+          "apiName": "id",
+          "type": "VARCHAR(36)",
+          "nullable": false,
+          "primaryKey": true,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": ""
+        },
+        {
+          "name": "student_id",
+          "apiName": "studentId",
+          "type": "VARCHAR(36)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": true,
+          "default": null,
+          "serverDefault": null,
+          "comment": "学生"
+        },
+        {
+          "name": "video_id",
+          "apiName": "videoId",
+          "type": "VARCHAR(36)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": true,
+          "default": null,
+          "serverDefault": null,
+          "comment": "视频"
+        },
+        {
+          "name": "chapter_id",
+          "apiName": "chapterId",
+          "type": "VARCHAR(36)",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": true,
+          "default": null,
+          "serverDefault": null,
+          "comment": "章节"
+        },
+        {
+          "name": "completed_at",
+          "apiName": "completedAt",
+          "type": "DATETIME",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "学完时间"
+        },
+        {
+          "name": "created_at",
+          "apiName": "createdAt",
+          "type": "DATETIME",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "utcnow()",
+          "serverDefault": null,
+          "comment": "创建时间"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_student_video_progress_chapter_id",
+          "columns": [
+            "chapter_id"
+          ],
+          "unique": false
+        },
+        {
+          "name": "ix_student_video_progress_student_id",
+          "columns": [
+            "student_id"
+          ],
+          "unique": false
+        },
+        {
+          "name": "ix_student_video_progress_video_id",
+          "columns": [
+            "video_id"
+          ],
+          "unique": false
+        }
+      ]
+    },
+    {
+      "name": "students",
+      "category": "同步缓存表",
+      "owner": "组长",
+      "purpose": "学生",
+      "columns": [
+        {
+          "name": "id",
+          "apiName": "studentId",
+          "type": "VARCHAR(36)",
+          "nullable": false,
+          "primaryKey": true,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "stu_xxx"
+        },
+        {
+          "name": "name",
+          "apiName": "studentName",
+          "type": "VARCHAR(64)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "姓名"
+        },
+        {
+          "name": "phone",
+          "apiName": "phone",
+          "type": "VARCHAR(32)",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "手机号"
+        },
+        {
+          "name": "created_at",
+          "apiName": "createdAt",
+          "type": "DATETIME",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "utcnow()",
+          "serverDefault": null,
+          "comment": "创建时间"
+        }
+      ],
+      "indexes": []
+    },
+    {
+      "name": "teaching_messages",
+      "category": "业务表",
+      "owner": "组员3",
+      "purpose": "助教会话消息（组员3 独占写入，表名即归属）",
+      "columns": [
+        {
+          "name": "id",
+          "apiName": "messageId",
+          "type": "VARCHAR(36)",
+          "nullable": false,
+          "primaryKey": true,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "msg_xxx"
+        },
+        {
+          "name": "conversation_id",
+          "apiName": "conversationId",
+          "type": "VARCHAR(36)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": true,
+          "default": null,
+          "serverDefault": null,
+          "comment": "会话归组（前端生成，conv_ 前缀）"
+        },
+        {
+          "name": "user_id",
+          "apiName": "userId",
+          "type": "VARCHAR(36)",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": true,
+          "default": null,
+          "serverDefault": null,
+          "comment": "学生（助教场景恒为 studentId）"
+        },
+        {
+          "name": "role",
+          "apiName": "role",
+          "type": "VARCHAR(16)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "conversationRole 枚举"
+        },
+        {
+          "name": "message",
+          "apiName": "message",
+          "type": "LONGTEXT",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "消息正文"
+        },
+        {
+          "name": "sources",
+          "apiName": "sources",
+          "type": "JSON",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "assistant 消息的溯源数组（课件位置 + 原文）"
+        },
+        {
+          "name": "created_at",
+          "apiName": "createdAt",
+          "type": "DATETIME",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "utcnow()",
+          "serverDefault": null,
+          "comment": "创建时间"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_teaching_messages_conversation_id",
+          "columns": [
+            "conversation_id"
+          ],
+          "unique": false
+        },
+        {
+          "name": "ix_teaching_messages_user_id",
+          "columns": [
+            "user_id"
+          ],
+          "unique": false
+        }
+      ]
+    },
+    {
+      "name": "videos",
+      "category": "同步缓存表",
+      "owner": "组长",
+      "purpose": "视频（既有课程系统同步而来），course_document 是自主练习出题上下文，summary 是章节考试出题上下文",
+      "columns": [
+        {
+          "name": "id",
+          "apiName": "videoId",
+          "type": "VARCHAR(32)",
+          "nullable": false,
+          "primaryKey": true,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "外部透传：上游 id（雪花 ID 字符串）"
+        },
+        {
+          "name": "course_id",
+          "apiName": "courseId",
+          "type": "VARCHAR(32)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": true,
+          "default": null,
+          "serverDefault": null,
+          "comment": "所属课程（外部透传）"
+        },
+        {
+          "name": "chapter_id",
+          "apiName": "chapterId",
+          "type": "VARCHAR(32)",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": true,
+          "default": null,
+          "serverDefault": null,
+          "comment": "所属章节（外部透传）"
+        },
+        {
+          "name": "title",
+          "apiName": "title",
+          "type": "VARCHAR(255)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "视频标题"
+        },
+        {
+          "name": "video_source_id",
+          "apiName": "videoSourceId",
+          "type": "VARCHAR(64)",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "上游视频源标识（透传，不使用）"
+        },
+        {
+          "name": "video_original_name",
+          "apiName": "videoOriginalName",
+          "type": "VARCHAR(512)",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "原始文件名（透传）"
+        },
+        {
+          "name": "sort_order",
+          "apiName": "sortOrder",
+          "type": "INTEGER",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "0",
+          "serverDefault": "0",
+          "comment": "讲解顺序（上游 sort）"
+        },
+        {
+          "name": "duration_seconds",
+          "apiName": "durationSeconds",
+          "type": "NUMERIC(10, 3)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "0",
+          "serverDefault": "0",
+          "comment": "时长（浮点秒，D-15）"
+        },
+        {
+          "name": "course_document",
+          "apiName": "courseDocument",
+          "type": "LONGTEXT",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "课件内容（出题上下文 FR-012）"
+        },
+        {
+          "name": "summary",
+          "apiName": "summary",
+          "type": "LONGTEXT",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "知识点摘要（章节考试上下文 FR-036）"
+        },
+        {
+          "name": "status",
+          "apiName": "status",
+          "type": "VARCHAR(32)",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "上游状态（透传，不参与业务判断）"
+        },
+        {
+          "name": "progress",
+          "apiName": "progress",
+          "type": "NUMERIC(5, 3)",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "上游观看进度（参考值）"
+        },
+        {
+          "name": "is_free",
+          "apiName": "isFree",
+          "type": "BOOLEAN",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "False",
+          "serverDefault": "0",
+          "comment": "是否免费"
+        },
+        {
+          "name": "play_count",
+          "apiName": "playCount",
+          "type": "INTEGER",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "0",
+          "serverDefault": "0",
+          "comment": "播放次数（透传）"
+        },
+        {
+          "name": "size",
+          "apiName": "size",
+          "type": "INTEGER",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "文件大小（透传）"
+        },
+        {
+          "name": "version",
+          "apiName": "version",
+          "type": "INTEGER",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "版本号（透传）"
+        },
+        {
+          "name": "doc_title",
+          "apiName": "docTitle",
+          "type": "VARCHAR(255)",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "关联文档标题（透传）"
+        },
+        {
+          "name": "doc_url",
+          "apiName": "docUrl",
+          "type": "VARCHAR(512)",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "关联文档地址（透传）"
+        },
+        {
+          "name": "created_at",
+          "apiName": "createdAt",
+          "type": "DATETIME",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "utcnow()",
+          "serverDefault": null,
+          "comment": "上游创建时间（存 UTC）"
+        },
+        {
+          "name": "updated_at",
+          "apiName": "updatedAt",
+          "type": "DATETIME",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "utcnow()",
+          "serverDefault": null,
+          "comment": "上游修改时间"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_videos_chapter_id",
+          "columns": [
+            "chapter_id"
+          ],
+          "unique": false
+        },
+        {
+          "name": "ix_videos_course_id",
+          "columns": [
+            "course_id"
+          ],
+          "unique": false
+        }
+      ]
+    }
+  ],
+  "logicalRelations": [
+    {
+      "from": "chapters.document_id",
+      "to": "documents.id",
+      "cardinality": "N:1"
+    },
+    {
+      "from": "chapters.course_id",
+      "to": "courses.id",
+      "cardinality": "N:1"
+    },
+    {
+      "from": "videos.chapter_id",
+      "to": "chapters.id",
+      "cardinality": "N:1"
+    },
+    {
+      "from": "videos.course_id",
+      "to": "courses.id",
+      "cardinality": "N:1"
+    },
+    {
+      "from": "student_courses.student_id",
+      "to": "students.id",
+      "cardinality": "N:1"
+    },
+    {
+      "from": "student_courses.course_id",
+      "to": "courses.id",
+      "cardinality": "N:1"
+    },
+    {
+      "from": "student_video_progress.student_id",
+      "to": "students.id",
+      "cardinality": "N:1"
+    },
+    {
+      "from": "student_video_progress.video_id",
+      "to": "videos.id",
+      "cardinality": "N:1"
+    },
+    {
+      "from": "student_video_progress.chapter_id",
+      "to": "chapters.id",
+      "cardinality": "N:1"
+    },
+    {
+      "from": "practice_sessions.student_id",
+      "to": "students.id",
+      "cardinality": "N:1"
+    },
+    {
+      "from": "practice_sessions.course_id",
+      "to": "courses.id",
+      "cardinality": "N:1"
+    },
+    {
+      "from": "practice_sessions.chapter_id",
+      "to": "chapters.id",
+      "cardinality": "N:1"
+    },
+    {
+      "from": "practice_questions.practice_id",
+      "to": "practice_sessions.id",
+      "cardinality": "N:1"
+    },
+    {
+      "from": "practice_questions.video_id",
+      "to": "videos.id",
+      "cardinality": "N:1"
+    },
+    {
+      "from": "practice_answers.practice_id",
+      "to": "practice_sessions.id",
+      "cardinality": "N:1"
+    },
+    {
+      "from": "practice_answers.question_id",
+      "to": "practice_questions.id",
+      "cardinality": "N:1"
+    },
+    {
+      "from": "practice_answers.student_id",
+      "to": "students.id",
+      "cardinality": "N:1"
+    },
+    {
+      "from": "leads.student_id",
+      "to": "students.id",
+      "cardinality": "N:1"
+    },
+    {
+      "from": "sales_messages.user_id",
+      "to": "students.id",
+      "cardinality": "N:1"
+    },
+    {
+      "from": "teaching_messages.user_id",
+      "to": "students.id",
+      "cardinality": "N:1"
+    }
+  ],
+  "enums": [
+    {
+      "name": "questionType",
+      "values": "multi_choice / short_answer / code_fill / scenario",
+      "note": "题型，DB 与接口一致"
+    },
+    {
+      "name": "sessionType",
+      "values": "practice / chapter_exam",
+      "note": "自主练习 / 章节考试"
+    },
+    {
+      "name": "practiceStatus",
+      "values": "in_progress / submitted",
+      "note": "练习会话状态"
+    },
+    {
+      "name": "questionStatus",
+      "values": "active / deprecated",
+      "note": "题目状态"
+    },
+    {
+      "name": "conversationRole",
+      "values": "user / assistant",
+      "note": "消息角色（营销与助教共表结构，分表存储）"
+    },
+    {
+      "name": "leadStatus",
+      "values": "new / following / converted / invalid",
+      "note": "线索状态"
+    },
+    {
+      "name": "leadChannel",
+      "values": "web / wechat / phone / referral / other",
+      "note": "线索渠道"
+    },
+    {
+      "name": "salesIntent",
+      "values": "direction_guide / course_intro / enrollment_faq / study_faq / lead_capture",
+      "note": "营销意图识别"
+    }
+  ],
+  "constants": [
+    {
+      "name": "codeBlockMinLines",
+      "value": "15",
+      "note": "出代码题所需的最小代码块行数"
+    }
+  ],
+  "idPrefixes": [
+    "pr",
+    "q",
+    "ans",
+    "msg",
+    "conv",
+    "lead",
+    "doc",
+    "chunk"
+  ]
+}

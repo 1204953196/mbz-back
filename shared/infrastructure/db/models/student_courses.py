@@ -7,13 +7,14 @@ from datetime import datetime
 from sqlalchemy import DateTime, String
 from sqlalchemy.orm import Mapped, mapped_column
 
-from shared.infrastructure.db.base import Base, utcnow
+from shared.infrastructure.db.base import MYSQL_TABLE_ARGS, Base, utcnow
 
 
 class StudentCourse(Base):
     """学生报名关系。"""
 
     __tablename__ = "student_courses"
+    __table_args__ = MYSQL_TABLE_ARGS
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     student_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True, comment="学生")
