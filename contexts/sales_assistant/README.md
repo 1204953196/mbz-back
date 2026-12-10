@@ -1,49 +1,110 @@
 # sales_assistant
 
-> 归属：组员2　｜　职责：售前咨询 / 课程推荐 / 留资 / 客服会话记录
+组员 2 负责游客售前咨询、课程推荐、FAQ、确认留资和营销会话记录。本期 VIP 报到走 LocalVipReport 桩。
 
-## 四层结构
+## 模块与契约
 
-```
-sales_assistant/
-├── domain/           # 实体、值对象、业务规则、端口
-├── application/      # 用例编排
-├── infrastructure/   # repository / adapter
-├── interface/        # routes.py / schemas.py
-└── tests/            # 本领域测试
-```
+| 层 | 入口与职责 |
+| --- | --- |
+| domain | 课程端口、意图枚举、两级方向状态机、推荐话术与留资约束 |
+| application | SalesChat 编排意图、查课、FAQ、留资、会话保存与记忆 |
+| infrastructure | 课程适配器、FAQ 检索、模型适配、线索及消息仓储 |
+| interface | 冻结请求转换、响应序列化与依赖装配 |
 
-| 层 | 允许依赖 | 禁止 | 职责 |
-|---|---|---|---|
-| `interface` | application, domain(仅 DTO) | 直接碰 DB、直接调 LLM | 解析请求、校验 schema、调 application、序列化响应 |
-| `application` | domain, shared | 写 SQL、拼 prompt 模板 | 用例编排：加载聚合 → 调端口 → 持久化 → 返回 |
-| `domain` | 仅 Python 标准库 + pydantic | import infra/interface/application/shared.infrastructure | 实体、值对象、业务规则、端口定义 |
-| `infrastructure` | domain, shared | 反向依赖 interface | Repository 实现、Adapter 实现、LLM/DB/检索具体接入 |
+本分支使用 `8029b03` 的公共骨架。复核了最新主干 `175bbe9`，`api/contracts/sales.py` 和 [课程端口](domain/ports.py) 与本分支对应的 02 §6.4 和 §5.3 签名一致。应用共用团队前缀和异常处理，营销路由由 `api/routes/sales.py` 挂载。领域层依赖标准库和 Pydantic，四层依赖由 `import-linter` 校验。
 
-## 端口
-
-组长交接记录。主干 `8029b03eb9ac4f8ac2cc0458a04985ff0281f403` 的 [CourseApiPort](domain/ports.py) 已按 02 §5.3 核对，课程适配器共用此定义。
+课程端口保留以下签名。默认请求走本地种子适配器，HTTP 适配器保留独立的组装入口，分类树缓存 300 秒，课程列表逐轮按两级 ID 查询。
 
 ```python
 def get_all_subject(self) -> list[dict]: ...
 def get_front_course_list(self, subject_id: str, sub_subject_id: str) -> list[dict]: ...
 ```
 
-换一级方向时，领域规则会清除旧二级，并按新一级复核本轮提供的二级。两级分类均有效后，才会给出查课动作。
+POST /api/v1/sales/chat 使用 conversationId、可空或省略的 userId、message 以及 context 中的 subjectId、subSubjectId。成功响应原样回传 data.sessionId，成功与错误体的 traceId 均对应响应头 X-Trace-Id。走统一响应包裹 {code, message, data, traceId}。手机号或微信号仅在访客明确同意后通过 message 送入现有聊天接口，页面显示脱敏手机号。
 
-## API 端点
+## 05 §9 逐项验收
 
-- 端点见 `api/routes/` 中对应的冻结契约
+以下为本地结果。意图、抽取和推荐的模型输出由 FakeLLMAdapter 控制，真实模型分类准确度留在 D9 验收。
 
-## 测试
+| # | 清单项 | 命令、测试名或实测结果 |
+| --- | --- | --- |
+| 1 | 五大意图，各两条 | 10 条 `test_d1_intents_route_and_save_one_exchange` 通过。用固定 LLM JSON 核对五类路由、上下文和保存行为。 |
+| 2 | 一级到二级，允许改选 | `test_sequence_switch_and_expiry` 通过。改选清除旧二级；浏览器先问方向、选后端，再选 Go。 |
+| 3 | 犹豫时引导老师 | `test_uncertainty_first_clarifies_then_invites_advisor` 通过。先澄清，继续犹豫时邀请老师，全程不查询课程。 |
+| 4 | 分类实时获取并缓存 | `test_local_tree_and_courses_use_both_ids`、`test_http_paths_mapping_cache_expiry_and_no_course_cache` 通过。缓存期内复用分类，到期后重查，课程列表每次按分类查询。 |
+| 5 | 二级未定不返回课程 | `test_asks_for_secondary_then_allows_course_lookup` 通过。浏览器仅选后端时返回 Go 方向和空课程数组。 |
+| 6 | 名称、时长、封面、简介与话术红线 | 浏览器实际收到种子两门 Go 课，显示 96 / 72 分钟和简介，示例封面加载失败时显示课程名。`test_recommendation_uses_course_name_and_content_and_omits_red_lines` 校验价格、课时、学习路径和就业承诺。 |
+| 7 | 无匹配课程时如实引导 | `test_valid_direction_without_matching_courses_returns_empty_list`、`test_empty_list_and_service_failure_are_distinct` 通过。空结果返回空数组并邀请留资，查询异常提示重试。 |
+| 8 | 报名／就业、学习咨询 | `test_faq_addresses_enrollment_employment_and_study` 通过。浏览器显示开票、零基础、报名流程条目，分别核对登记、练习考试、入学报到与合同对接。 |
+| 9 | 留资落库、号码脱敏 | 浏览器两次明确确认后返回同一 leadId，页面回显 123****8901，SQLite 仅一条线索。未勾选时没有 POST。 |
+| 10 | VIP 报到桩 | SQLite 的 vip_reported 为 1。`test_retry_reuses_persisted_lead_and_receipt` 在成功、失败和异常时均断言重试复用回执，VIP 桩只调用一次。 |
+| 11 | 每轮两条营销记录 | `test_two_turns_then_reopen` 核对原会话两轮四条及助教记录隔离。演示数据库中旧窗 8 轮合计 16 条，逐轮为 user、assistant，source=sales。 |
+| 12 | 前端会话生命周期 | Chrome 中切出切回保留方向、消息和 ID。重开生成新的 conv_ 加 12 位十六进制；旧响应延迟到新响应之后放行，新窗仅显示新会话。 |
+| 13 | 游客不传 userId | `test_guest_without_user_id_persists_turn_but_not_lead_when_extraction_fails` 省略该字段并返回 HTTP 200，两条消息的 user_id 均为空；真实页面以 userId: null 调用。 |
+| 14 | FAQ 来源、低置信度 | `test_faq_filters_grounding_before_llm_and_appends_real_title`、`test_faq_without_evidence_declines_without_a_source_or_model_call` 通过。浏览器命中显示真实标题，语料外问法返回无法确认与留资邀请，未附来源。 |
+| 15 | 记忆 TTL | `test_expired_memory_restarts_direction_in_same_http_session` 通过。追问续期，推进 1800 秒后清空上下文重新引导，同时保留 sessionId。 |
+| 16 | 02 JSON 契约 | `test_success_fixture`、`test_missing_message_uses_shared_handler_without_writing` 及 Chrome 请求记录通过。成功响应字段与 02 一致；缺 message 返回 HTTP 400 / 40000，loc 为 body.message。 |
+| 17 | 统一前端 Axios 封装 | 待统一 Vue 分支确认。当前 [独立联调页](../../tools/sales-smoke/README.md) 核对了冻结契约、单一 POST 和单次错误提示。 |
+| 18 | 领域 README 与覆盖率 | 本文已完成。营销测试 125 项；营销覆盖率 97.16%，排除测试文件后业务代码 669/710 行，覆盖率 94.23%。 |
+
+## D7 / D8 本地验收
+
+在仓库根目录运行。Windows 共享临时目录 ACL 有冲突时，可将 `pytest` 的 `--basetemp` 指向自己可写的新目录。
 
 ```powershell
-.venv\Scripts\python.exe -m pytest contexts/sales_assistant -q
+.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\lint-imports.exe
+.\.venv\Scripts\python.exe -m pytest -q contexts/sales_assistant/tests --cov=contexts.sales_assistant --cov-fail-under=80
+.\.venv\Scripts\python.exe -m coverage report --omit '*/tests/*' --fail-under=80
+.\.venv\Scripts\python.exe -m pytest --cov=contexts --cov=shared
+node --test tools/sales-smoke/chat.test.mjs
 ```
 
-## 依赖约束
+- 全量回归 229 项通过，团队 `contexts` 与 `shared` 合计覆盖率 93.93%。`test_placeholder_endpoint_reports_unimplemented` 已改验仍处于占位阶段的答疑接口，保留 HTTP 500 与业务错误码 50000 断言。
+- 依赖检查为 4 kept / 0 broken，前端测试 4 项通过。Chrome 的样例 loading、empty、error 以及模拟断网均通过，发送失败只显示一次提示。
+- D8 接口新增缺省游客加两次无效抽取、有效方向无匹配、同会话记忆到期三条回归。两次无效抽取后提示重新填写，未写线索，也未调用 VIP 桩。桩调用次数由 `test_two_invalid_extractions_do_not_persist_or_report` 断言。
 
-- 不得 import 其他 context 的业务模型（只走端口 + 领域事件）
-- domain 层不得 import `sqlalchemy` / `fastapi` / `httpx` / 任何 LLM SDK
-- 业务常量集中在 `domain/constants.py`，禁止魔法数字散落
-- 业务异常必须继承 `shared.common.exception.base.AppException` 的语义化子类
+## 演示与数据库回查
+
+运行 [demo_sales.py](../../scripts/demo_sales.py) 启动 `8000` 端口。脚本创建独立临时 SQLite、执行 Alembic、导入团队种子并打印库路径。模型使用演示桩，HTTP、课程、FAQ、SQLite、会话记忆和 VIP 桩仍经过应用入口。
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.demo_sales serve
+```
+
+另开一个终端，在仓库根目录运行以下命令，打开 [简易测试页](http://127.0.0.1:5173/)。
+
+```powershell
+.\.venv\Scripts\python.exe -m http.server 5173 --bind 127.0.0.1 --directory tools/sales-smoke
+```
+
+1. 发送“想学编程”。选一级“后端开发”，发送“后端开发”，再选二级“Go 后端”，发送“我想了解 Go 后端”。核对消息区和课程卡。
+2. 发送“可以开发票吗？”、“课程适合零基础吗？”及“报名流程是怎样的？缴费后怎么安排？”，分别核对回复末尾的条目标题。
+3. 在同一窗口用演示微信 demo_contact_01 勾选本人同意，确认提交两次。记录两次相同的 leadId、当前 conversationId、成功发送的总轮数以及 Network 中的 traceId。
+4. 临时切出再切回，确认当前消息与方向仍在。关闭并重开，记录新会话 ID。
+5. 执行只读回查，用实测的临时库路径、旧窗 ID、线索 ID 和成功轮数替换下列参数。回查会校验每轮角色顺序、游客归属、单条线索及 VIP 桩状态。
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.demo_sales verify '<SQLite 路径>' '<会话 ID>' '<线索 ID>' --turns 8
+```
+
+## 同版本本地回归记录
+
+2026-12-10 使用同一个 FastAPI 进程和 Chrome 159，运行代码对应营销后端提交 `ad06225`、测试页 `2417052` 和本步演示脚本。`GET /api/v1/health` 与 `GET /api/v1/health/db` 均为 HTTP 200，分别返回 `status=ok`、`llmProvider=fake` 与 `database=up`，`traceId` 为 `4da4295d4da6`、`0f9b52661d64`。
+
+| 浏览器执行 | 原窗 → 重开 | 线索 | Network 与数据库 |
+| --- | --- | --- | --- |
+| D7 | `conv_43f9f19480c7` → `conv_8a17038919f2` | `lead_088e294b912e` | 10 个 HTTP 200、1 个缺 message 的 HTTP 400。推荐 traceId d006d0c1bd4f，留资 205b6fe00465 / 613e29f199de。旧窗 16 条消息、1 条线索。 |
+| D10 本地回归 | `conv_00e5d990d72b` → `conv_2d9ecd7849bc` | `lead_01fa3b251063` | 11 个 HTTP 200、1 个缺 message 的 HTTP 400。推荐 traceId 460e129e45b0，报到 FAQ 2ccd586bbb30，留资 bdc4d479b9d5 / 35782241f264。旧窗 16 条消息、1 条线索。 |
+
+两轮演练中，每个真实响应的头体 traceId 一致，每个成功响应的 sessionId 与该轮 conversationId 一致。两次只读回查均确认 userId=null、channel=web、status=new 和 vipReported=true。留资对话及导出的证据均已脱敏。
+
+## D9 与统一前端待联调
+
+| 项目 | 当前状态和验收证据 |
+| --- | --- |
+| 部署 SHA 与健康接口 | 主干 `175bbe9` 已有 Docker Compose 和部署手册。公网地址与实际构建 SHA 待组长确认。按实际镜像或发布记录核对 SHA，并记录两条健康接口的 HTTP 状态、`traceId` 和数据库状态。 |
+| MySQL 回查 | 主干 `175bbe9` 已采用 MySQL 8，D-17 将会话消息拆成 `sales_messages` 与 `teaching_messages`。本分支的 SQLite 演示仍按共享表 `conversation_messages.source=sales` 验收。待确认目标 SHA 后适配其数据库口径，再用虚构联系方式回查一条线索、同会话两条消息及 VIP 桩状态。 |
+| 真实模型与 FAQ | 待在组长提供的模型环境重跑 10 条意图，逐项写明期望、实际和是否匹配，并核对 FAQ 来源及留资确认。本地 data/faq.md 有 13 条，指南要求的 30 条及组员 3 索引联调待补齐。 |
+| 统一 Vue | 主干 `175bbe9` 的 `deploy/html/index.html` 是部署占位页。确认统一 Vue 仓库、分支和 SHA 后，回归正式双标签、共享 Axios、组件测试与构建，记录命令和版本。 |
+| 同一部署版本回归 | 本地同进程回归已通过上表场景。待 D9 实际部署版本确认后复跑，并记录同一 SHA 的线上结果。 |

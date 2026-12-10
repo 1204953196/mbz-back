@@ -2,6 +2,7 @@
 
 import json
 import re
+from unittest.mock import Mock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -13,7 +14,9 @@ from starlette.routing import Match
 from api.dependencies import get_llm, get_memory, get_session
 from api.main import create_app
 from api.routes import sales
+from contexts.sales_assistant.domain.ports import CourseApiPort
 from contexts.sales_assistant.infrastructure.conversation_repository import ConversationRepository
+from contexts.sales_assistant.interface.dependencies import get_courses
 from shared.infrastructure.db.base import Base
 from shared.infrastructure.db.models.conversation_messages import ConversationMessage
 from shared.infrastructure.db.models.courses import Course
@@ -164,3 +167,78 @@ def test_sales_post_registered_once(rig):
     scope = {"type": "http", "path": PATH, "root_path": "", "method": "POST"}
     assert sum(route.matches(scope)[0] == Match.FULL for route in client.app.routes) == 1
     assert sum(getattr(route, "path", None) == "/chat" and "POST" in route.methods for route in sales.router.routes) == 1
+
+
+def test_guest_without_user_id_persists_turn_but_not_lead_when_extraction_fails(rig):
+    client, sessions, llm, _ = rig
+    llm.set_responses(['{"intent":"lead_capture"}', "not JSON", '{"phone":12345678901}'])
+    message = "我同意老师联系我，微信号：demo_contact_01。"
+    response = client.post(PATH, json={"conversationId": FIRST, "message": message})
+
+    assert response.status_code == 200
+    assert_trace(response)
+    data = response.json()["data"]
+    assert data["sessionId"] == FIRST and data["intent"] == "lead_capture"
+    assert data["leadCaptured"] is False and data["leadId"] is None
+    assert "重新填写" in data["reply"]
+    assert llm.call_count == 3
+    with sessions() as db:
+        assert db.scalars(select(Lead)).all() == []
+        history = ConversationRepository(db).history(FIRST)
+        assert [(row.role, row.message, row.user_id) for row in history] == [
+            ("user", message, None), ("assistant", data["reply"], None),
+        ]
+
+
+def test_valid_direction_without_matching_courses_returns_empty_list(rig):
+    client, _, llm, _ = rig
+    courses = Mock(spec=CourseApiPort)
+    courses.get_all_subject.return_value = [
+        {"subjectId": "sub_backend", "subjectName": "后端开发", "children": [
+            {"subSubjectId": "sub_go", "subSubjectName": "Go 后端"},
+        ]},
+    ]
+    courses.get_front_course_list.return_value = []
+    client.app.dependency_overrides[get_courses] = lambda: courses
+    llm.set_responses(['{"intent":"course_intro"}'])
+
+    response = client.post(PATH, json={
+        "conversationId": FIRST, "message": "我想了解 Go 后端",
+        "context": {"subjectId": "sub_backend", "subSubjectId": "sub_go"},
+    })
+
+    assert response.status_code == 200
+    assert_trace(response)
+    data = response.json()["data"]
+    assert data["intent"] == "course_intro" and data["sessionId"] == FIRST
+    assert data["courses"] == []
+    assert "没有匹配" in data["reply"] and "联系方式" in data["reply"]
+    courses.get_front_course_list.assert_called_once_with("sub_backend", "sub_go")
+
+
+def test_expired_memory_restarts_direction_in_same_http_session(rig, monkeypatch):
+    from shared.infrastructure.memory import in_memory
+
+    client, _, llm, _ = rig
+    now = 1000.0
+    monkeypatch.setattr(in_memory, "time", Mock(monotonic=lambda: now))
+    llm.set_responses(['{"intent":"course_intro"}', '{"reply":"《Go 工程》介绍并发。"}'])
+    first = client.post(PATH, json={"conversationId": FIRST, "message": "Go 后端"})
+    assert first.status_code == 200
+    assert first.json()["data"]["courses"][0]["courseId"] == "cou_0123456789ab"
+
+    request = {"conversationId": FIRST, "message": "还有什么可选？"}
+    now += 1799
+    before_expiry = client.post(PATH, json=request)
+    assert before_expiry.status_code == 200
+    assert before_expiry.json()["data"]["subSubject"]["subSubjectId"] == "sub_go"
+
+    # 成功的追问会续期。以该轮为基准推进到完整 TTL。
+    now += 1800
+    expired = client.post(PATH, json=request)
+    assert expired.status_code == 200
+    assert_trace(expired)
+    data = expired.json()["data"]
+    assert data["sessionId"] == FIRST
+    assert data["subject"] is None and data["subSubject"] is None
+    assert data["courses"] == [] and "学习方向" in data["reply"]
