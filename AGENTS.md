@@ -44,7 +44,8 @@ AGENTS.md
 python -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 Copy-Item .env.example .env
-docker compose up -d mysql
+Get-Service MySQL80          # 本机 MySQL 8（原生服务部署，不在 Docker 里）
+Start-Service MySQL80        # 未启动时执行
 .venv\Scripts\python.exe -m alembic upgrade head
 .venv\Scripts\python.exe -m scripts.seed_data
 .venv\Scripts\python.exe -m uvicorn api.main:app --reload
