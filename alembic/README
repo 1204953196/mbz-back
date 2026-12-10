@@ -1,0 +1,11 @@
+"""Alembic 迁移目录（组长唯一 DDL 出口）。
+
+新增字段流程：提出需求给组长 -> 组长出迁移 -> 通知全组。
+
+常用命令（在仓库根目录执行）：
+
+    .venv\Scripts\python.exe -m alembic upgrade head          # 应用迁移
+    .venv\Scripts\python.exe -m alembic revision --autogenerate -m "msg"
+    .venv\Scripts\python.exe -m alembic downgrade -1          # 回滚一版
+    .venv\Scripts\python.exe -m alembic current              # 查看当前版本
+"""
