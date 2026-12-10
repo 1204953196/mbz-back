@@ -1,0 +1,151 @@
+"""课程系统适配器。只缓存分类树，课程列表按本轮两个分类 ID 实时查询。"""
+
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from copy import deepcopy
+from threading import Lock
+from time import monotonic
+from typing import Literal
+
+import httpx
+from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
+from pydantic.alias_generators import to_camel
+from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from contexts.sales_assistant.domain.ports import CourseApiPort
+from shared.common.exception.base import InternalErrorException
+from shared.infrastructure.db.models.courses import Course
+from shared.infrastructure.db.session import get_session_factory
+
+_COURSE_ERROR = "课程服务暂时不可用，请稍后重试。"
+_TREE_TTL = 300
+
+
+class _Payload(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, strict=True)
+
+
+class _Child(_Payload):
+    sub_subject_id: str
+    sub_subject_name: str
+
+
+class _Subject(_Payload):
+    subject_id: str
+    subject_name: str
+    children: list[_Child]
+
+
+class _Course(_Payload):
+    course_id: str
+    course_name: str
+    duration_minutes: int | None = None
+    cover_url: str | None = None
+    intro: str | None = None
+
+
+_TREE = TypeAdapter(list[_Subject])
+_COURSES = TypeAdapter(list[_Course])
+
+
+class _SubjectCache:
+    def __init__(self, cache_ttl: float, clock: Callable[[], float]) -> None:
+        self._ttl = cache_ttl
+        self._clock = clock
+        self._expires = 0.0
+        self._tree: list[dict] | None = None
+        self._lock = Lock()
+
+    def _load_subjects(self) -> list[dict]:
+        raise NotImplementedError
+
+    def get_all_subject(self) -> list[dict]:
+        with self._lock:
+            if self._tree is None or self._clock() >= self._expires:
+                self._tree = self._load_subjects()
+                self._expires = self._clock() + self._ttl
+            return deepcopy(self._tree)
+
+
+class LocalCourseApiAdapter(_SubjectCache):
+    """按会话工厂读取团队 courses 表，每次查询独立关闭会话。"""
+
+    def __init__(
+        self, sessions: Callable[[], Session], *, cache_ttl: float = _TREE_TTL,
+        clock: Callable[[], float] = monotonic,
+    ) -> None:
+        super().__init__(cache_ttl, clock)
+        self._sessions = sessions
+
+    def _load_subjects(self) -> list[dict]:
+        query = select(Course.subject_id, Course.subject_name, Course.sub_subject_id, Course.sub_subject_name)
+        query = query.distinct().order_by(Course.subject_id, Course.sub_subject_id)
+        tree: dict[str, dict] = {}
+        try:
+            with self._sessions() as session:
+                for primary, name, secondary, child_name in session.execute(query):
+                    if primary and name:
+                        node = tree.setdefault(
+                            primary, {"subjectId": primary, "subjectName": name, "children": []},
+                        )
+                        if secondary and child_name:
+                            node["children"].append({"subSubjectId": secondary, "subSubjectName": child_name})
+        except SQLAlchemyError as error:
+            raise InternalErrorException(_COURSE_ERROR) from error
+        return list(tree.values())
+
+    def get_front_course_list(self, subject_id: str, sub_subject_id: str) -> list[dict]:
+        query = select(Course).where(Course.subject_id == subject_id, Course.sub_subject_id == sub_subject_id)
+        try:
+            with self._sessions() as session:
+                return [
+                    {"courseId": row.id, "courseName": row.name, "durationMinutes": row.duration_minutes,
+                     "coverUrl": row.cover_url, "intro": row.intro}
+                    for row in session.scalars(query.order_by(Course.id))
+                ]
+        except SQLAlchemyError as error:
+            raise InternalErrorException(_COURSE_ERROR) from error
+
+
+class HttpCourseApiAdapter(_SubjectCache):
+    """将 02 §6.1 的 HTTP 响应映射成冻结端口的数据形状。"""
+
+    def __init__(
+        self, client: httpx.Client, *, cache_ttl: float = _TREE_TTL, clock: Callable[[], float] = monotonic,
+    ) -> None:
+        super().__init__(cache_ttl, clock)
+        self._client = client
+
+    def _get(self, path: str, schema: TypeAdapter, params: dict[str, str] | None = None) -> list[dict]:
+        try:
+            response = self._client.get(path, params=params)
+            response.raise_for_status()
+            records = schema.validate_json(response.content)
+            return [item.model_dump(by_alias=True) for item in records]
+        except (httpx.HTTPError, ValidationError) as error:
+            raise InternalErrorException(_COURSE_ERROR) from error
+
+    def _load_subjects(self) -> list[dict]:
+        return self._get("getAllSubject", _TREE)
+
+    def get_front_course_list(self, subject_id: str, sub_subject_id: str) -> list[dict]:
+        params = {"subjectId": subject_id, "subSubjectId": sub_subject_id}
+        return self._get("getFrontCourseList", _COURSES, params)
+
+
+@contextmanager
+def open_course_api(
+    mode: Literal["local", "http"] = "local", *, database_url: str | None = None,
+    base_url: str | None = None, transport: httpx.BaseTransport | None = None,
+) -> Iterator[CourseApiPort]:
+    """供组合入口注入配置，在应用生命周期内复用分类缓存与 HTTP 客户端。"""
+    if mode == "local":
+        yield LocalCourseApiAdapter(get_session_factory(database_url))
+        return
+    url = httpx.URL(base_url or "")
+    if mode != "http" or not url.host or url.scheme not in {"http", "https"}:
+        raise ValueError("HTTP 课程模式需要有效的课程服务地址")
+    with httpx.Client(base_url=url, timeout=5.0, transport=transport) as client:
+        yield HttpCourseApiAdapter(client)

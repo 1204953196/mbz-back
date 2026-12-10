@@ -154,7 +154,7 @@ CREATE TABLE sales_messages (
 	`role` VARCHAR(16) NOT NULL COMMENT 'conversationRole 枚举', 
 	message LONGTEXT NOT NULL COMMENT '消息正文', 
 	sources JSON COMMENT 'assistant 消息的溯源数组（FAQ 来源）', 
-	created_at DATETIME NOT NULL COMMENT '创建时间', 
+	created_at DATETIME(6) NOT NULL COMMENT '创建时间', 
 	PRIMARY KEY (id)
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_unicode_ci;
 
