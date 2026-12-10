@@ -10,6 +10,7 @@ from scripts.check_git_convention import (
     commit_errors,
     is_merge_commit,
     main,
+    range_subjects,
 )
 
 # ---------- 分支命名 ----------
@@ -120,3 +121,10 @@ def test_main_returns_one_when_invalid():
 def test_main_without_arguments_is_noop():
     """不带参数时不报错（仅打印帮助）。"""
     assert main([]) == 0
+
+
+def test_range_subjects_handles_chinese_commit_messages():
+    """读取含中文的提交信息不得因编码问题崩溃（Windows 默认 GBK）。"""
+    subjects = range_subjects("origin/main", "HEAD")
+    assert subjects
+    assert all(isinstance(item, str) for item in subjects)

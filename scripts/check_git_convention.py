@@ -106,9 +106,19 @@ def commit_errors(subject: str) -> list[str]:
 def range_subjects(base: str, head: str) -> list[str]:
     """取出 base..head 区间内的提交标题（不含合并提交）。"""
     completed = subprocess.run(
-        ["git", "log", "--no-merges", "--format=%s", f"{base}..{head}"],
+        [
+            "git",
+            "-c",
+            "i18n.logOutputEncoding=utf-8",
+            "log",
+            "--no-merges",
+            "--format=%s",
+            f"{base}..{head}",
+        ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     if completed.returncode != 0:
