@@ -6,7 +6,7 @@ from sqlalchemy import inspect
 
 from scripts.seed_data import main, seed
 from shared.infrastructure.config import get_settings
-from shared.infrastructure.db.models import Course, Student, Video
+from shared.infrastructure.db.models import Course, Student
 from shared.infrastructure.db.session import get_engine, reset_engine_cache
 
 

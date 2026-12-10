@@ -8,10 +8,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 CHINA_TZ = timezone(timedelta(hours=8), name="UTC+8")
-UTC = timezone.utc
+UTC = UTC
 
 
 def utcnow() -> datetime:

@@ -22,7 +22,7 @@ LongText = LONGTEXT
 #:
 #: - InnoDB：支持事务与行锁；
 #: - utf8mb4 / utf8mb4_unicode_ci：完整 Unicode（含 emoji），
-#:   与 docker-compose 的 --character-set-server=utf8mb4 保持一致。
+#:   与本机 MySQL 8 实例的 utf8mb4 默认保持一致。
 MYSQL_TABLE_ARGS: dict[str, str] = {
     "mysql_engine": "InnoDB",
     "mysql_charset": "utf8mb4",

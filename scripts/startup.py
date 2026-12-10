@@ -1,21 +1,20 @@
-"""容器启动入口：迁移 -> 种子数据 -> uvicorn。
+"""本地启动入口：迁移 -> 种子数据 -> uvicorn。
 
-由 Dockerfile 的 CMD 调用，也可手动跑：
+一条命令把本地环境拉起来：
 
     python -m scripts.startup
 
 设计要点：
 - 迁移走 Alembic（组长唯一 DDL 出口），不依赖 create_all；
 - 种子数据幂等（按主键覆盖），可重复执行；
-- 用 Python 入口而不是 shell 脚本，避免 Windows 开发机上的 CRLF 换行
-  导致容器内 `#!/bin/sh` 脚本报 "not found"。
+- 用 Python 入口而不是 shell 脚本，避免 Windows 开发机上的 CRLF 换行问题。
 """
 
 from __future__ import annotations
 
 import os
-from pathlib import Path
 import sys
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -26,10 +25,39 @@ def _log(message: str) -> None:
     print(f"[startup] {message}", flush=True)
 
 
+def wait_for_database(timeout_seconds: int = 60, interval_seconds: float = 2.0) -> None:
+    """等待本机 MySQL 可连接（带上限）。
+
+    MySQL 是本机原生服务，启动时可能还没就绪，这里做有上限的等待，避免第一次迁移就失败。
+    """
+    import time
+
+    from sqlalchemy import text
+    from sqlalchemy.exc import OperationalError
+
+    from shared.infrastructure.db.session import get_engine
+
+    deadline = time.monotonic() + timeout_seconds
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            with get_engine().connect() as conn:
+                conn.execute(text("SELECT 1"))
+            _log(f"数据库已就绪（第 {attempt} 次探测）")
+            return
+        except OperationalError as exc:
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"等待数据库连接超时（{timeout_seconds}s）：{exc}") from exc
+            _log(f"数据库尚未就绪（第 {attempt} 次探测），{interval_seconds}s 后重试")
+            time.sleep(interval_seconds)
+
+
 def run_migrations() -> None:
     """执行 alembic upgrade head（生产与本地一致）。"""
-    from alembic import command
     from alembic.config import Config
+
+    from alembic import command
 
     config = Config(str(ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(ROOT / "alembic"))
@@ -78,6 +106,7 @@ def main() -> int:
         f"url={settings.safe_database_url}"
     )
 
+    wait_for_database()
     run_migrations()
 
     seed_flag = os.getenv("SEED_ON_STARTUP", "true").strip().lower()

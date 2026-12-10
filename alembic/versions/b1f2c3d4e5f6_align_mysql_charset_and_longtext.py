@@ -15,17 +15,17 @@ Create Date: 2026-12-10 16:40:00.000000
 
 from __future__ import annotations
 
-from typing import Sequence, Union
+from collections.abc import Sequence
 
-from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects import mysql
 
+from alembic import op
 
 revision: str = 'b1f2c3d4e5f6'
-down_revision: Union[str, None] = 'c37f5b050d54'
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+down_revision: str | None = 'c37f5b050d54'
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 #: 全部 13 张业务表（不含 alembic_version）
 TABLES = [

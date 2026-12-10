@@ -14,14 +14,9 @@ from __future__ import annotations
 from fastapi import APIRouter, Path, Query
 
 from api.contracts.practice import (
-    AvailableVideosResponse,
     ChapterExamRequest,
-    PracticeDetailResponse,
-    PracticeHistoryResponse,
     PracticeStartRequest,
-    PracticeStartResponse,
     PracticeSubmitRequest,
-    PracticeSubmitResponse,
 )
 from shared.common.exception.base import InternalErrorException
 

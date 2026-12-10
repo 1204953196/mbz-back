@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import text
@@ -24,7 +24,7 @@ def health(settings: Settings = Depends(get_settings)) -> dict:
             "service": settings.app_name,
             "env": settings.app_env,
             "llmProvider": settings.llm_provider,
-            "time": datetime.now(timezone.utc).isoformat(),
+            "time": datetime.now(UTC).isoformat(),
         }
     ).to_payload()
 

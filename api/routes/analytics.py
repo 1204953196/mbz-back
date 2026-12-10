@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from api.contracts.analytics import AnalyticsBoardResponse
 from shared.common.exception.base import InternalErrorException
 
 router = APIRouter(tags=["analytics"])

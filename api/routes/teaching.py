@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from api.contracts.teaching import TeachingAskRequest, TeachingAskResponse
+from api.contracts.teaching import TeachingAskRequest
 from shared.common.exception.base import InternalErrorException
 
 router = APIRouter(tags=["teaching"])
