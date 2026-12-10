@@ -26,6 +26,35 @@ def _log(message: str) -> None:
     print(f"[startup] {message}", flush=True)
 
 
+def wait_for_database(timeout_seconds: int = 60, interval_seconds: float = 2.0) -> None:
+    """等待本机 MySQL 可连接（带上限）。
+
+    MySQL 改为本机原生服务部署后，compose 不再提供 mysql 服务与 healthcheck 排序，
+    容器 / 服务启动时 MySQL 可能还没就绪，这里做有上限的等待，避免第一次迁移就失败。
+    """
+    import time
+
+    from sqlalchemy import text
+    from sqlalchemy.exc import OperationalError
+
+    from shared.infrastructure.db.session import get_engine
+
+    deadline = time.monotonic() + timeout_seconds
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            with get_engine().connect() as conn:
+                conn.execute(text("SELECT 1"))
+            _log(f"数据库已就绪（第 {attempt} 次探测）")
+            return
+        except OperationalError as exc:
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"等待数据库连接超时（{timeout_seconds}s）：{exc}") from exc
+            _log(f"数据库尚未就绪（第 {attempt} 次探测），{interval_seconds}s 后重试")
+            time.sleep(interval_seconds)
+
+
 def run_migrations() -> None:
     """执行 alembic upgrade head（生产与本地一致）。"""
     from alembic.config import Config
@@ -79,6 +108,7 @@ def main() -> int:
         f"url={settings.safe_database_url}"
     )
 
+    wait_for_database()
     run_migrations()
 
     seed_flag = os.getenv("SEED_ON_STARTUP", "true").strip().lower()

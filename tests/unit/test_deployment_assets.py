@@ -35,26 +35,33 @@ def test_dockerfile_installs_runtime_requirements_only():
     assert "requirements-dev" not in text
 
 
-# --- docker-compose ---
-def test_compose_has_three_services():
+# --- docker-compose（MySQL 本机原生部署，不进容器）---
+def test_compose_has_api_and_nginx_only():
+    """MySQL 是本机原生服务，compose 里不得再有 mysql 服务与数据卷。"""
     text = _read("docker-compose.yml")
-    for service in ("mysql:", "api:", "nginx:"):
-        assert service in text
-    assert "image: mysql:8.0" in text
+    assert "api:" in text
+    assert "nginx:" in text
     assert "image: nginx:1.27-alpine" in text
+    assert "image: mysql:8.0" not in text
+    assert "container_name: mbz-mysql" not in text
+    assert "mysql-data" not in text
 
 
-def test_compose_api_waits_for_mysql_healthcheck():
-    text = _read("docker-compose.yml")
-    assert "condition: service_healthy" in text
-    assert "mysqladmin" in text
-
-
-def test_compose_api_points_at_mysql_service():
-    """容器内必须用服务名 mysql，不能用 127.0.0.1。"""
+def test_compose_api_points_at_host_mysql():
+    """容器内连宿主机上的原生 MySQL（host.docker.internal），不是 compose 服务名。"""
     text = _read("docker-compose.yml")
     assert "mysql+pymysql://" in text
-    assert "@mysql:3306/" in text
+    assert "@host.docker.internal:" in text
+    assert "@mysql:3306/" not in text
+    assert "host.docker.internal:host-gateway" in text
+
+
+def test_startup_waits_for_local_mysql_before_migrating():
+    """compose 不再编排 MySQL，等待就绪的责任落到启动脚本自己身上。"""
+    text = _read("scripts/startup.py")
+    assert "wait_for_database" in text
+    main_body = text.split("def main(", 1)[1]
+    assert main_body.index("wait_for_database()") < main_body.index("run_migrations()")
 
 
 def test_compose_wires_startup_and_llm_env():

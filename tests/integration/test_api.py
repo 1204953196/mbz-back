@@ -51,13 +51,13 @@ def test_validation_error_returns_40000():
 def test_placeholder_endpoint_reports_unimplemented():
     """领域接口占位：统一错误结构 + 真实 HTTP 状态。"""
     response = client.post(
-        "/api/v1/sales/chat",
-        json={"conversationId": "conv_test_0001", "message": "想学编程"},
+        "/api/v1/teaching/ask",
+        json={"conversationId": "conv_test_0001", "studentId": "stu_1001", "message": "什么是闭包？"},
     )
     assert response.status_code == 500
     payload = response.json()
     assert payload["code"] == 50000
-    assert "组员2" in payload["message"]
+    assert "组员3" in payload["message"]
 
 
 def test_openapi_schema_is_generated():

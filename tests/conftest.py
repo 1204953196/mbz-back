@@ -3,9 +3,10 @@
 测试不依赖网络、不依赖真实 LLM、不依赖外部课程系统（01 文档 §9）。
 
 数据库口径：**真实 MySQL 8**，与生产同构（不用 SQLite 替身）。
-跑测试前先起 MySQL：
+MySQL 走**本机原生服务部署**（不进 Docker），跑测试前先确保它在跑：
 
-    docker compose up -d mysql
+    Get-Service MySQL80        # 查看状态
+    Start-Service MySQL80      # 未启动时启动
 
 测试库名固定为 mbz_test（可在 TEST_DATABASE_URL 里改），与开发库物理隔离。
 """
@@ -14,14 +15,37 @@ from __future__ import annotations
 
 import os
 import re
+from pathlib import Path
 from urllib.parse import quote_plus, urlsplit, urlunsplit
 
-#: 没配 DATABASE_URL 时的兜底：docker compose 起的 MySQL（宿主机端口 3307）
-DEFAULT_TEST_URL = "mysql+pymysql://mbz:mbzpass@127.0.0.1:3307/mbz_test?charset=utf8mb4"
+#: 仓库根目录（.env 所在处）
+ROOT = Path(__file__).resolve().parents[1]
 
-#: 建测试库时尝试的管理员账号（compose 默认 root/rootpass）
+#: 没配 DATABASE_URL 时的兜底：本机原生 MySQL（127.0.0.1:3306）
+DEFAULT_TEST_URL = "mysql+pymysql://mbz:mbzpass@127.0.0.1:3306/mbz_test?charset=utf8mb4"
+
+#: 建测试库时尝试的管理员账号（本机 MySQL 的 root；口令优先取 .env 的 MYSQL_ROOT_PASSWORD）
 ROOT_USER = "root"
-ROOT_PASSWORD_DEFAULT = "rootpass"
+ROOT_PASSWORD_DEFAULT = "root"
+
+
+def _env_file_value(key: str) -> str | None:
+    """从仓库根的 .env 里读一个键的值。
+
+    conftest 跑在 pydantic-settings 之前，拿不到 Settings 里的值，
+    所以这里直接读 .env 文本（只读不写，不打印敏感值）。
+    """
+    env_path = ROOT / ".env"
+    if not env_path.exists():
+        return None
+    for raw in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        name, _, value = line.partition("=")
+        if name.strip().upper() == key.upper():
+            return value.strip()
+    return None
 
 
 def _derive_test_url() -> str:
@@ -72,7 +96,11 @@ def _ensure_database(url: str) -> None:
     if not re.fullmatch(r"[A-Za-z0-9_]+", db_name):
         raise ValueError(f"非法的库名：{db_name!r}")
 
-    root_password = os.getenv("MYSQL_ROOT_PASSWORD", ROOT_PASSWORD_DEFAULT)
+    root_password = (
+        os.getenv("MYSQL_ROOT_PASSWORD")
+        or _env_file_value("MYSQL_ROOT_PASSWORD")
+        or ROOT_PASSWORD_DEFAULT
+    )
     app_user = parts.username or ""
     # 依次尝试：应用账号（托管库可能直接给了 CREATE 权限）-> root -> root 空口令
     attempts = [
@@ -112,7 +140,7 @@ def _ensure_database(url: str) -> None:
         "  1) 用 root 手工建库并授权：\n"
         "     CREATE DATABASE mbz_test DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;\n"
         "     GRANT ALL PRIVILEGES ON mbz_test.* TO 'mbz'@'%';\n"
-        "  2) 在环境变量里给 MYSQL_ROOT_PASSWORD（compose 默认 rootpass）；\n"
+        "  2) 在 .env / 环境变量里给 MYSQL_ROOT_PASSWORD（本机 MySQL 的 root 口令）；\n"
         "  3) 直接用现成的库：TEST_DATABASE_URL=mysql+pymysql://...@host:3306/你的库?charset=utf8mb4"
     ) from last_error
 
