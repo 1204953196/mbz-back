@@ -88,7 +88,8 @@ class LeadCapture:
             {
                 "role": "system",
                 "content": "只抽取本轮用户本人同意登记的资料。返回严格 JSON 对象，恰含 phone、wechat、"
-                           "intentSubject、intentPosition、remark。值须为原文中的字符串或 null，禁止猜测、补全或改写。",
+                           "intentSubject、intentPosition、remark。"
+                           "值须为原文中的字符串或 null，禁止猜测、补全或改写。",
             },
             {"role": "user", "content": message},
         ]

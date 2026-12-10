@@ -35,7 +35,11 @@ class _LocalFaqLookup:
         title = query.strip()
         answer = _entry(self.path.read_text(encoding="utf-8-sig"), title) if self.path.is_file() else None
         if answer and collection == _COLLECTION and top_k > 0:
-            return [{"score": 1.0, "text": answer, "metadata": {"title": title, "sourcePath": self.path.as_posix()}}]
+            return [{
+                "score": 1.0,
+                "text": answer,
+                "metadata": {"title": title, "sourcePath": self.path.as_posix()},
+            }]
         return self.searcher.search(query, top_k, collection, threshold)
 
 
@@ -53,7 +57,8 @@ class FaqAnswers:
 
     @classmethod
     def local(cls, llm: LLMPort, *, threshold: float | None = None) -> "FaqAnswers":
-        retrieval = LocalRetrievalImpl() if Path(get_settings().chunks_file).is_file() else _LocalFaqLookup(_FAQ_PATH)
+        has_chunks = Path(get_settings().chunks_file).is_file()
+        retrieval = LocalRetrievalImpl() if has_chunks else _LocalFaqLookup(_FAQ_PATH)
         return cls(llm, retrieval, threshold=threshold)
 
     def __call__(self, turn: SupportTurn, state: DirectionState) -> str:
@@ -74,7 +79,8 @@ class FaqAnswers:
         excerpt = hit.get("text")
         if not isinstance(excerpt, str) or not answer:
             return None
-        if excerpt.strip() not in {answer, f"A: {answer}", f"Q: {title}\nA: {answer}", f"## Q: {title}\nA: {answer}"}:
+        allowed = {answer, f"A: {answer}", f"Q: {title}\nA: {answer}", f"## Q: {title}\nA: {answer}"}
+        if excerpt.strip() not in allowed:
             return None
         return title, answer
 
@@ -105,15 +111,27 @@ class FaqAnswers:
             return FaqAnswer(_FALLBACK)
 
         messages = [
-            {"role": "system", "content": "从给定 FAQ 的回答中选取能独立作答的完整原句，保留条件与限定。只返回含 reply 的 JSON。"},
+            {
+                "role": "system",
+                "content": (
+                    "从给定 FAQ 的回答中选取能独立作答的完整原句，"
+                    "保留条件与限定。只返回含 reply 的 JSON。"
+                ),
+            },
             {"role": "user", "content": f"{title}\n{answer}"},
         ]
         try:
-            result = request_json(self.llm, messages, temperature=0, response_format="json_object", required_keys=["reply"])
+            result = request_json(
+                self.llm, messages, temperature=0, response_format="json_object", required_keys=["reply"]
+            )
         except LLMUnavailableException:
             result = None
         reply = (result or {}).get("reply")
         # 保留上下文：只能选择从开头起的完整句子，以免丢掉资格条件或反转否定。
-        if not isinstance(reply, str) or not answer.startswith(reply) or not reply.endswith(("。", "！", "？")):
+        if (
+            not isinstance(reply, str)
+            or not answer.startswith(reply)
+            or not reply.endswith(("。", "！", "？"))
+        ):
             reply = answer
         return FaqAnswer(f"{reply}\n来源：FAQ《{title}》", title)

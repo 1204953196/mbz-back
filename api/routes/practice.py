@@ -64,7 +64,7 @@ def history(
     raise InternalErrorException(f"练习记录接口由{OWNER}实现，尚未接入（D1 骨架占位）")
 
 
-@router.get("/{practice_id}", summary="练习详情/回顾", response_model=None)
+@router.get("/{practiceId}", summary="练习详情/回顾", response_model=None)
 def detail(practice_id: str = Path(alias="practiceId")) -> dict:
     """练习详情 —— 待组员1 实现。"""
     raise InternalErrorException(f"练习详情接口由{OWNER}实现，尚未接入（D1 骨架占位）")

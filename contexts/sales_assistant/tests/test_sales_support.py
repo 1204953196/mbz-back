@@ -28,7 +28,10 @@ PHONE_TURN = f"我同意老师联系我，电话 {PHONE}，想了解后端开发
 
 def test_faq_filters_grounding_before_llm_and_appends_real_title(tmp_path):
     path = tmp_path / "faq.md"
-    path.write_text("## Q: 报名流程\nA: 请先填写报到信息。\n\n## Q: 课程回看\nA: 可以回看。\n", encoding="utf-8")
+    path.write_text(
+        "## Q: 报名流程\nA: 请先填写报到信息。\n\n## Q: 课程回看\nA: 可以回看。\n",
+        encoding="utf-8",
+    )
     retrieval = Mock()
     def hit(title, answer, score, source="data/faq.md"):
         return dict(text=answer, score=score, metadata=dict(title=title, sourcePath=source))
@@ -74,7 +77,9 @@ def capture_request(engine, vip, message=PHONE_TURN, fields=FIELDS, conversation
     model = llm or FakeLLMAdapter(default_response=json.dumps(fields))
     capture = LeadCapture(model, LeadRepository(engine), vip)
     request = SalesChatRequest(conversation_id=conversation, message=message)
-    return support_response(request, DirectionState(intent=SalesIntent.LEAD_CAPTURE), faq=Mock(), capture=capture)
+    return support_response(
+        request, DirectionState(intent=SalesIntent.LEAD_CAPTURE), faq=Mock(), capture=capture
+    )
 
 
 @pytest.mark.parametrize("outcome", [True, False, RuntimeError("VIP unavailable")])
@@ -238,7 +243,8 @@ def test_both_contacts_and_all_intent_fields_saved_and_retry_via_wechat(db, caps
     with Session(db) as session:
         row = session.scalars(select(Lead)).one()
         assert row.id == first.lead_id == retry.lead_id
-        assert row.intent_subject == fields["intentSubject"] and row.intent_position == fields["intentPosition"]
+        assert row.intent_subject == fields["intentSubject"]
+        assert row.intent_position == fields["intentPosition"]
         assert row.remark == fields["remark"] and row.wechat == WECHAT and row.student_id is None
     vip.report.assert_called_once_with(first.lead_id)
     output = capsys.readouterr()
