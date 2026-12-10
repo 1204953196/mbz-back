@@ -8,9 +8,8 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from api.contracts.sales import SalesChatRequest, SalesChatResponse
+from api.contracts.sales import SalesChatRequest
 from shared.common.exception.base import InternalErrorException
-from shared.infrastructure.web.response import ok
 
 router = APIRouter(tags=["sales"])
 

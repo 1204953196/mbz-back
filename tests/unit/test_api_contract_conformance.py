@@ -12,24 +12,12 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import re
 import typing
+from pathlib import Path
 
 import pytest
 from pydantic import BaseModel
-
-ROOT = Path(__file__).resolve().parents[2]
-CONTRACT = ROOT / "docs" / "02-统一字段与数据契约.md"
-
-INLINE_CODE_RE = re.compile(chr(96) + r"([^" + chr(96) + r"\n]+)" + chr(96))
-HEADING_RE = re.compile(
-    r"\*\*([A-Z]+)\s+" + chr(96) + r"([^" + chr(96) + r"]+)" + chr(96) + r"\*\*"
-)
-
-#: 接口 -> (请求模型, 响应 data 模型)；None 表示该接口无请求体
-API_MODELS: dict[tuple[str, str], tuple[type[BaseModel] | None, type[BaseModel]]] = {}
-
 
 from api.contracts.analytics import AnalyticsBoardResponse
 from api.contracts.practice import (
@@ -44,6 +32,17 @@ from api.contracts.practice import (
 )
 from api.contracts.sales import SalesChatRequest, SalesChatResponse
 from api.contracts.teaching import TeachingAskRequest, TeachingAskResponse
+
+ROOT = Path(__file__).resolve().parents[2]
+CONTRACT = ROOT / "docs" / "02-统一字段与数据契约.md"
+
+INLINE_CODE_RE = re.compile(chr(96) + r"([^" + chr(96) + r"\n]+)" + chr(96))
+HEADING_RE = re.compile(
+    r"\*\*([A-Z]+)\s+" + chr(96) + r"([^" + chr(96) + r"]+)" + chr(96) + r"\*\*"
+)
+
+#: 接口 -> (请求模型, 响应 data 模型)；None 表示该接口无请求体
+API_MODELS: dict[tuple[str, str], tuple[type[BaseModel] | None, type[BaseModel]]] = {}
 
 #: 接口 -> (请求模型, 响应 data 模型)；None 表示该接口无请求体。
 #: 必须是模块级常量：parametrize 在收集阶段求值，装载必须早于装饰器。
@@ -86,9 +85,8 @@ def _check_value(annotation, value, path: str, problems: list[str]) -> None:
         return
     if origin is dict:
         return
-    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
-        if isinstance(value, dict):
-            _check_model(annotation, value, path, problems)
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel) and isinstance(value, dict):
+        _check_model(annotation, value, path, problems)
 
 
 def _check_model(model: type[BaseModel], example: dict, path: str, problems: list[str]) -> None:

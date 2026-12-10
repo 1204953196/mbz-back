@@ -18,6 +18,7 @@ AGENTS.md
 | `api/` | FastAPI 骨架、全局异常→统一响应、依赖注入、health、9 个接口契约模型、路由聚合位 | 组长（契约与聚合） |
 | `alembic/` | 13 张表迁移链（**唯一 DDL 出口**） | 组长 |
 | `scripts/seed_data.py` | 课程/章节/视频/学生/FAQ 种子数据 | 组长 |
+| `scripts/check_git_convention.py` | Git 规范校验（分支名 + 提交信息），CI 与本地共用同一套判定 | 组长 |
 | `scripts/build_chunks.py` | 通用课件切块器 → `data/chunks.jsonl`（组员 2 复用） | 组员 3 |
 | `contexts/self_practice/` | 练习发起 / 章节考试 / 提交判分 / 历史回顾编排，出题与批改端口定义 | 组员 1 |
 | `contexts/exam_paper_generation/` | 出题实现（Markdown 清洗、题量映射、LLM 出题、代码填空挖空、JSON 容错） | 组员 1 |
@@ -51,11 +52,12 @@ docker compose up -d mysql
 .venv\Scripts\python.exe -m pytest contexts/<你的context> -q
 .venv\Scripts\lint-imports.exe
 .venv\Scripts\ruff.exe check .
+.venv\Scripts\python.exe -m scripts.check_git_convention --branch <你的分支名>
 ```
 
 - 数据库只有 **MySQL 8**（CI 也用 mysql:8.0 服务，不用 SQLite 替身）；连接串必须带 `charset=utf8mb4`；测试库 `mbz_test`。
-- `ruff` 配置在 `pyproject.toml`（line-length 110，target py311），但未写进 `requirements-dev.txt`，需先 `pip install ruff`。
-- CI（`.github/workflows/ci.yml`）= `lint-imports` + `pytest --cov`（阈值 80%），PR 必过。
+- `ruff` 配置在 `pyproject.toml`（line-length 110，target py311），已写进 `requirements-dev.txt`，装完依赖即可用。
+- CI（`.github/workflows/ci.yml`）= `lint-imports` + `ruff check` + `pytest --cov`（阈值 80%），PR 必过；另有 `git-convention` 任务在 PR 上校验分支名与提交信息。
 - 密钥只从环境变量读（`DEEPSEEK_API_KEY` 等），`LLM_PROVIDER=fake` 时全离线可跑。
 
 ## 本仓库的硬约束（摘要，细则见 ../../AGENTS.md）

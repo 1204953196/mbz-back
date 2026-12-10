@@ -127,7 +127,7 @@ def test_video_duration_is_float_seconds():
 
 def test_chapters_has_course_id():
     """学情按课程聚合，章节必须挂课程。"""
-    assert "course_id" in Base.metadata.tables["chapters"].columns.keys()
+    assert "course_id" in Base.metadata.tables["chapters"].columns
 
 
 def test_long_text_columns_are_longtext():
