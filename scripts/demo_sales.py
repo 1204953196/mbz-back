@@ -6,9 +6,12 @@ import argparse
 import json
 import os
 import re
+import sys
+from getpass import getpass
 
-from sqlalchemy import select
-from sqlalchemy.engine import make_url
+from sqlalchemy import create_engine, select
+from sqlalchemy.engine import URL, make_url
+from sqlalchemy.exc import ArgumentError, OperationalError
 
 from shared.infrastructure.llm.fake import FakeLLMAdapter
 from shared.infrastructure.llm.port import LLMResult
@@ -62,23 +65,63 @@ def _demo_model() -> FakeLLMAdapter:
     return DemoLLM()
 
 
-def configure_demo() -> None:
-    """仅接入显式指定的独立演示库，不打印凭据或操作业务库。"""
+def configure_demo(*, create_missing: bool = False) -> None:
+    """只连接专用演示库，交互模式仅访问本机 MySQL。"""
     url = os.environ.get("SALES_DEMO_DATABASE_URL", "")
-    if not url:
-        raise SystemExit("请先设置 SALES_DEMO_DATABASE_URL，指向已建好的 MySQL 营销演示库。")
-    target = make_url(url)
+    if url:
+        try:
+            target = make_url(url)
+        except (ArgumentError, ValueError):
+            raise SystemExit("SALES_DEMO_DATABASE_URL 格式错误，请核对连接串。") from None
+    elif sys.stdin.isatty():
+        print("连接本机 MySQL 8 的 mbz_sales_demo 演示库。")
+        port = input("MySQL 端口 [3306]：").strip() or "3306"
+        if not port.isascii() or not port.isdecimal() or not 1 <= int(port) <= 65535:
+            raise SystemExit("MySQL 端口须为 1 至 65535 的整数。")
+        user = input("MySQL 用户名：").strip()
+        if not user:
+            raise SystemExit("请填写本机 MySQL 用户名。")
+        target = URL.create("mysql+pymysql", user, getpass("MySQL 密码（输入时不显示）："),
+                            "127.0.0.1", int(port), "mbz_sales_demo", query={"charset": "utf8mb4"})
+    else:
+        raise SystemExit("请在 PowerShell 交互运行，或设置 SALES_DEMO_DATABASE_URL 指向 mbz_sales_demo。")
     if target.get_backend_name() != "mysql" or target.database != "mbz_sales_demo":
         raise SystemExit("仅接受 MySQL 的 mbz_sales_demo 专用演示库。")
-    os.environ.update(DATABASE_URL=url, APP_ENV="dev", API_PREFIX="/api/v1",
-                      LLM_PROVIDER="fake", CORS_ORIGINS="http://127.0.0.1:5173")
+
+    engine = create_engine(target)
+    try:
+        with engine.connect():
+            pass
+    except OperationalError as exc:
+        code = exc.orig.args[0]
+        if code != 1049 or not create_missing:
+            raise SystemExit(
+                f"MySQL 连接失败（{code}），请检查服务、账号及 mbz_sales_demo 的权限。"
+            ) from None
+        server = create_engine(target._replace(database=None))
+        try:
+            with server.begin() as conn:
+                conn.exec_driver_sql("CREATE DATABASE IF NOT EXISTS mbz_sales_demo "
+                                     "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci")
+        except OperationalError as err:
+            raise SystemExit(
+                f"创建 mbz_sales_demo 失败（{err.orig.args[0]}），请让管理员创建并授权。"
+            ) from None
+        finally:
+            server.dispose()
+    finally:
+        engine.dispose()
+    os.environ.update(
+        DATABASE_URL=target.render_as_string(hide_password=False), APP_ENV="dev", API_PREFIX="/api/v1",
+        LLM_PROVIDER="fake", CORS_ORIGINS="http://127.0.0.1:5173",
+    )
     from shared.infrastructure.config import get_settings
     get_settings.cache_clear()
 
 
 def serve() -> None:
     """迁移、导入种子并启动仅监听回环地址的营销演示 API。"""
-    configure_demo()
+    configure_demo(create_missing=True)
     import uvicorn
     from alembic.config import Config
 

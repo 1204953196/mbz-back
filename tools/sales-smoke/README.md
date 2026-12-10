@@ -4,15 +4,17 @@
 
 ## 打开页面
 
-在 `mbz-back/` 启动已接入第 5 步营销路由、已迁移并写入种子课程的本地 FastAPI。
+从课程资料目录或 `mbz-back/` 打开 PowerShell，启动营销演示 API。按提示登录本机 MySQL 8，成功后保留这个窗口。专用库的准备和回查见[营销演示说明](../../contexts/sales_assistant/README.md#演示与数据库回查)。
 
 ```powershell
-.\.venv\Scripts\python.exe -m uvicorn api.main:app --host 127.0.0.1 --port 8000
+if (Test-Path -LiteralPath '.\mbz-back\scripts\demo_sales.py') { Set-Location -LiteralPath '.\mbz-back' }
+.\.venv\Scripts\python.exe -m scripts.demo_sales serve
 ```
 
 另开一个 PowerShell，在同一目录启动静态服务。
 
 ```powershell
+if (Test-Path -LiteralPath '.\mbz-back\tools\sales-smoke\index.html') { Set-Location -LiteralPath '.\mbz-back' }
 .\.venv\Scripts\python.exe -m http.server 5173 --bind 127.0.0.1 --directory tools/sales-smoke
 ```
 

@@ -76,15 +76,18 @@ node --test tools/sales-smoke/chat.test.mjs
 
 ## 演示与数据库回查
 
-运行 [demo_sales.py](../../scripts/demo_sales.py) 启动 `8000` 端口。先创建可迁移的专用 MySQL 8 库 `mbz_sales_demo`，在启动和回查终端中都设置环境变量 `SALES_DEMO_DATABASE_URL` 为该库的 mysql+pymysql 连接串（带 charset=utf8mb4）。脚本只接受这个库名，执行 Alembic、导入团队种子，并启动使用演示模型的真实营销接口。
+**窗口 1，启动营销 API。** 在课程资料目录或 `mbz-back` 中打开 PowerShell，复制整个代码块。先启动本机 MySQL 8 服务，准备一个能访问专用演示库 `mbz_sales_demo` 的 MySQL 账号。按提示输入端口（本机默认 3306）、用户名和密码。首次运行会尝试创建这个库，之后在其中执行迁移、导入演示课程。若账号无建库权限，请让管理员先建库并授权。已有 `SALES_DEMO_DATABASE_URL` 的终端会直接使用该连接。
 
 ```powershell
+if (Test-Path -LiteralPath '.\mbz-back\scripts\demo_sales.py') { Set-Location -LiteralPath '.\mbz-back' }
+if (-not (Test-Path -LiteralPath '.\scripts\demo_sales.py')) { throw '请从课程资料目录或 mbz-back 中打开 PowerShell。' }
 .\.venv\Scripts\python.exe -m scripts.demo_sales serve
 ```
 
-另开一个终端，在仓库根目录运行以下命令，打开 [简易测试页](http://127.0.0.1:5173/)。
+看到 `Uvicorn running on http://127.0.0.1:8000` 后保留窗口 1。**窗口 2，启动测试页。** 从同一目录打开第二个 PowerShell，执行下列命令，再打开[简易测试页](http://127.0.0.1:5173/)。
 
 ```powershell
+if (Test-Path -LiteralPath '.\mbz-back\tools\sales-smoke\index.html') { Set-Location -LiteralPath '.\mbz-back' }
 .\.venv\Scripts\python.exe -m http.server 5173 --bind 127.0.0.1 --directory tools/sales-smoke
 ```
 
@@ -92,9 +95,10 @@ node --test tools/sales-smoke/chat.test.mjs
 2. 发送“可以开发票吗？”、“课程适合零基础吗？”及“报名流程是怎样的？缴费后怎么安排？”，分别核对回复末尾的条目标题。
 3. 在同一窗口用演示微信 demo_contact_01 勾选本人同意，确认提交两次。记录两次相同的 leadId、当前 conversationId、成功发送的总轮数以及 Network 中的 traceId。
 4. 临时切出再切回，确认当前消息与方向仍在。关闭并重开，记录新会话 ID。
-5. 执行只读回查，用实测的旧窗 ID、线索 ID 和成功轮数替换下列参数。回查会校验每轮角色顺序、游客归属、单条线索及 VIP 桩状态。
+5. 从相同目录打开第三个 PowerShell，用实测的旧窗 ID、线索 ID 和成功轮数替换下列参数。按窗口 1 相同的连接信息登录。回查只读，会校验每轮角色顺序、游客归属、单条线索及 VIP 桩状态。
 
 ```powershell
+if (Test-Path -LiteralPath '.\mbz-back\scripts\demo_sales.py') { Set-Location -LiteralPath '.\mbz-back' }
 .\.venv\Scripts\python.exe -m scripts.demo_sales verify '<会话 ID>' '<线索 ID>' --turns 8
 ```
 
