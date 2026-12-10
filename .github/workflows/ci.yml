@@ -53,6 +53,14 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
 
+      - name: 放开测试库创建触发器的权限
+        # MySQL 8 默认开启二进制日志，此时非 SUPER 账号建触发器会报 1419
+        # （营销域用例用真实触发器制造插入失败）。用 root 打开该开关。
+        env:
+          MYSQL_ROOT_PASSWORD: rootpass
+        run: |
+          python -c "import os, pymysql; conn = pymysql.connect(host='127.0.0.1', port=3306, user='root', password=os.environ['MYSQL_ROOT_PASSWORD']); cur = conn.cursor(); cur.execute('SET GLOBAL log_bin_trust_function_creators = 1'); conn.commit(); conn.close(); print('log_bin_trust_function_creators = 1')"
+
       - name: 依赖守护（import-linter 四条契约）
         run: lint-imports
 
