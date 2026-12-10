@@ -19,5 +19,10 @@ class StudentCourse(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     student_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True, comment="学生")
     course_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True, comment="课程")
-    enrolled_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow, comment="报名时间")
+    enrolled_at: Mapped[datetime] = mapped_column(
+        DateTime,
+        nullable=False,
+        default=utcnow,
+        comment="报名时间",
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=utcnow, comment="创建时间")

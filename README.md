@@ -50,8 +50,11 @@ python -m venv .venv
 # 2) 配置（复制后按需改；密钥只从环境变量读，禁止提交）
 Copy-Item .env.example .env
 
-# 3) 起 MySQL（唯一数据库口径）
-docker compose up -d mysql
+# 3) 确保本机 MySQL 8 在跑（原生服务部署，不在 Docker 里）
+Get-Service MySQL80
+Start-Service MySQL80      # 未启动时执行
+#    首次部署还需开一次触发器开关（测试套件建触发器用，见部署手册 §3.1）：
+#    mysql --host=127.0.0.1 --port=3306 --user=root --password=root -e "SET GLOBAL log_bin_trust_function_creators = 1;"
 
 # 4) 建库 + 迁移（13 张表）
 .venv\Scripts\python.exe -m alembic upgrade head
@@ -68,18 +71,20 @@ Invoke-RestMethod http://127.0.0.1:8000/api/v1/health
 .venv\Scripts\lint-imports.exe
 ```
 
-数据库口径：**只有 MySQL 8**（不做 SQLite 降级）。
+数据库口径：**只有 MySQL 8**（不做 SQLite 降级），且是**本机原生服务部署**——
+Docker 只用来起后端与 Nginx，容器经 `host.docker.internal` 连宿主机上的 MySQL。
 连接串在 `.env` 里给，默认走 `MYSQL_HOST / MYSQL_PORT / MYSQL_USER / MYSQL_PASSWORD / MYSQL_DATABASE`
 五件套拼装；也可以直接写 `DATABASE_URL=mysql+pymysql://user:pwd@127.0.0.1:3306/mbz?charset=utf8mb4`。
 连接串务必带 `charset=utf8mb4`，否则中文会二次编码变乱码。
-跑 `pytest` 需要 MySQL 在跑（测试库是独立的 `mbz_test`）。
+跑 `pytest` 需要本机 MySQL 服务在跑（`Get-Service MySQL80`；测试库是独立的 `mbz_test`）。
 
-### 3.1 Docker 一键起栈（后端 + MySQL + Nginx，推荐）
+### 3.1 Docker 一键起栈（后端 + Nginx，MySQL 走本机）
 
 ```powershell
 Copy-Item .env.example .env      # 按需改 DEEPSEEK_API_KEY / LLM_PROVIDER
+Get-Service MySQL80              # 确认本机 MySQL 在跑（它不在容器里）
 docker compose up -d --build     # 起栈
-docker compose ps                # 三个服务状态
+docker compose ps                # 两个服务状态
 docker compose logs -f api       # 后端日志
 ```
 
@@ -87,7 +92,7 @@ docker compose logs -f api       # 后端日志
 |---|---|---|
 | nginx | <http://localhost:8080> | 统一入口：`/api` 反代后端，其余走前端静态页 |
 | api | 仅容器内 `:8000` | 统一从 Nginx 进，不直接暴露宿主机端口 |
-| mysql | `localhost:3307` | 容器内用服务名 `mysql`；避开本机常驻 MySQL 的 3306 |
+| mysql | **本机 `localhost:3306`** | 原生服务部署，容器内经 `host.docker.internal` 访问 |
 
 容器启动流程：`alembic upgrade head` → `scripts.seed_data` → `uvicorn`。
 不灌种子数据设 `SEED_ON_STARTUP=false`；停栈 `docker compose down`（加 `-v` 连数据卷一起删）。
@@ -116,7 +121,7 @@ docker compose logs -f api       # 后端日志
 | 13 张表 DDL + Alembic 迁移 | ✅ | `alembic/versions/`（init → charset/longtext → V1.1 契约同步 → V1.2 会话表拆分） |
 | 种子数据脚本 | ✅ | `scripts/seed_data.py`（幂等，按主键覆盖） |
 | 依赖守护接入 CI | ✅ | `.importlinter` 四条契约 + `.github/workflows/ci.yml`（lint-imports 必过） |
-| Dockerfile + docker-compose | ✅ | `Dockerfile` + `docker-compose.yml`（后端 + MySQL 8 + Nginx 1.27） |
+| Dockerfile + docker-compose | ✅ | `Dockerfile` + `docker-compose.yml`（后端 + Nginx 1.27；MySQL 8 为本机原生服务，不进容器） |
 | Nginx 反代 | ✅ | `nginx.conf`（`/api` 反代 + SPA 回退 + SSE 不缓冲） |
 | 容器启动编排 | ✅ | `scripts/startup.py`（迁移 → 种子 → uvicorn） |
 | 环境变量模板 | ✅ | `.env.example`（密钥只从环境变量读） |
@@ -163,7 +168,7 @@ docker compose logs -f api       # 后端日志
 - `data/chunks.jsonl` 由组员3 的切块脚本生成；未生成时检索自动回落到 `data/docs/*.md` 本地切块。
 - `alembic.ini` 与 `.importlinter` 保持 **ASCII-only**：这两个文件由第三方库按系统 locale 读取，
   在中文 Windows（GBK）下写中文注释会导致读取报错。
-- 容器化交付在 `Dockerfile` / `docker-compose.yml` / `nginx.conf`；
+- 容器化交付在 `Dockerfile` / `docker-compose.yml` / `nginx.conf`（MySQL 仍是本机原生服务，不进容器）；
   前端 `dist` 构建产物拷进 `deploy/html/` 即由 Nginx 接管。
 - `shared/infrastructure/llm/factory.py` 对 DeepSeek 适配器做进程级缓存（复用 HTTP 连接池），
   应用关闭时由 lifespan 钩子释放；Fake 实现不缓存以保证测试隔离。

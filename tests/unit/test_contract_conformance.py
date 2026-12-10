@@ -14,8 +14,8 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import re
+from pathlib import Path
 
 import pytest
 
@@ -183,7 +183,7 @@ def test_contract_columns_exist_in_orm_with_same_type(contract_tables, orm_table
     for table_name, columns in contract_tables.items():
         orm_table = orm_tables[table_name]
         orm_columns = {c.name: c for c in orm_table.columns}
-        for db_col, (api_field, col_type) in columns.items():
+        for db_col, (_api_field, col_type) in columns.items():
             if db_col not in orm_columns:
                 problems.append(f"{table_name}.{db_col} 契约有、ORM 缺")
                 continue

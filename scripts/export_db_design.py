@@ -17,8 +17,8 @@ from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,8 +26,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from pydantic.alias_generators import to_camel  # noqa: E402
-from sqlalchemy.schema import CreateIndex, CreateTable  # noqa: E402
 from sqlalchemy.dialects import mysql  # noqa: E402
+from sqlalchemy.schema import CreateIndex, CreateTable  # noqa: E402
 
 import shared.infrastructure.db.models  # noqa: E402,F401  —— 注册 13 张表
 from shared.common.util.id_util import ID_PREFIXES  # noqa: E402
@@ -57,7 +57,10 @@ TABLE_OWNERS: dict[str, tuple[str, str]] = {
 TABLE_PURPOSE: dict[str, str] = {
     "documents": "课件文档（Markdown 源文件），章节的父级",
     "chapters": "章节，整章 Markdown 是出题与答疑的主要上下文",
-    "videos": "视频（既有课程系统同步而来），course_document 是自主练习出题上下文，summary 是章节考试出题上下文",
+    "videos": (
+        "视频（既有课程系统同步而来），course_document 是自主练习出题上下文，"
+        "summary 是章节考试出题上下文"
+    ),
     "courses": "课程（同步缓存表），对外展示与练习归属",
     "students": "学生",
     "student_courses": "学生报名关系",
@@ -234,7 +237,8 @@ def _columns_of(table) -> list[dict[str, Any]]:
             {
                 "name": col.name,
                 "apiName": _api_field_name(table.name, col.name),
-                "type": str(col.type),
+                "type": (col.type.compile(dialect=mysql.dialect())
+                         if isinstance(col.type, mysql.DATETIME) else str(col.type)),
                 "nullable": bool(col.nullable),
                 "primaryKey": bool(col.primary_key),
                 "indexed": bool(col.index),
@@ -422,7 +426,8 @@ def _render_markdown() -> str:
     )
     out.append(
         "导出 DDL 与 Alembic 迁移在 MySQL 8 上实测等价（对比 information_schema）：\n\n"
-        f"- {snapshot['tableCount']} 张表、{field_count} 个字段，字段类型 / 可空 / 默认值 / 索引 / 列注释 **0 处差异**\n"
+        f"- {snapshot['tableCount']} 张表、{field_count} 个字段，"
+        "字段类型 / 可空 / 默认值 / 索引 / 列注释 **0 处差异**\n"
         f"- {index_count} 个索引（含主键）定义完全一致\n"
         f"- {snapshot['tableCount']} 张表全部为 InnoDB + utf8mb4 + utf8mb4_unicode_ci（不依赖服务端默认值）\n"
         f"- {longtext_count} 个长文本列为 LONGTEXT（MySQL 的 TEXT 上限 64KB，整章 Markdown 会超）\n"

@@ -63,7 +63,12 @@ def test_local_retrieval_uses_chunks_file(tmp_path: Path):
 def test_local_retrieval_threshold_filters(tmp_path: Path):
     chunks = tmp_path / "chunks.jsonl"
     chunks.write_text(
-        json.dumps({"text": "goroutine 并发", "metadata": {"chapterId": "cha_1", "title": "t", "headingPath": "h"}}),
+        json.dumps(
+            {
+                "text": "goroutine 并发",
+                "metadata": {"chapterId": "cha_1", "title": "t", "headingPath": "h"},
+            }
+        ),
         encoding="utf-8",
     )
     impl = LocalRetrievalImpl(chunks_file=str(chunks))

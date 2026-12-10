@@ -1,6 +1,7 @@
 name: CI
 
-# 依赖守护 + 测试质量：PR 必过（00 文档 §6 风险清单：依赖违规纳入 CI）
+# 依赖守护 + 代码风格 + 测试质量：PR 必过
+# （00 文档 §6 风险清单：依赖违规纳入 CI；AGENTS.md §8：分支/提交规范 + ruff + pytest）
 on:
   push:
     branches: [main, master]
@@ -9,7 +10,7 @@ on:
 
 jobs:
   backend:
-    name: 后端 CI（pytest + import-linter）
+    name: 后端 CI（pytest + import-linter + ruff）
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -38,6 +39,8 @@ jobs:
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: 准备 Python 3.11
         uses: actions/setup-python@v5
@@ -53,6 +56,9 @@ jobs:
       - name: 依赖守护（import-linter 四条契约）
         run: lint-imports
 
+      - name: 代码风格（ruff）
+        run: ruff check .
+
       - name: 全量测试 + 覆盖率（阈值 80%）
         run: pytest -q --cov=shared --cov=api --cov=contexts --cov-report=term-missing
 
@@ -65,3 +71,27 @@ jobs:
             .coverage
             htmlcov/
           retention-days: 7
+
+  git-convention:
+    name: Git 规范（分支名 + 提交信息）
+    # 只在 PR 上校验：push 到 main 的提交由 PR 阶段的门禁把关
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 准备 Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 校验分支名
+        run: python -m scripts.check_git_convention --branch "${{ github.head_ref }}"
+
+      - name: 校验本 PR 的提交信息
+        run: python -m scripts.check_git_convention --range "origin/${{ github.base_ref }}..HEAD"

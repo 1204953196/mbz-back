@@ -18,8 +18,8 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-from pathlib import Path
 import sys
+from pathlib import Path
 
 from sqlalchemy.orm import Session
 

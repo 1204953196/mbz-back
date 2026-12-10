@@ -1,0 +1,23 @@
+# 默认按文本处理，入库统一 LF，检出不做 CRLF 转换
+* text=auto eol=lf
+
+# Windows 批处理与 PowerShell 脚本保留 CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# 二进制文件禁止行尾转换与差异比对
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pdf binary
+*.zip binary
+*.gz binary
+*.woff binary
+*.woff2 binary
+*.mp3 binary
+*.mp4 binary
+*.pyc binary
+*.coverage binary

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -109,7 +109,7 @@ def test_china_today_start_utc_just_after_midnight():
 
 
 def test_china_today_start_utc_accepts_utc_input():
-    utc_moment = datetime(2026, 12, 9, 20, 0, tzinfo=timezone.utc)
+    utc_moment = datetime(2026, 12, 9, 20, 0, tzinfo=UTC)
     assert china_today_start_utc(utc_moment) == datetime(2026, 12, 9, 16, 0, 0)
 
 

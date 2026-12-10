@@ -4,7 +4,7 @@ Pydantic 模型统一用 alias_generator=to_camel 输出 camelCase，
 禁止在业务代码里手写两套字段名。
 """
 
-from api.contracts.analytics import AnalyticsBoardResponse, StudentProfile, MasteryTrendPoint, WeakPoint
+from api.contracts.analytics import AnalyticsBoardResponse, MasteryTrendPoint, StudentProfile, WeakPoint
 from api.contracts.common import (
     GradeResultDTO,
     PageResult,
@@ -21,9 +21,9 @@ from api.contracts.practice import (
     PracticeHistoryItem,
     PracticeHistoryResponse,
     PracticeStartRequest,
+    PracticeStartResponse,
     PracticeSubmitRequest,
     PracticeSubmitResponse,
-    PracticeStartResponse,
 )
 from api.contracts.sales import SalesChatRequest, SalesChatResponse, SalesContext, SalesSubject
 from api.contracts.teaching import SourceRef, TeachingAskRequest, TeachingAskResponse

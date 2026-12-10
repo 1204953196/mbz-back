@@ -1,0 +1,53 @@
+{
+  "ask_available_directions": {
+    "message": "想学编程，有哪些方向？",
+    "expectedIntent": "direction_guide"
+  },
+  "undecided_between_directions": {
+    "message": "我还没想好学前端还是后端。",
+    "expectedIntent": "direction_guide"
+  },
+  "ask_for_go_courses": {
+    "message": "我选了 Go 后端，有哪些课程？",
+    "expectedIntent": "course_intro"
+  },
+  "ask_about_selected_course": {
+    "message": "这门课主要讲什么？",
+    "previousState": {
+      "subjectId": "sub_backend",
+      "subjectName": "后端开发",
+      "subSubjectId": "sub_go",
+      "subSubjectName": "Go 后端",
+      "intent": "course_intro",
+      "stage": "recommended"
+    },
+    "expectedIntent": "course_intro"
+  },
+  "ask_enrollment_materials": {
+    "message": "报名要准备什么？",
+    "expectedIntent": "enrollment_faq"
+  },
+  "ask_employment_guarantee": {
+    "message": "学完包就业吗？",
+    "expectedIntent": "enrollment_faq"
+  },
+  "ask_about_self_study": {
+    "message": "可以自学吗？",
+    "expectedIntent": "study_faq"
+  },
+  "ask_study_duration": {
+    "message": "一般需要学多久？",
+    "expectedIntent": "study_faq"
+  },
+  "consent_with_wechat": {
+    "message": "我同意老师联系我，测试微信是 demo_go。",
+    "expectedIntent": "lead_capture"
+  },
+  "consent_with_previous_contact": {
+    "message": "请记下我刚确认的测试联系方式，我想咨询后端岗位。",
+    "previousMessages": [
+      {"role": "user", "message": "我的测试微信是 demo_go_followup。"}
+    ],
+    "expectedIntent": "lead_capture"
+  }
+}
