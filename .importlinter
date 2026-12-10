@@ -1,0 +1,80 @@
+# Import-linter contracts (doc 01 section 2). PR must pass: lint-imports
+#
+# NOTE: keep this file ASCII-only. Import-linter reads it with the system
+# locale codec, so non-ASCII comments break lint-imports on Windows (GBK).
+# NOTE: list values are split by NEWLINE (not comma), so keep one entry per line.
+#
+#   shared-isolated      shared must not import contexts / api
+#                        (the frontend rule of doc 01 is enforced by review:
+#                        frontend is not a Python package)
+#   contexts-independent the four leaf contexts must not import each other
+#   producers-one-way    exam_paper_generation / exam_grading may only depend
+#                        on shared + self_practice.domain.ports
+#   domain-pure          a context domain layer must not depend on
+#                        infrastructure / interface / application / shared.infrastructure
+
+[importlinter]
+root_packages =
+    api
+    shared
+    contexts
+
+[importlinter:contract:shared-isolated]
+name = shared-isolated
+type = forbidden
+source_modules =
+    shared
+forbidden_modules =
+    contexts
+    api
+
+[importlinter:contract:contexts-independent]
+name = contexts-independent
+type = independence
+modules =
+    contexts.sales_assistant
+    contexts.teaching_assistant
+    contexts.learning_analytics
+    contexts.self_practice
+
+[importlinter:contract:producers-one-way]
+name = producers-one-way
+type = forbidden
+source_modules =
+    contexts.exam_paper_generation
+    contexts.exam_grading
+forbidden_modules =
+    contexts.sales_assistant
+    contexts.teaching_assistant
+    contexts.learning_analytics
+    contexts.self_practice.application
+    contexts.self_practice.infrastructure
+    contexts.self_practice.interface
+    api
+
+[importlinter:contract:domain-pure]
+name = domain-pure
+type = forbidden
+source_modules =
+    contexts.sales_assistant.domain
+    contexts.teaching_assistant.domain
+    contexts.learning_analytics.domain
+    contexts.self_practice.domain
+    contexts.exam_paper_generation.domain
+    contexts.exam_grading.domain
+forbidden_modules =
+    contexts.sales_assistant.infrastructure
+    contexts.sales_assistant.interface
+    contexts.sales_assistant.application
+    contexts.teaching_assistant.infrastructure
+    contexts.teaching_assistant.interface
+    contexts.teaching_assistant.application
+    contexts.learning_analytics.infrastructure
+    contexts.learning_analytics.interface
+    contexts.learning_analytics.application
+    contexts.self_practice.infrastructure
+    contexts.self_practice.interface
+    contexts.self_practice.application
+    contexts.exam_paper_generation.infrastructure
+    contexts.exam_grading.infrastructure
+    shared.infrastructure

@@ -1,0 +1,76 @@
+"""FastAPI 应用实例：中间件 + 全局异常处理 + 路由聚合。
+
+启动：uvicorn api.main:app --reload
+"""
+
+from __future__ import annotations
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from api.handlers import register_exception_handlers
+from api.routes import analytics, health, practice, sales, teaching
+from shared.infrastructure.config import get_settings
+from shared.infrastructure.observability.logging import configure_logging, get_logger
+from shared.infrastructure.observability.tracing import TraceIdMiddleware
+
+logger = get_logger(__name__)
+
+APP_VERSION = "0.1.0"
+APP_DESCRIPTION = "码帮智 · 教育智能体平台 —— 后端服务（组长维护 shared/ + api/）"
+
+
+def create_app() -> FastAPI:
+    """创建并配置 FastAPI 应用。"""
+    settings = get_settings()
+    configure_logging("DEBUG" if settings.debug else "INFO")
+
+    app = FastAPI(
+        title=settings.app_name,
+        version=APP_VERSION,
+        description=APP_DESCRIPTION,
+        docs_url="/docs",
+        openapi_url="/openapi.json",
+    )
+
+    # 中间件：trace_id 必须在最外层，保证响应头一定带 X-Trace-Id
+    app.add_middleware(TraceIdMiddleware)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origin_list,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+        expose_headers=["X-Trace-Id"],
+    )
+
+    register_exception_handlers(app)
+
+    prefix = settings.api_prefix
+    app.include_router(health.router, prefix=prefix)
+    # ---- 领域路由聚合位：各 owner 提交后由组长在此聚合 ----
+    app.include_router(sales.router, prefix=f"{prefix}/sales")
+    app.include_router(teaching.router, prefix=f"{prefix}/teaching")
+    app.include_router(practice.router, prefix=f"{prefix}/practice")
+    app.include_router(analytics.router, prefix=f"{prefix}/analytics")
+
+    @app.get("/", include_in_schema=False)
+    def root() -> dict:
+        """根路径：给出一条可用性提示。"""
+        return {
+            "code": 0,
+            "message": "ok",
+            "data": {
+                "service": settings.app_name,
+                "version": APP_VERSION,
+                "docs": "/docs",
+                "health": f"{prefix}/health",
+            },
+            "traceId": "",
+        }
+
+    logger.info("event=app_created", env=settings.app_env, llm_provider=settings.llm_provider)
+    return app
+
+
+app = create_app()

@@ -1,0 +1,12 @@
+# 运行依赖（与 pyproject.toml [project.dependencies] 对齐）
+fastapi>=0.110
+uvicorn[standard]>=0.27
+sqlalchemy>=2.0
+alembic>=1.13
+pydantic>=2.6
+pydantic-settings>=2.2
+structlog>=24.1
+httpx>=0.27
+
+# 开发/测试依赖
+-r requirements-dev.txt
