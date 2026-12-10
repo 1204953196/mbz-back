@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>营销客服联调</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./page.mjs"></script>
+</head>
+<body>
+  <main>
+    <header class="page-header">
+      <div>
+        <h1>营销客服联调</h1>
+        <p id="mode" class="mode">真实接口</p>
+      </div>
+      <div class="actions">
+        <button id="switch" type="button" aria-controls="chat">临时切出</button>
+        <button id="reopen" type="button">关闭并重开</button>
+      </div>
+    </header>
+
+    <p id="away" class="panel" hidden>已切出营销窗口，切回后可以继续咨询。</p>
+
+    <section id="chat" class="panel" aria-label="营销窗口">
+      <p class="session">会话 ID <code id="session-id"></code></p>
+
+      <fieldset id="directions">
+        <legend>学习方向</legend>
+        <div class="fields">
+          <label>一级分类
+            <select id="subject"></select>
+          </label>
+          <label>二级方向
+            <select id="sub-subject"></select>
+          </label>
+        </div>
+      </fieldset>
+
+      <div id="messages" role="log" aria-label="对话消息" tabindex="0"></div>
+      <p id="empty">暂无消息。可以直接提问，也可以先选择课程方向。</p>
+      <p id="loading" role="status" hidden>正在等待客服回复…</p>
+
+      <form id="message-form">
+        <label for="message">咨询内容</label>
+        <div class="actions">
+          <input id="message" required autocomplete="off" placeholder="例如：想学编程">
+          <button id="send" type="submit" class="primary">发送</button>
+        </div>
+      </form>
+
+      <details id="lead-panel">
+        <summary>自愿留下联系方式</summary>
+        <form id="lead-form" autocomplete="off">
+          <fieldset id="lead-fields">
+            <legend>访客确认</legend>
+            <div class="fields">
+              <label>联系方式
+                <select id="contact-type">
+                  <option value="手机号">手机号</option>
+                  <option value="微信号">微信号</option>
+                </select>
+              </label>
+              <label>本人手机号或微信号
+                <input id="contact" type="password" inputmode="tel" required maxlength="64">
+              </label>
+            </div>
+            <label class="consent">
+              <input id="consent" type="checkbox" required>
+              我同意提交本人联系方式，并由课程老师联系我。
+            </label>
+            <button type="submit">确认留资</button>
+          </fieldset>
+        </form>
+      </details>
+    </section>
+  </main>
+</body>
+</html>

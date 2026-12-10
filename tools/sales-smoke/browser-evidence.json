@@ -1,0 +1,370 @@
+{
+  "browser": {
+    "protocolVersion": "1.3",
+    "product": "Chrome/159.0.8154.58",
+    "revision": "@dddaafb376caed960222ec039fe068737c3bb2db",
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.0.0 Safari/537.36",
+    "jsVersion": "15.9.128.52"
+  },
+  "results": [
+    "样例 loading 显示，发送按钮禁用，结束后显示课程占位",
+    "样例 empty 展示空会话与无课程",
+    "样例 error 同一轮仅提示一次，三类样例无真实 POST",
+    "浏览器真实请求前两轮为同一会话，服务端返回两张课程卡并显示封面占位",
+    "临时切出再切回保留 ID、已有消息和两级方向",
+    "报名与学习 FAQ 的页面来源标题与真实响应一致",
+    "未勾选确认时不发请求，确认后回显脱敏号码及线索 ID，重复提交复用线索 ID",
+    "浏览器挂起真实旧响应，重开后先放行新响应，再放行旧响应，新窗只显示新会话",
+    "浏览器缺 message 请求返回 HTTP 400、40000，定位 message，响应头体 traceId 一致"
+  ],
+  "posts": [
+    {
+      "url": "http://127.0.0.1:8000/api/v1/sales/chat",
+      "method": "POST",
+      "request": {
+        "conversationId": "conv_951e7a26381c",
+        "userId": null,
+        "message": "想学编程",
+        "context": {
+          "subjectId": null,
+          "subSubjectId": null
+        }
+      },
+      "status": 200,
+      "traceHeader": "21b8f870b870",
+      "response": {
+        "code": 0,
+        "message": "ok",
+        "data": {
+          "reply": "你想了解哪个学习方向？可选方向有后端开发。",
+          "intent": "direction_guide",
+          "subject": null,
+          "subSubject": null,
+          "courses": [],
+          "leadCaptured": false,
+          "leadId": null,
+          "sessionId": "conv_951e7a26381c"
+        },
+        "traceId": "21b8f870b870"
+      }
+    },
+    {
+      "url": "http://127.0.0.1:8000/api/v1/sales/chat",
+      "method": "POST",
+      "request": {
+        "conversationId": "conv_951e7a26381c",
+        "userId": null,
+        "message": "我想了解 Go 后端",
+        "context": {
+          "subjectId": "sub_backend",
+          "subSubjectId": "sub_go"
+        }
+      },
+      "status": 200,
+      "traceHeader": "577967ffb43d",
+      "response": {
+        "code": 0,
+        "message": "ok",
+        "data": {
+          "reply": "《Go 后端开发实战》从零到独立部署的 Go 后端课程，覆盖并发、数据库与工程化。",
+          "intent": "course_intro",
+          "subject": {
+            "subjectId": "sub_backend",
+            "subjectName": "后端开发"
+          },
+          "subSubject": {
+            "subSubjectId": "sub_go",
+            "subSubjectName": "Go 后端"
+          },
+          "courses": [
+            {
+              "courseId": "cou_go_01",
+              "courseName": "Go 后端开发实战",
+              "durationMinutes": 96,
+              "coverUrl": "https://example.com/cover/go.jpg",
+              "intro": "从零到独立部署的 Go 后端课程，覆盖并发、数据库与工程化。"
+            },
+            {
+              "courseId": "cou_go_02",
+              "courseName": "Go 高并发进阶",
+              "durationMinutes": 72,
+              "coverUrl": "https://example.com/cover/go-advanced.jpg",
+              "intro": "goroutine 调优、内存模型与性能剖析实战。"
+            }
+          ],
+          "leadCaptured": false,
+          "leadId": null,
+          "sessionId": "conv_951e7a26381c"
+        },
+        "traceId": "577967ffb43d"
+      }
+    },
+    {
+      "url": "http://127.0.0.1:8000/api/v1/sales/chat",
+      "method": "POST",
+      "request": {
+        "conversationId": "conv_951e7a26381c",
+        "userId": null,
+        "message": "可以开发票吗？",
+        "context": {
+          "subjectId": "sub_backend",
+          "subSubjectId": "sub_go"
+        }
+      },
+      "status": 200,
+      "traceHeader": "89ff54bf16b5",
+      "response": {
+        "code": 0,
+        "message": "ok",
+        "data": {
+          "reply": "可以，下单后联系客服登记开票信息。\n来源：FAQ《可以开发票吗？》",
+          "intent": "enrollment_faq",
+          "subject": {
+            "subjectId": "sub_backend",
+            "subjectName": "后端开发"
+          },
+          "subSubject": {
+            "subSubjectId": "sub_go",
+            "subSubjectName": "Go 后端"
+          },
+          "courses": [],
+          "leadCaptured": false,
+          "leadId": null,
+          "sessionId": "conv_951e7a26381c"
+        },
+        "traceId": "89ff54bf16b5"
+      }
+    },
+    {
+      "url": "http://127.0.0.1:8000/api/v1/sales/chat",
+      "method": "POST",
+      "request": {
+        "conversationId": "conv_951e7a26381c",
+        "userId": null,
+        "message": "课程适合零基础吗？",
+        "context": {
+          "subjectId": "sub_backend",
+          "subSubjectId": "sub_go"
+        }
+      },
+      "status": 200,
+      "traceHeader": "55b3319d0812",
+      "response": {
+        "code": 0,
+        "message": "ok",
+        "data": {
+          "reply": "适合。课程从变量与函数讲起，每章配套练习与章节考试。\n来源：FAQ《课程适合零基础吗？》",
+          "intent": "study_faq",
+          "subject": {
+            "subjectId": "sub_backend",
+            "subjectName": "后端开发"
+          },
+          "subSubject": {
+            "subSubjectId": "sub_go",
+            "subSubjectName": "Go 后端"
+          },
+          "courses": [],
+          "leadCaptured": false,
+          "leadId": null,
+          "sessionId": "conv_951e7a26381c"
+        },
+        "traceId": "55b3319d0812"
+      }
+    },
+    {
+      "url": "http://127.0.0.1:8000/api/v1/sales/chat",
+      "method": "POST",
+      "request": {
+        "conversationId": "conv_951e7a26381c",
+        "userId": null,
+        "message": "我同意老师联系我，手机号：123****8901，想学Go 后端。",
+        "context": {
+          "subjectId": "sub_backend",
+          "subSubjectId": "sub_go"
+        }
+      },
+      "status": 200,
+      "traceHeader": "08cd87164c25",
+      "response": {
+        "code": 0,
+        "message": "ok",
+        "data": {
+          "reply": "已保存你的联系方式（123****8901）。VIP 报到已登记。",
+          "intent": "lead_capture",
+          "subject": {
+            "subjectId": "sub_backend",
+            "subjectName": "后端开发"
+          },
+          "subSubject": {
+            "subSubjectId": "sub_go",
+            "subSubjectName": "Go 后端"
+          },
+          "courses": [],
+          "leadCaptured": true,
+          "leadId": "lead_86d183499cd0",
+          "sessionId": "conv_951e7a26381c"
+        },
+        "traceId": "08cd87164c25"
+      }
+    },
+    {
+      "url": "http://127.0.0.1:8000/api/v1/sales/chat",
+      "method": "POST",
+      "request": {
+        "conversationId": "conv_951e7a26381c",
+        "userId": null,
+        "message": "我同意老师联系我，手机号：123****8901，想学Go 后端。",
+        "context": {
+          "subjectId": "sub_backend",
+          "subSubjectId": "sub_go"
+        }
+      },
+      "status": 200,
+      "traceHeader": "cc12153ad673",
+      "response": {
+        "code": 0,
+        "message": "ok",
+        "data": {
+          "reply": "已保存你的联系方式（123****8901）。VIP 报到已登记。",
+          "intent": "lead_capture",
+          "subject": {
+            "subjectId": "sub_backend",
+            "subjectName": "后端开发"
+          },
+          "subSubject": {
+            "subSubjectId": "sub_go",
+            "subSubjectName": "Go 后端"
+          },
+          "courses": [],
+          "leadCaptured": true,
+          "leadId": "lead_86d183499cd0",
+          "sessionId": "conv_951e7a26381c"
+        },
+        "traceId": "cc12153ad673"
+      }
+    },
+    {
+      "url": "http://127.0.0.1:8000/api/v1/sales/chat",
+      "method": "POST",
+      "request": {
+        "conversationId": "conv_951e7a26381c",
+        "userId": null,
+        "message": "可以开发票吗？",
+        "context": {
+          "subjectId": "sub_backend",
+          "subSubjectId": "sub_go"
+        }
+      },
+      "status": 200,
+      "traceHeader": "b0af3f1c76ab",
+      "response": {
+        "code": 0,
+        "message": "ok",
+        "data": {
+          "reply": "可以，下单后联系客服登记开票信息。\n来源：FAQ《可以开发票吗？》",
+          "intent": "enrollment_faq",
+          "subject": {
+            "subjectId": "sub_backend",
+            "subjectName": "后端开发"
+          },
+          "subSubject": {
+            "subSubjectId": "sub_go",
+            "subSubjectName": "Go 后端"
+          },
+          "courses": [],
+          "leadCaptured": false,
+          "leadId": null,
+          "sessionId": "conv_951e7a26381c"
+        },
+        "traceId": "b0af3f1c76ab"
+      }
+    },
+    {
+      "url": "http://127.0.0.1:8000/api/v1/sales/chat",
+      "method": "POST",
+      "request": {
+        "conversationId": "conv_66c9485b63a4",
+        "userId": null,
+        "message": "重开后想学编程",
+        "context": {
+          "subjectId": null,
+          "subSubjectId": null
+        }
+      },
+      "status": 200,
+      "traceHeader": "46c512c4a32e",
+      "response": {
+        "code": 0,
+        "message": "ok",
+        "data": {
+          "reply": "你想了解哪个学习方向？可选方向有后端开发。",
+          "intent": "direction_guide",
+          "subject": null,
+          "subSubject": null,
+          "courses": [],
+          "leadCaptured": false,
+          "leadId": null,
+          "sessionId": "conv_66c9485b63a4"
+        },
+        "traceId": "46c512c4a32e"
+      }
+    },
+    {
+      "url": "http://127.0.0.1:8000/api/v1/sales/chat",
+      "method": "POST",
+      "request": {
+        "conversationId": "conv_66c9485b63a4"
+      },
+      "status": 400,
+      "traceHeader": "137b28e234b2",
+      "response": {
+        "code": 40000,
+        "message": "请求参数不合法",
+        "data": [
+          {
+            "loc": [
+              "body",
+              "message"
+            ],
+            "msg": "Field required"
+          }
+        ],
+        "traceId": "137b28e234b2"
+      }
+    }
+  ],
+  "sqlite": {
+    "leads": [
+      {
+        "leadId": "lead_86d183499cd0",
+        "conversationId": "conv_951e7a26381c",
+        "studentId": null,
+        "channel": "web",
+        "status": "new",
+        "vipReported": 1
+      }
+    ],
+    "messages": [
+      {
+        "conversationId": "conv_66c9485b63a4",
+        "role": "assistant",
+        "count": 1
+      },
+      {
+        "conversationId": "conv_66c9485b63a4",
+        "role": "user",
+        "count": 1
+      },
+      {
+        "conversationId": "conv_951e7a26381c",
+        "role": "assistant",
+        "count": 7
+      },
+      {
+        "conversationId": "conv_951e7a26381c",
+        "role": "user",
+        "count": 7
+      }
+    ]
+  }
+}
