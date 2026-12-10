@@ -1,14 +1,13 @@
-"""容器启动入口：迁移 -> 种子数据 -> uvicorn。
+"""本地启动入口：迁移 -> 种子数据 -> uvicorn。
 
-由 Dockerfile 的 CMD 调用，也可手动跑：
+一条命令把本地环境拉起来：
 
     python -m scripts.startup
 
 设计要点：
 - 迁移走 Alembic（组长唯一 DDL 出口），不依赖 create_all；
 - 种子数据幂等（按主键覆盖），可重复执行；
-- 用 Python 入口而不是 shell 脚本，避免 Windows 开发机上的 CRLF 换行
-  导致容器内 `#!/bin/sh` 脚本报 "not found"。
+- 用 Python 入口而不是 shell 脚本，避免 Windows 开发机上的 CRLF 换行问题。
 """
 
 from __future__ import annotations
@@ -29,8 +28,7 @@ def _log(message: str) -> None:
 def wait_for_database(timeout_seconds: int = 60, interval_seconds: float = 2.0) -> None:
     """等待本机 MySQL 可连接（带上限）。
 
-    MySQL 改为本机原生服务部署后，compose 不再提供 mysql 服务与 healthcheck 排序，
-    容器 / 服务启动时 MySQL 可能还没就绪，这里做有上限的等待，避免第一次迁移就失败。
+    MySQL 是本机原生服务，启动时可能还没就绪，这里做有上限的等待，避免第一次迁移就失败。
     """
     import time
 

@@ -324,13 +324,42 @@ def test_id_prefixes_match_contract(contract_text):
 
 
 # --------------------------------------------------------------------------
-# 契约副本一致性
+# 开发包副本一致性
 # --------------------------------------------------------------------------
-def test_repo_contract_matches_distributed_package():
-    """仓库内的契约副本必须与开发包（mbz/docs）逐字节一致，防止分发时漂移。"""
-    distributed = ROOT.parent.parent / "docs" / "02-统一字段与数据契约.md"
-    if not distributed.exists():
-        pytest.skip("开发包副本不存在（单机仓库场景）")
-    assert CONTRACT.read_bytes() == distributed.read_bytes(), (
-        "仓库内契约副本与开发包不一致，请以开发包为准重新拷贝"
+#: 小组开发包清单：(仓库正本相对 docs/ 的路径, 工作区分发副本相对工作区根的路径)
+GROUP_PACKAGE_FILES = (
+    ("AGENTS.md", "AGENTS.md"),
+    ("00-总览-范围分组与里程碑.md", "docs/00-总览-范围分组与里程碑.md"),
+    ("01-统一约束规范.md", "docs/01-统一约束规范.md"),
+    ("02-统一字段与数据契约.md", "docs/02-统一字段与数据契约.md"),
+    ("03-任务卡-组长.md", "docs/03-任务卡-组长.md"),
+    ("04-任务卡-组员1-练习闭环.md", "docs/04-任务卡-组员1-练习闭环.md"),
+    ("05-任务卡-组员2-营销客服.md", "docs/05-任务卡-组员2-营销客服.md"),
+    ("06-任务卡-组员3-答疑助教.md", "docs/06-任务卡-组员3-答疑助教.md"),
+    ("07-任务卡-组员4-学情分析.md", "docs/07-任务卡-组员4-学情分析.md"),
+    ("08-组长模块完成情况清单.md", "docs/08-组长模块完成情况清单.md"),
+)
+
+
+@pytest.mark.parametrize(
+    ("repo_rel", "mirror_rel"),
+    GROUP_PACKAGE_FILES,
+    ids=[repo_rel for repo_rel, _ in GROUP_PACKAGE_FILES],
+)
+def test_group_package_matches_distributed_copy(repo_rel: str, mirror_rel: str):
+    """仓库内的开发包正本必须与工作区分发副本逐字节一致，防止分发时漂移。
+
+    开发包正本随本仓库版本化（`docs/AGENTS.md` + `docs/00~08`），
+    工作区根目录保留同名分发副本供成员与 AI 代理阅读；两边任一文件
+    单独改动都会造成"代理按旧规范写代码、正本却显示已同步"的静默漂移，
+    所以逐文件比对字节内容，不一致时点名是哪一个文件。
+    """
+    repo_file = ROOT / "docs" / repo_rel
+    mirror = ROOT.parent.parent / mirror_rel
+    assert repo_file.exists(), f"仓库内缺少开发包正本：docs/{repo_rel}"
+    if not mirror.exists():
+        pytest.skip(f"工作区分发副本不存在（单机仓库场景）：{mirror_rel}")
+    assert repo_file.read_bytes() == mirror.read_bytes(), (
+        f"开发包正本 docs/{repo_rel} 与工作区分发副本 {mirror_rel} 不一致，"
+        "请以仓库为准重新拷贝"
     )
