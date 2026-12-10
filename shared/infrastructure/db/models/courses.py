@@ -1,4 +1,4 @@
-"""courses 表：课程（同步缓存表）。"""
+"""courses 表：课程（由既有课程系统同步而来，只读，组长维护）。"""
 
 from __future__ import annotations
 
@@ -7,15 +7,16 @@ from datetime import datetime
 from sqlalchemy import DateTime, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
-from shared.infrastructure.db.base import Base, utcnow
+from shared.infrastructure.db.base import MYSQL_TABLE_ARGS, Base, utcnow
 
 
 class Course(Base):
-    """课程，含一级/二级分类。"""
+    """课程，含一级/二级分类；id 为外部透传。"""
 
     __tablename__ = "courses"
+    __table_args__ = MYSQL_TABLE_ARGS
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, comment="cou_xxx")
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, comment="外部透传：上游 courseId")
     name: Mapped[str] = mapped_column(String(255), nullable=False, comment="课程名")
     subject_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True, comment="一级分类")
     subject_name: Mapped[str | None] = mapped_column(String(255), nullable=True, comment="一级分类名")

@@ -1,9 +1,11 @@
-"""数据库会话管理：SQLite / MySQL 按 URL 前缀自动切换。
+"""数据库会话管理：MySQL 8。
 
-- get_engine()：按 URL 建引擎（SQLite 需 check_same_thread=False）
+- get_engine()：按 URL 建引擎（连接池预检 + 定时回收，防 MySQL wait_timeout 断连）
 - get_session_factory()：会话工厂
 - get_session()：FastAPI 依赖注入用的会话生成器
 - init_db()：本地开发用建表（生产走 Alembic 迁移）
+
+口径：**只支持 MySQL**。URL 不是 mysql:// 开头时直接报错，不做静默降级。
 """
 
 from __future__ import annotations
@@ -18,18 +20,38 @@ from shared.infrastructure.config import get_settings
 from shared.infrastructure.db.base import Base
 
 
-def _engine_kwargs(url: str) -> dict:
-    """按数据库类型补充引擎参数。"""
-    if url.startswith("sqlite"):
-        return {"connect_args": {"check_same_thread": False}}
-    if url.startswith("mysql"):
-        return {"pool_pre_ping": True, "pool_recycle": 3600}
-    return {}
+def _engine_kwargs() -> dict:
+    """MySQL 引擎参数。
+
+    pool_pre_ping：MySQL 默认 8 小时 wait_timeout 会断连，用前先探活；
+    pool_recycle：连接存活时间略短于服务端超时，避免拿到已失效连接。
+    """
+    settings = get_settings()
+    return {
+        "echo": settings.sql_echo,
+        "pool_pre_ping": True,
+        "pool_recycle": settings.db_pool_recycle,
+        "pool_size": settings.db_pool_size,
+        "max_overflow": settings.db_max_overflow,
+        "pool_timeout": settings.db_pool_timeout,
+        "future": True,
+    }
+
+
+def _assert_mysql_url(url: str) -> None:
+    """连接串必须是 MySQL，否则早失败（错误信息要能一眼看懂怎么改）。"""
+    if not url.startswith("mysql"):
+        raise RuntimeError(
+            "本项目只支持 MySQL 8，收到非 MySQL 连接串。"
+            "请把 DATABASE_URL 设为 mysql+pymysql://user:password@host:3306/db?charset=utf8mb4"
+            f"（当前值：{url.split('://', 1)[0]}://...）"
+        )
 
 
 @lru_cache(maxsize=8)
 def _cached_engine(url: str) -> Engine:
-    return create_engine(url, echo=False, future=True, **_engine_kwargs(url))
+    _assert_mysql_url(url)
+    return create_engine(url, **_engine_kwargs())
 
 
 def get_engine(database_url: str | None = None) -> Engine:
