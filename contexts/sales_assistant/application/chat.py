@@ -5,8 +5,14 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Protocol
 
+from contexts.sales_assistant.application.support_turn import FaqAnswer
 from contexts.sales_assistant.domain.direction import (
-    DirectionState, GuideAction, GuideStage, Subject, SubSubject, advance_direction,
+    DirectionState,
+    GuideAction,
+    GuideStage,
+    Subject,
+    SubSubject,
+    advance_direction,
 )
 from contexts.sales_assistant.domain.intents import SalesIntent
 from contexts.sales_assistant.domain.ports import CourseApiPort
@@ -46,6 +52,7 @@ class ChatReply:
     state: DirectionState
     courses: list[dict] = field(default_factory=list)
     lead_id: str | None = None
+    faq_title: str | None = None
 
     @property
     def intent(self) -> SalesIntent:
@@ -116,13 +123,13 @@ def _ask_direction(tree: list[Subject], subject_id: str | None) -> str:
 
 
 class SalesChat:
-    """save_turn 一次保存 source=sales 的用户问题与助手答复。"""
+    """save_turn 一次保存到 sales_messages 的用户问题与助手答复。"""
 
     def __init__(
         self, language: ChatLanguagePort, courses: CourseApiPort, memory: MemoryPort, *,
-        faq: Callable[[ChatTurn, DirectionState], str],
+        faq: Callable[[ChatTurn, DirectionState], FaqAnswer],
         capture: Callable[[ChatTurn, DirectionState], tuple[str, str | None]],
-        save_turn: Callable[[ChatTurn, str], None],
+        save_turn: Callable[[ChatTurn, str, str | None], None],
     ) -> None:
         self._language = language
         self._courses = courses
@@ -137,7 +144,8 @@ class SalesChat:
         decision = self._language.classify(turn.message, _payload(previous))
         state = replace(previous, intent=decision.intent)
         if decision.intent in (SalesIntent.ENROLLMENT_FAQ, SalesIntent.STUDY_FAQ):
-            result = ChatReply(turn.conversation_id, self._faq(turn, state), state)
+            answer = self._faq(turn, state)
+            result = ChatReply(turn.conversation_id, answer.reply, state, faq_title=answer.title)
         elif decision.intent == SalesIntent.LEAD_CAPTURE:
             text, lead_id = self._capture(turn, state)
             if lead_id:
@@ -145,7 +153,7 @@ class SalesChat:
             result = ChatReply(turn.conversation_id, text, state, lead_id=lead_id)
         else:
             result = self._guide(turn, previous, decision)
-        self._save_turn(turn, result.reply)
+        self._save_turn(turn, result.reply, result.faq_title)
         self._memory.set(key, _payload(result.state), ttl_seconds=_MEMORY_TTL_SECONDS)
         return result
 
@@ -163,8 +171,8 @@ class SalesChat:
             state = replace(previous, intent=SalesIntent.DIRECTION_GUIDE)
             explanation = self._faq(turn, state)
             names = "、".join(subject.name for subject in tree)
-            reply = f"当前目录有{names}。\n{explanation}" if names else explanation
-            return ChatReply(turn.conversation_id, reply, state)
+            reply = f"当前目录有{names}。\n{explanation.reply}" if names else explanation.reply
+            return ChatReply(turn.conversation_id, reply, state, faq_title=explanation.title)
         primary, secondary, ambiguous = _mentions(turn, tree, previous)
         if ambiguous or decision.uncertain:
             state = replace(previous, intent=SalesIntent.DIRECTION_GUIDE, stage=GuideStage.CLASSIFYING)

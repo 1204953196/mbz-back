@@ -1,6 +1,5 @@
 """在请求边界装配营销用例，模型、会话及记忆使用团队依赖。"""
 
-from collections.abc import Iterator
 from functools import lru_cache
 from typing import Annotated
 
@@ -35,15 +34,9 @@ def get_sales_chat(
     llm: Annotated[LLMPort, Depends(get_llm)],
     memory: Annotated[MemoryPort, Depends(get_memory)],
     courses: Annotated[CourseApiPort, Depends(get_courses)],
-) -> Iterator[SalesChat]:
-    try:
-        yield SalesChat(
-            SalesLanguage(llm), courses, memory, faq=FaqAnswers.local(llm),
-            capture=LeadCapture(llm, LeadRepository(session.get_bind().engine), LocalVipReport()),
-            save_turn=ConversationRepository(session).save_turn,
-        )
-    finally:
-        # 公共模型工厂按请求创建适配器。真实适配器持有 HTTP 客户端。
-        close = getattr(llm, "close", None)
-        if callable(close):
-            close()
+) -> SalesChat:
+    return SalesChat(
+        SalesLanguage(llm), courses, memory, faq=FaqAnswers.local(llm).resolve,
+        capture=LeadCapture(llm, LeadRepository(session.get_bind().engine), LocalVipReport()),
+        save_turn=ConversationRepository(session).save_turn,
+    )

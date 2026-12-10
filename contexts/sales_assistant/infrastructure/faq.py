@@ -1,9 +1,9 @@
 """通过共享检索端口查 FAQ，并在交给模型前核验片段出处。"""
 
-from pathlib import Path
 import re
+from pathlib import Path
 
-from contexts.sales_assistant.application.support_turn import SupportTurn
+from contexts.sales_assistant.application.support_turn import FaqAnswer, SupportTurn
 from contexts.sales_assistant.domain.direction import DirectionState
 from shared.common.exception.base import LLMUnavailableException
 from shared.infrastructure.config import get_settings
@@ -79,6 +79,12 @@ class FaqAnswers:
         return title, answer
 
     def answer(self, query: str) -> str:
+        return self._lookup(query).reply
+
+    def resolve(self, turn: SupportTurn, state: DirectionState) -> FaqAnswer:
+        return self._lookup(turn.message)
+
+    def _lookup(self, query: str) -> FaqAnswer:
         hits = self.retrieval.search(query, top_k=5, collection=_COLLECTION, threshold=self.threshold)
         candidates = []
         for hit in hits:
@@ -88,7 +94,7 @@ class FaqAnswers:
             if type(score) in (float, int) and 0 < score <= 1 and score >= self.threshold:
                 candidates.append((score, hit))
         if not candidates or not self.path.is_file():
-            return _FALLBACK
+            return FaqAnswer(_FALLBACK)
         source = self.path.read_text(encoding="utf-8-sig")
         for _, hit in sorted(candidates, key=lambda item: item[0], reverse=True):
             verified = self._verify(hit, source)
@@ -96,7 +102,7 @@ class FaqAnswers:
                 title, answer = verified
                 break
         else:
-            return _FALLBACK
+            return FaqAnswer(_FALLBACK)
 
         messages = [
             {"role": "system", "content": "从给定 FAQ 的回答中选取能独立作答的完整原句，保留条件与限定。只返回含 reply 的 JSON。"},
@@ -110,4 +116,4 @@ class FaqAnswers:
         # 保留上下文：只能选择从开头起的完整句子，以免丢掉资格条件或反转否定。
         if not isinstance(reply, str) or not answer.startswith(reply) or not reply.endswith(("。", "！", "？")):
             reply = answer
-        return f"{reply}\n来源：FAQ《{title}》"
+        return FaqAnswer(f"{reply}\n来源：FAQ《{title}》", title)

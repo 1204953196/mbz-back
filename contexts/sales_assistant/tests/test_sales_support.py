@@ -1,12 +1,12 @@
 """报名、学习咨询与留资的离线验收。"""
 
-from concurrent.futures import ThreadPoolExecutor
 import json
+from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from unittest.mock import Mock
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from api.contracts.sales import SalesChatRequest
@@ -66,11 +66,8 @@ def test_local_faq_answers_in_frozen_response(title, intent):
 
 
 @pytest.fixture
-def db(tmp_path):
-    engine = create_engine(f"sqlite:///{(tmp_path / 'leads.db').as_posix()}")
-    Lead.__table__.create(engine)
-    yield engine
-    engine.dispose()
+def db(sales_db):
+    return sales_db
 
 
 def capture_request(engine, vip, message=PHONE_TURN, fields=FIELDS, conversation=CONV, llm=None):
@@ -198,6 +195,7 @@ def test_duplicate_json_keys_are_rejected_and_valid_retry_can_recover(db):
 
 def test_does_not_report_if_database_insert_fails(db):
     from sqlalchemy import event
+
     from shared.common.exception.base import InternalErrorException
 
     @event.listens_for(Lead, "before_insert", once=True)

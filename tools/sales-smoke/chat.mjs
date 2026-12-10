@@ -96,6 +96,9 @@ export async function sendTurn(conversation, message, request) {
     if (typeof data.reply !== 'string' || !Array.isArray(data.courses)) {
       throw new Error('接口返回了不完整的咨询结果。');
     }
+    if (data.courses.some((course) => typeof course?.courseId !== 'string')) {
+      throw new Error('课程 ID 必须由接口以字符串返回。');
+    }
     if (data.intent === 'direction_guide' || data.intent === 'course_intro') {
       conversation.context = {
         subjectId: data.subject?.subjectId ?? null,

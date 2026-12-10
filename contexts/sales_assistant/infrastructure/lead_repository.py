@@ -1,10 +1,10 @@
 """在同一数据库连接上串行完成联系方式去重、建档和记录桩回执。"""
 
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
-import re
 
 from sqlalchemy import Engine, select, text
 from sqlalchemy.exc import SQLAlchemyError
@@ -57,11 +57,6 @@ class LeadRepository:
     @contextmanager
     def _transaction(self, conversation_id: str) -> Iterator[Session]:
         with self.engine.connect() as conn:
-            if conn.dialect.name == "sqlite":
-                with Session(conn) as session, session.begin():
-                    session.execute(text("BEGIN IMMEDIATE"))
-                    yield session
-                return
             if conn.dialect.name != "mysql":
                 raise InternalErrorException("不支持当前线索数据库")
             # MySQL 的命名锁属于连接；须在事务提交之后、连接归还连接池之前释放。

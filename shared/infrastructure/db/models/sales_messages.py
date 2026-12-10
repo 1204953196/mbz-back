@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, String
+from sqlalchemy import JSON, String
+from sqlalchemy.dialects.mysql import DATETIME
 from sqlalchemy.orm import Mapped, mapped_column
 
 from shared.infrastructure.db.base import MYSQL_TABLE_ARGS, Base, LongText, utcnow
@@ -34,5 +35,5 @@ class SalesMessage(Base):
         JSON, nullable=True, comment="assistant 消息的溯源数组（FAQ 来源）"
     )
     created_at: Mapped[datetime] = mapped_column(
-        DateTime, nullable=False, default=utcnow, comment="创建时间"
+        DATETIME(fsp=6), nullable=False, default=utcnow, comment="创建时间"
     )

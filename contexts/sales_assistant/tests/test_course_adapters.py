@@ -2,19 +2,19 @@
 
 import httpx
 import pytest
-from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from contexts.sales_assistant.infrastructure.course_api import (
-    HttpCourseApiAdapter, LocalCourseApiAdapter, open_course_api,
+    HttpCourseApiAdapter,
+    LocalCourseApiAdapter,
+    open_course_api,
 )
 from shared.common.exception.base import InternalErrorException
 from shared.infrastructure.db.models.courses import Course
 
 
-def test_local_tree_and_courses_use_both_ids():
-    engine = create_engine("sqlite://")
-    Course.__table__.create(engine)
+def test_local_tree_and_courses_use_both_ids(sales_db):
+    engine = sales_db
     sessions = sessionmaker(engine)
     with sessions.begin() as session:
         for primary in ("a", "b"):
@@ -26,7 +26,6 @@ def test_local_tree_and_courses_use_both_ids():
         {"courseId": "cou_a", "courseName": "a", "durationMinutes": 96, "coverUrl": None, "intro": None}
     ]
     assert adapter.get_front_course_list("a", "other") == []
-    engine.dispose()
 
 
 def test_http_paths_mapping_cache_expiry_and_no_course_cache():
@@ -81,11 +80,8 @@ def test_http_failure_can_be_retried(failure):
         assert adapter.get_all_subject() == []
 
 
-def test_factory_defaults_to_local_and_accepts_http_transport(tmp_path):
-    url = f"sqlite:///{(tmp_path / 'courses.db').as_posix()}"
-    engine = create_engine(url)
-    Course.__table__.create(engine)
-    engine.dispose()
+def test_factory_defaults_to_local_and_accepts_http_transport(sales_db):
+    url = sales_db.url.render_as_string(hide_password=False)
     with open_course_api(database_url=url) as local:
         assert isinstance(local, LocalCourseApiAdapter)
         assert local.get_all_subject() == []

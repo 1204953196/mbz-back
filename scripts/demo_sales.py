@@ -1,19 +1,17 @@
-"""在独立 SQLite 上启动营销 FastAPI 演示，并按会话回查脱敏结果。"""
+"""在独立 MySQL 8 演示库上启动营销 FastAPI 演示，并按会话回查脱敏结果。"""
 
 from __future__ import annotations
 
 import argparse
-from contextlib import closing
 import json
 import os
-from pathlib import Path
 import re
-import sqlite3
-from tempfile import mkdtemp
+
+from sqlalchemy import select
+from sqlalchemy.engine import make_url
 
 from shared.infrastructure.llm.fake import FakeLLMAdapter
 from shared.infrastructure.llm.port import LLMResult
-
 
 DEMO_INTENTS = {
     "我想了解 Go 后端": "course_intro",
@@ -64,22 +62,27 @@ def _demo_model() -> FakeLLMAdapter:
     return DemoLLM()
 
 
+def configure_demo() -> None:
+    """仅接入显式指定的独立演示库，不打印凭据或操作业务库。"""
+    url = os.environ.get("SALES_DEMO_DATABASE_URL", "")
+    if not url:
+        raise SystemExit("请先设置 SALES_DEMO_DATABASE_URL，指向已建好的 MySQL 营销演示库。")
+    target = make_url(url)
+    if target.get_backend_name() != "mysql" or target.database != "mbz_sales_demo":
+        raise SystemExit("仅接受 MySQL 的 mbz_sales_demo 专用演示库。")
+    os.environ.update(DATABASE_URL=url, APP_ENV="dev", API_PREFIX="/api/v1",
+                      LLM_PROVIDER="fake", CORS_ORIGINS="http://127.0.0.1:5173")
+    from shared.infrastructure.config import get_settings
+    get_settings.cache_clear()
+
+
 def serve() -> None:
-    """迁移、导入种子并启动仅监听回环地址的真实 API。"""
-    db = Path(mkdtemp(prefix="mbz-sales-demo-")) / "sales.db"
-    os.environ.update(
-        DATABASE_URL=f"sqlite:///{db.as_posix()}",
-        APP_ENV="dev",
-        API_PREFIX="/api/v1",
-        LLM_PROVIDER="fake",
-        CORS_ORIGINS="http://127.0.0.1:5173",
-        CHUNKS_FILE=str(db.with_name("chunks.jsonl")),
-    )
+    """迁移、导入种子并启动仅监听回环地址的营销演示 API。"""
+    configure_demo()
+    import uvicorn
+    from alembic.config import Config
 
     from alembic import command
-    from alembic.config import Config
-    import uvicorn
-
     from api.dependencies import get_llm
     from api.main import app
     from scripts.seed_data import seed
@@ -89,27 +92,31 @@ def serve() -> None:
     with get_session_factory()() as session:
         counts = seed(session)
     app.dependency_overrides[get_llm] = _demo_model
-    print(f"SQLite: {db} | 种子课程: {counts['courses']} | 模型: 离线演示桩", flush=True)
+    print(f"MySQL: mbz_sales_demo | 种子课程: {counts['courses']} | 模型: 离线演示桩", flush=True)
     uvicorn.run(app, host="127.0.0.1", port=8000)
 
 
-def verify(db: Path, conversation_id: str, lead_id: str, turns: int) -> None:
+def verify(conversation_id: str, lead_id: str, turns: int) -> None:
     """只读核对游客归属、营销问答顺序和本地 VIP 桩回执。"""
     if turns < 1 or not re.fullmatch(r"conv_[0-9a-f]{12}", conversation_id):
         raise SystemExit("请提供有效的会话 ID 和正整数轮数。")
     if not re.fullmatch(r"lead_[0-9a-f]{12}", lead_id):
         raise SystemExit("请提供有效的线索 ID。")
 
-    with closing(sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)) as conn:
-        messages = conn.execute("""
-            SELECT role, user_id FROM conversation_messages
-            WHERE conversation_id = ? AND source = 'sales'
-            ORDER BY created_at, rowid
-        """, (conversation_id,)).fetchall()
-        leads = conn.execute("""
-            SELECT id, student_id, channel, status, vip_reported
-            FROM leads WHERE conversation_id = ?
-        """, (conversation_id,)).fetchall()
+    configure_demo()
+    from shared.infrastructure.db.models import Lead, SalesMessage
+    from shared.infrastructure.db.session import get_session_factory
+
+    with get_session_factory()() as session:
+        messages = session.execute(
+            select(SalesMessage.role, SalesMessage.user_id)
+            .where(SalesMessage.conversation_id == conversation_id)
+            .order_by(SalesMessage.created_at, SalesMessage.id)
+        ).all()
+        leads = session.execute(
+            select(Lead.id, Lead.student_id, Lead.channel, Lead.status, Lead.vip_reported)
+            .where(Lead.conversation_id == conversation_id)
+        ).all()
 
     if messages != [("user", None), ("assistant", None)] * turns:
         raise SystemExit("营销问答轮数、角色顺序或游客归属不符合预期。")
@@ -118,7 +125,7 @@ def verify(db: Path, conversation_id: str, lead_id: str, turns: int) -> None:
 
     print(json.dumps({
         "conversationId": conversation_id,
-        "source": "sales",
+        "table": "sales_messages",
         "turns": turns,
         "messageCount": len(messages),
         "userId": None,
@@ -134,9 +141,8 @@ def main() -> None:
     """解析演示启动或回查参数。"""
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("serve", help="用全新的临时 SQLite 启动本地营销 API")
+    commands.add_parser("serve", help="用独立 MySQL 演示库 启动本地营销 API")
     check = commands.add_parser("verify", help="回查演示会话和线索")
-    check.add_argument("db", type=Path)
     check.add_argument("conversation_id")
     check.add_argument("lead_id")
     check.add_argument("--turns", type=int, required=True)
@@ -144,7 +150,7 @@ def main() -> None:
     if args.command == "serve":
         serve()
     else:
-        verify(args.db, args.conversation_id, args.lead_id, args.turns)
+        verify(args.conversation_id, args.lead_id, args.turns)
 
 
 if __name__ == "__main__":

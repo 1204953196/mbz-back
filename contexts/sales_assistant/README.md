@@ -11,7 +11,7 @@
 | infrastructure | 课程适配器、FAQ 检索、模型适配、线索及消息仓储 |
 | interface | 冻结请求转换、响应序列化与依赖装配 |
 
-本分支使用 `8029b03` 的公共骨架。复核了最新主干 `175bbe9`，`api/contracts/sales.py` 和 [课程端口](domain/ports.py) 与本分支对应的 02 §6.4 和 §5.3 签名一致。应用共用团队前缀和异常处理，营销路由由 `api/routes/sales.py` 挂载。领域层依赖标准库和 Pydantic，四层依赖由 `import-linter` 校验。
+本分支已合入团队主干 `175bbe9`。`api/contracts/sales.py` 和 [课程端口](domain/ports.py) 与本分支对应的 02 §6.4 和 §5.3 签名一致。应用共用团队前缀和异常处理，营销路由由 `api/routes/sales.py` 挂载。领域层依赖标准库和 Pydantic，四层依赖由 `import-linter` 校验。
 
 课程端口保留以下签名。默认请求走本地种子适配器，HTTP 适配器保留独立的组装入口，分类树缓存 300 秒，课程列表逐轮按两级 ID 查询。
 
@@ -22,7 +22,17 @@ def get_front_course_list(self, subject_id: str, sub_subject_id: str) -> list[di
 
 POST /api/v1/sales/chat 使用 conversationId、可空或省略的 userId、message 以及 context 中的 subjectId、subSubjectId。成功响应原样回传 data.sessionId，成功与错误体的 traceId 均对应响应头 X-Trace-Id。走统一响应包裹 {code, message, data, traceId}。手机号或微信号仅在访客明确同意后通过 message 送入现有聊天接口，页面显示脱敏手机号。
 
-## 05 §9 逐项验收
+## 新版数据库契约
+
+D-17 将两类消息分表。营销仓储只读写 `sales_messages`，一轮两条消息在同一事务内提交。命中 FAQ 的助手消息在 `sources` 保存已核验的条目标题，游客消息与无命中的回答可空。课程和学生的外部 ID 原样作为字符串传递。第七步的浏览器记录是升级前的历史证据。
+
+团队分表迁移按旧 `source` 搬运记录，升级前由库负责人备份并核对来源取值与行数。营销分支追加的 `f6a7b8c9d0e1` 将营销时间列提高到微秒，供组长评审。它保留旧时间值，无法补出旧数据没有记录的微秒。
+
+### 新版回归记录
+
+在独立 MySQL 8 实例中，从旧版迁移至最新版本，验证两类历史消息分别进入对应表，营销时间列精度为 6。经营销 HTTP 接口连续测试课程推荐、FAQ 和两次相同留资，四轮产生八条营销消息、一条线索，VIP 桩成功。后端全量 297 项通过、6 项跳过，覆盖率 94.77%；营销业务代码覆盖 680/711 行（95.64%），联调页 5 项测试通过。公网部署与真实模型另行联调。
+
+## 05 §9 逐项验收（升级前记录）
 
 以下为本地结果。意图、抽取和推荐的模型输出由 FakeLLMAdapter 控制，真实模型分类准确度留在 D9 验收。
 
@@ -49,7 +59,7 @@ POST /api/v1/sales/chat 使用 conversationId、可空或省略的 userId、mess
 
 ## D7 / D8 本地验收
 
-在仓库根目录运行。Windows 共享临时目录 ACL 有冲突时，可将 `pytest` 的 `--basetemp` 指向自己可写的新目录。
+数据库测试使用独立的 MySQL 8 `mbz_test`，测试夹具会重建表。确认 TEST_DATABASE_URL 仅指向可清理的测试库后，在仓库根目录运行。Windows 共享临时目录 ACL 有冲突时，可将 `pytest` 的 `--basetemp` 指向自己可写的新目录。
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q
@@ -66,7 +76,7 @@ node --test tools/sales-smoke/chat.test.mjs
 
 ## 演示与数据库回查
 
-运行 [demo_sales.py](../../scripts/demo_sales.py) 启动 `8000` 端口。脚本创建独立临时 SQLite、执行 Alembic、导入团队种子并打印库路径。模型使用演示桩，HTTP、课程、FAQ、SQLite、会话记忆和 VIP 桩仍经过应用入口。
+运行 [demo_sales.py](../../scripts/demo_sales.py) 启动 `8000` 端口。先创建可迁移的专用 MySQL 8 库 `mbz_sales_demo`，在启动和回查终端中都设置环境变量 `SALES_DEMO_DATABASE_URL` 为该库的 mysql+pymysql 连接串（带 charset=utf8mb4）。脚本只接受这个库名，执行 Alembic、导入团队种子，并启动使用演示模型的真实营销接口。
 
 ```powershell
 .\.venv\Scripts\python.exe -m scripts.demo_sales serve
@@ -82,13 +92,13 @@ node --test tools/sales-smoke/chat.test.mjs
 2. 发送“可以开发票吗？”、“课程适合零基础吗？”及“报名流程是怎样的？缴费后怎么安排？”，分别核对回复末尾的条目标题。
 3. 在同一窗口用演示微信 demo_contact_01 勾选本人同意，确认提交两次。记录两次相同的 leadId、当前 conversationId、成功发送的总轮数以及 Network 中的 traceId。
 4. 临时切出再切回，确认当前消息与方向仍在。关闭并重开，记录新会话 ID。
-5. 执行只读回查，用实测的临时库路径、旧窗 ID、线索 ID 和成功轮数替换下列参数。回查会校验每轮角色顺序、游客归属、单条线索及 VIP 桩状态。
+5. 执行只读回查，用实测的旧窗 ID、线索 ID 和成功轮数替换下列参数。回查会校验每轮角色顺序、游客归属、单条线索及 VIP 桩状态。
 
 ```powershell
-.\.venv\Scripts\python.exe -m scripts.demo_sales verify '<SQLite 路径>' '<会话 ID>' '<线索 ID>' --turns 8
+.\.venv\Scripts\python.exe -m scripts.demo_sales verify '<会话 ID>' '<线索 ID>' --turns 8
 ```
 
-## 同版本本地回归记录
+## 旧版浏览器回归记录
 
 2026-12-10 使用同一个 FastAPI 进程和 Chrome 159，运行代码对应营销后端提交 `ad06225`、测试页 `2417052` 和本步演示脚本。`GET /api/v1/health` 与 `GET /api/v1/health/db` 均为 HTTP 200，分别返回 `status=ok`、`llmProvider=fake` 与 `database=up`，`traceId` 为 `4da4295d4da6`、`0f9b52661d64`。
 
@@ -104,7 +114,7 @@ node --test tools/sales-smoke/chat.test.mjs
 | 项目 | 当前状态和验收证据 |
 | --- | --- |
 | 部署 SHA 与健康接口 | 主干 `175bbe9` 已有 Docker Compose 和部署手册。公网地址与实际构建 SHA 待组长确认。按实际镜像或发布记录核对 SHA，并记录两条健康接口的 HTTP 状态、`traceId` 和数据库状态。 |
-| MySQL 回查 | 主干 `175bbe9` 已采用 MySQL 8，D-17 将会话消息拆成 `sales_messages` 与 `teaching_messages`。本分支的 SQLite 演示仍按共享表 `conversation_messages.source=sales` 验收。待确认目标 SHA 后适配其数据库口径，再用虚构联系方式回查一条线索、同会话两条消息及 VIP 桩状态。 |
+| MySQL 回查 | 主干 `175bbe9` 已采用 MySQL 8，D-17 将会话消息拆成 `sales_messages` 与 `teaching_messages`。本分支已适配新表。上线时按实际部署 SHA，用虚构联系方式回查线索、营销消息及 VIP 桩状态。 |
 | 真实模型与 FAQ | 待在组长提供的模型环境重跑 10 条意图，逐项写明期望、实际和是否匹配，并核对 FAQ 来源及留资确认。本地 data/faq.md 有 13 条，指南要求的 30 条及组员 3 索引联调待补齐。 |
 | 统一 Vue | 主干 `175bbe9` 的 `deploy/html/index.html` 是部署占位页。确认统一 Vue 仓库、分支和 SHA 后，回归正式双标签、共享 Axios、组件测试与构建，记录命令和版本。 |
 | 同一部署版本回归 | 本地同进程回归已通过上表场景。待 D9 实际部署版本确认后复跑，并记录同一 SHA 的线上结果。 |

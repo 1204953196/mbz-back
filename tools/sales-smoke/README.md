@@ -26,6 +26,8 @@ node --test tools/sales-smoke/chat.test.mjs
 
 ## 浏览器验收记录
 
+以下是升级前的浏览器记录。当前 MySQL 8 回查步骤和新版回归结果见[营销模块说明](../../contexts/sales_assistant/README.md)。
+
 2026-12-10 在 Chrome 中采集了 [请求、响应与数据库核对记录](./browser-evidence.json)。后端使用工作区已有的第 5 步实现、单独迁移并导入种子的 SQLite，以及为本次用例提供可重复意图和抽取结果的 `FakeLLMAdapter`。模型以外的 FastAPI 路由、课程查询、FAQ、留资、VIP 桩和会话写入均经实际调用。留资请求中的测试号码在记录中已脱敏。
 
 | 场景 | 实测结果 |

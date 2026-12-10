@@ -8,6 +8,15 @@ const success = (payload, overrides = {}) => ({
   traceId: 'trace-test',
 });
 
+test('课程 ID 保留上游字符串，拒绝数字形式的 ID', async () => {
+  const conversation = createConversation();
+  const id = '1947866074820304898';
+  await sendTurn(conversation, '推荐课程', (p) => success(p, { courses: [{ courseId: id }] }));
+  assert.equal(conversation.messages.at(-1).data.courses[0].courseId, id);
+  await sendTurn(conversation, '还有吗', (p) => success(p, { courses: [{ courseId: 42 }] }));
+  assert.equal(conversation.messages.at(-1).role, 'error');
+});
+
 test('请求使用冻结的游客契约，逐轮复用会话 ID', async () => {
   const conversation = createConversation();
   assert.match(conversation.id, /^conv_[0-9a-f]{12}$/);

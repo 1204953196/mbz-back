@@ -8,6 +8,7 @@ from unittest.mock import Mock
 import pytest
 
 from contexts.sales_assistant.application.chat import ChatTurn, SalesChat
+from contexts.sales_assistant.application.support_turn import FaqAnswer
 from contexts.sales_assistant.infrastructure.sales_language import SalesLanguage
 from shared.common.exception.base import InternalErrorException
 from shared.infrastructure.llm.fake import FakeLLMAdapter
@@ -34,7 +35,7 @@ def rig():
     courses.get_front_course_list.return_value = GO_CARDS[:1]
     llm = FakeLLMAdapter(default_response='{"intent":"direction_guide"}')
     memory = InMemoryStore()
-    faq = Mock(return_value="FAQ 测试答复")
+    faq = Mock(return_value=FaqAnswer("FAQ 测试答复"))
     capture = Mock(return_value=("已登记", "lead_123456789abc"))
     save = Mock()
     chat = SalesChat(SalesLanguage(llm), courses, memory, faq=faq, capture=capture, save_turn=save)
@@ -52,10 +53,10 @@ def test_d1_intents_route_and_save_one_exchange(rig, case):
     result = chat.chat(turn)
     assert result.intent == intent
     assert result.session_id == CONV
-    save.assert_called_once_with(turn, result.reply)
+    save.assert_called_once_with(turn, result.reply, result.faq_title)
     if intent.endswith("_faq"):
         faq.assert_called_once()
-        assert result.reply == faq.return_value
+        assert result.reply == faq.return_value.reply
     elif intent == "lead_capture":
         capture.assert_called_once()
         assert result.lead_id == capture.return_value[1]
@@ -171,7 +172,7 @@ def test_save_port_receives_the_question_and_answer_with_visitor_identity(rig):
     turn = ChatTurn(CONV, "请问开发票吗？", user_id="stu_123")
     llm.set_responses(['{"intent":"enrollment_faq"}', '{"intent":"lead_capture"}'])
     answer = chat.chat(turn)
-    save.assert_called_once_with(turn, answer.reply)
+    save.assert_called_once_with(turn, answer.reply, answer.faq_title)
     capture.return_value = ("请先确认联系方式。", None)
     result = chat.chat(ChatTurn(CONV, "请联系我", user_id=turn.user_id))
     assert result.lead_id is None and memory.get(KEY)["stage"] != "captured"
@@ -184,10 +185,10 @@ def test_student_faq_routes_with_a_real_source_after_course_selection(rig, case)
     corpus = Path(__file__).resolve().parents[3] / "data" / "faq.md"
     answers = dict(re.findall(r"^## Q: (.+)\n+A: (.+)$", corpus.read_text(encoding="utf-8"), re.MULTILINE))
     title = case["sourceTitle"]
-    faq.return_value = f"{answers[title]}\n来源：FAQ《{title}》"
+    faq.return_value = FaqAnswer(f"{answers[title]}\n来源：FAQ《{title}》", title)
     llm.set_responses([json.dumps({"intent": case["expectedIntent"]})])
     result = chat.chat(ChatTurn(CONV, case["message"]))
-    assert (result.intent, result.reply) == (case["expectedIntent"], faq.return_value)
+    assert (result.intent, result.reply) == (case["expectedIntent"], faq.return_value.reply)
     assert result.state.sub_subject_id == "sub_go"
     faq.assert_called_once()
     capture.assert_not_called()
@@ -199,11 +200,11 @@ def test_comparing_career_directions_after_recommendation_is_not_a_new_selection
     memory.set(KEY, INTENTS["ask_about_selected_course"]["previousState"], 1800)
     llm.set_responses(['{"intent":"direction_guide","compareDirections":true}'])
     turn = ChatTurn(CONV, "前端和后端是什么？我应该选哪个岗位？", subject_id="sub_backend", sub_subject_id="sub_go")
-    faq.return_value = f"前端展示商品，后端处理订单。\n来源：FAQ《{turn.message}》"
+    faq.return_value = FaqAnswer(f"前端展示商品，后端处理订单。\n来源：FAQ《{turn.message}》", turn.message)
     result = chat.chat(turn)
     assert result.intent == "direction_guide" and result.courses == []
     assert "前端开发" in result.reply and "后端开发" in result.reply
     assert result.state.sub_subject_id == "sub_go"
-    assert result.reply.endswith(faq.return_value)
+    assert result.reply.endswith(faq.return_value.reply)
     faq.assert_called_once_with(turn, result.state)
     courses.get_front_course_list.assert_not_called()

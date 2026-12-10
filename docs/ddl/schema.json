@@ -1002,7 +1002,7 @@
         {
           "name": "created_at",
           "apiName": "createdAt",
-          "type": "DATETIME",
+          "type": "DATETIME(6)",
           "nullable": false,
           "primaryKey": false,
           "indexed": false,

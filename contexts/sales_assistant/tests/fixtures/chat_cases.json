@@ -41,14 +41,14 @@
         "subSubject": {"subSubjectId": "sub_go", "subSubjectName": "Go 后端"},
         "courses": [
           {
-            "courseId": "cou_go_01",
+            "courseId": "1947866074820304898",
             "courseName": "Go 后端开发实战",
             "durationMinutes": 96,
             "coverUrl": "https://example.com/cover/go.jpg",
             "intro": "从零到独立部署的 Go 后端课程，覆盖并发、数据库与工程化。"
           },
           {
-            "courseId": "cou_go_02",
+            "courseId": "1947866074820304899",
             "courseName": "Go 高并发进阶",
             "durationMinutes": 72,
             "coverUrl": "https://example.com/cover/go-advanced.jpg",

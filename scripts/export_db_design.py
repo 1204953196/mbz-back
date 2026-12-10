@@ -234,7 +234,8 @@ def _columns_of(table) -> list[dict[str, Any]]:
             {
                 "name": col.name,
                 "apiName": _api_field_name(table.name, col.name),
-                "type": str(col.type),
+                "type": (col.type.compile(dialect=mysql.dialect())
+                         if isinstance(col.type, mysql.DATETIME) else str(col.type)),
                 "nullable": bool(col.nullable),
                 "primaryKey": bool(col.primary_key),
                 "indexed": bool(col.index),
