@@ -327,10 +327,10 @@ def test_id_prefixes_match_contract(contract_text):
 # 契约副本一致性
 # --------------------------------------------------------------------------
 def test_repo_contract_matches_distributed_package():
-    """仓库内的契约副本必须与开发包（mbz/docs）逐字节一致，防止分发时漂移。"""
+    """仓库内的契约正本必须与工作区分发副本逐字节一致，防止分发时漂移。"""
     distributed = ROOT.parent.parent / "docs" / "02-统一字段与数据契约.md"
     if not distributed.exists():
-        pytest.skip("开发包副本不存在（单机仓库场景）")
+        pytest.skip("工作区分发副本不存在（单机仓库场景）")
     assert CONTRACT.read_bytes() == distributed.read_bytes(), (
-        "仓库内契约副本与开发包不一致，请以开发包为准重新拷贝"
+        "仓库内契约正本与工作区分发副本不一致，请以仓库为准重新拷贝"
     )

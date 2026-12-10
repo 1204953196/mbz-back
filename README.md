@@ -35,6 +35,7 @@ mbz-back/
 ├── tests/                   # 公共层单测 + 跨域集成测试
 ├── alembic/                 # 组长：唯一 DDL 出口（13 张表迁移链）
 ├── data/                    # 课件 Markdown、FAQ、切块产物
+├── docs/                    # 小组开发包 00~08 + 小组总规范 AGENTS.md + 契约 + 部署手册 + 总架构
 ├── .importlinter            # 四条依赖契约（本地 lint-imports 必过）
 ├── pyproject.toml           # 依赖 / pytest / 覆盖率 / ruff 配置
 └── requirements.txt
@@ -122,8 +123,9 @@ Invoke-RestMethod http://127.0.0.1:8000/api/v1/health
 | MySQL 切库 | ✅ | `pymysql` 驱动已进依赖；`alembic/env.py` 做 `%` 转义 |
 | 总架构文档 | ✅ | `docs/架构/总架构文档.md`（上下文图 + 依赖图 + 请求时序） |
 | 数据库设计导出 | ✅ | `docs/数据库设计.md` + `docs/ddl/`（从 ORM 自动生成，`scripts/export_db_design.py` 可重跑） |
-| 契约一致性对账 | ✅ | `docs/02-统一字段与数据契约.md`（契约副本）+ `tests/unit/test_contract_conformance.py` + `test_api_contract_conformance.py`（逐字段/逐接口对账） |
-| 部署手册 | ✅ | `docs/部署手册.md`（本地起服务 / 切库 / 常见故障） |
+| 契约一致性对账 | ✅ | `docs/02-统一字段与数据契约.md`（契约**正本**，与开发包 00~08 同仓） + `tests/unit/test_contract_conformance.py` + `test_api_contract_conformance.py`（逐字段/逐接口对账） |
+| 小组开发包纳入仓库 | ✅ | `docs/00~08` + `docs/AGENTS.md`（小组总规范正本，已随本仓库版本化） |
+| 部署手册 | ✅ |
 | 演示脚本 | ✅ | `docs/演示脚本.md`（营销 → 答疑 → 练习 → 考试 → 学情） |
 | 前端工程骨架 | ⏳ | 前端工程尚未建仓（D1 任务，组长） |
 | 领域接口真实实现 | ⏳ | 由 4 位 owner 提交后由组长聚合（D3–D6） |
