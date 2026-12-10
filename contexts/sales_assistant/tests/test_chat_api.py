@@ -50,7 +50,9 @@ def rig(sales_db):
     app = create_app()
     llm = FakeLLMAdapter(default_response='{"intent":"direction_guide"}')
     memory = InMemoryStore()
-    app.dependency_overrides.update({get_session: db_session, get_llm: lambda: llm, get_memory: lambda: memory})
+    app.dependency_overrides.update(
+        {get_session: db_session, get_llm: lambda: llm, get_memory: lambda: memory}
+    )
     try:
         with TestClient(app, raise_server_exceptions=False) as client:
             yield client, sessions, llm, memory
@@ -82,7 +84,10 @@ def test_two_turns_then_reopen(rig):
         assert response.json()["data"]["sessionId"] == payload["conversationId"]
         assert response.json()["code"] == 0 and response.json()["message"] == "ok"
         data = response.json()["data"]
-        assert set(data) == {"reply", "intent", "subject", "subSubject", "courses", "leadCaptured", "leadId", "sessionId"}
+        assert set(data) == {
+            "reply", "intent", "subject", "subSubject",
+            "courses", "leadCaptured", "leadId", "sessionId",
+        }
         assert data["leadId"] is None and data["leadCaptured"] is False
         replies.append(data)
         with sessions() as db:
@@ -160,8 +165,11 @@ def test_faq_and_lead_use_real_handlers_and_same_conversation(rig):
     client, sessions, llm, _ = rig
     llm.set_responses([
         '{"intent":"enrollment_faq"}', '{"reply":"可以，下单后联系客服登记开票信息。"}',
-        '{"intent":"lead_capture"}', json.dumps({"phone": None, "wechat": "fixture_chat", "intentSubject": None,
-                                               "intentPosition": None, "remark": None}),
+        '{"intent":"lead_capture"}',
+        json.dumps({
+            "phone": None, "wechat": "fixture_chat", "intentSubject": None,
+            "intentPosition": None, "remark": None,
+        }),
     ])
     faq = client.post(PATH, json={"conversationId": FIRST, "message": "可以开发票吗？"})
     with sessions() as db:
@@ -170,7 +178,9 @@ def test_faq_and_lead_use_real_handlers_and_same_conversation(rig):
         assert answer.sources == [{"title": "可以开发票吗？"}]
     assert faq.status_code == 200
     assert faq.json()["data"]["reply"].endswith("来源：FAQ《可以开发票吗？》")
-    response = client.post(PATH, json={"conversationId": FIRST, "message": "我同意老师联系我，微信 fixture_chat。"})
+    response = client.post(
+        PATH, json={"conversationId": FIRST, "message": "我同意老师联系我，微信 fixture_chat。"}
+    )
     assert_trace(response)
     assert response.status_code == 200 and response.json()["data"]["leadCaptured"]
     with sessions() as db:
@@ -183,7 +193,11 @@ def test_sales_post_registered_once(rig):
     client, *_ = rig
     scope = {"type": "http", "path": PATH, "root_path": "", "method": "POST"}
     assert sum(route.matches(scope)[0] == Match.FULL for route in client.app.routes) == 1
-    assert sum(getattr(route, "path", None) == "/chat" and "POST" in route.methods for route in sales.router.routes) == 1
+    matched = sum(
+        getattr(route, "path", None) == "/chat" and "POST" in route.methods
+        for route in sales.router.routes
+    )
+    assert matched == 1
 
 
 def test_guest_without_user_id_persists_turn_but_not_lead_when_extraction_fails(rig):

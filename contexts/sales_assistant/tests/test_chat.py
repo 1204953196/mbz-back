@@ -199,7 +199,10 @@ def test_comparing_career_directions_after_recommendation_is_not_a_new_selection
     chat, memory, courses, llm, faq, *_ = rig
     memory.set(KEY, INTENTS["ask_about_selected_course"]["previousState"], 1800)
     llm.set_responses(['{"intent":"direction_guide","compareDirections":true}'])
-    turn = ChatTurn(CONV, "前端和后端是什么？我应该选哪个岗位？", subject_id="sub_backend", sub_subject_id="sub_go")
+    turn = ChatTurn(
+        CONV, "前端和后端是什么？我应该选哪个岗位？",
+        subject_id="sub_backend", sub_subject_id="sub_go",
+    )
     faq.return_value = FaqAnswer(f"前端展示商品，后端处理订单。\n来源：FAQ《{turn.message}》", turn.message)
     result = chat.chat(turn)
     assert result.intent == "direction_guide" and result.courses == []

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import subprocess
+from pathlib import Path
+
 import pytest
 
 from scripts.check_git_convention import (
@@ -123,8 +126,24 @@ def test_main_without_arguments_is_noop():
     assert main([]) == 0
 
 
-def test_range_subjects_handles_chinese_commit_messages():
+def _make_repo_with_chinese_commit(path: Path) -> None:
+    """在临时仓库里造一个中文提交，用于验证读取时的编码。"""
+    def run(*args: str) -> None:
+        subprocess.run(["git", *args], cwd=path, check=True, capture_output=True)
+
+    run("init", "-q")
+    run("config", "user.email", "ci@example.com")
+    run("config", "user.name", "ci")
+    (path / "a.txt").write_text("x", encoding="utf-8")
+    run("add", "a.txt")
+    run("commit", "-q", "-m", "chore(sales): 初始提交")
+    run("commit", "-q", "--allow-empty", "-m", "feat(sales): 中文提交信息")
+
+
+def test_range_subjects_handles_chinese_commit_messages(tmp_path, monkeypatch):
     """读取含中文的提交信息不得因编码问题崩溃（Windows 默认 GBK）。"""
-    subjects = range_subjects("origin/main", "HEAD")
-    assert subjects
+    _make_repo_with_chinese_commit(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    subjects = range_subjects("HEAD~1", "HEAD")
+    assert subjects == ["feat(sales): 中文提交信息"]
     assert all(isinstance(item, str) for item in subjects)
