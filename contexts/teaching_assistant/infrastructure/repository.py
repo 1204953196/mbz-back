@@ -1,0 +1,132 @@
+"""teaching_messages 仓库：组员3 独占写入（D-17）。"""
+
+from __future__ import annotations
+
+from sqlalchemy import case, func, select
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from contexts.teaching_assistant.domain.models import ConversationMessage, ConversationSummary
+from shared.infrastructure.db.models.teaching_messages import TeachingMessage
+
+
+class SqlAlchemyConversationRepository:
+    """基于 SQLAlchemy Session 的助教会话仓库。"""
+
+    def __init__(self, session: Session) -> None:
+        self._session = session
+
+    def save_messages(self, messages: list[ConversationMessage]) -> None:
+        """保存一轮消息；一个事务内写入 user + assistant。"""
+        rows = [self._to_row(message) for message in messages]
+        try:
+            self._session.add_all(rows)
+            self._session.commit()
+        except SQLAlchemyError:
+            self._session.rollback()
+            raise
+
+    def list_messages(
+        self,
+        *,
+        conversation_id: str,
+        student_id: str,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> tuple[list[ConversationMessage], int]:
+        """按会话 ID + 学员 ID 分页拉取消息。"""
+        page, page_size = _normalize_page(page, page_size)
+        conditions = [
+            TeachingMessage.conversation_id == conversation_id,
+            TeachingMessage.user_id == student_id,
+        ]
+        total = self._session.scalar(
+            select(func.count()).select_from(TeachingMessage).where(*conditions)
+        ) or 0
+        statement = (
+            select(TeachingMessage)
+            .where(*conditions)
+            .order_by(
+                TeachingMessage.created_at.asc(),
+                case((TeachingMessage.role == "user", 0), else_=1),
+                TeachingMessage.id.asc(),
+            )
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+        rows = list(self._session.scalars(statement))
+        return [self._to_domain(row) for row in rows], int(total)
+
+    def list_conversations(
+        self,
+        *,
+        student_id: str,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> tuple[list[ConversationSummary], int]:
+        """按学员 ID 分页拉取会话摘要。"""
+        page, page_size = _normalize_page(page, page_size)
+        total = self._session.scalar(
+            select(func.count(func.distinct(TeachingMessage.conversation_id))).where(
+                TeachingMessage.user_id == student_id
+            )
+        ) or 0
+        statement = (
+            select(
+                TeachingMessage.conversation_id,
+                TeachingMessage.user_id,
+                func.count(TeachingMessage.id).label("message_count"),
+                func.min(TeachingMessage.created_at).label("started_at"),
+                func.max(TeachingMessage.created_at).label("last_message_at"),
+            )
+            .where(TeachingMessage.user_id == student_id)
+            .group_by(TeachingMessage.conversation_id, TeachingMessage.user_id)
+            .order_by(func.max(TeachingMessage.created_at).desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+        rows = self._session.execute(statement).all()
+        summaries = [
+            ConversationSummary(
+                conversation_id=row.conversation_id,
+                student_id=row.user_id,
+                message_count=int(row.message_count),
+                started_at=row.started_at,
+                last_message_at=row.last_message_at,
+            )
+            for row in rows
+        ]
+        return summaries, int(total)
+
+    @staticmethod
+    def _to_row(message: ConversationMessage) -> TeachingMessage:
+        row = TeachingMessage(
+            id=message.message_id,
+            conversation_id=message.conversation_id,
+            user_id=message.user_id,
+            role=message.role,
+            message=message.message,
+            sources=message.sources,
+        )
+        if message.created_at is not None:
+            row.created_at = message.created_at
+        return row
+
+    @staticmethod
+    def _to_domain(row: TeachingMessage) -> ConversationMessage:
+        return ConversationMessage(
+            message_id=row.id,
+            conversation_id=row.conversation_id,
+            user_id=row.user_id,
+            role=row.role,
+            message=row.message,
+            sources=row.sources,
+            created_at=row.created_at,
+        )
+
+
+def _normalize_page(page: int, page_size: int) -> tuple[int, int]:
+    """页码至少为 1，每页条数限制在 1~100。"""
+    page = max(1, int(page))
+    page_size = min(100, max(1, int(page_size)))
+    return page, page_size

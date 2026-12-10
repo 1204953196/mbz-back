@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "defaultMode": "dontAsk",
+    "allow": [
+      "Edit(/contexts/teaching_assistant/**)",
+      "Write(/contexts/teaching_assistant/**)"
+    ]
+  }
+}
