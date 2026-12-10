@@ -22,7 +22,14 @@ sales_assistant/
 
 ## 端口
 
-- 端口契约见 `domain/ports.py`（组长 D1 冻结，勿私自改动）
+组长交接记录。主干 `8029b03eb9ac4f8ac2cc0458a04985ff0281f403` 的 [CourseApiPort](domain/ports.py) 已按 02 §5.3 核对，课程适配器共用此定义。
+
+```python
+def get_all_subject(self) -> list[dict]: ...
+def get_front_course_list(self, subject_id: str, sub_subject_id: str) -> list[dict]: ...
+```
+
+换一级方向时，领域规则会清除旧二级，并按新一级复核本轮提供的二级。两级分类均有效后，才会给出查课动作。
 
 ## API 端点
 
