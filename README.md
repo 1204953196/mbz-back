@@ -33,8 +33,8 @@ mbz-back/
 ├── contexts/                # 六个业务上下文（四层 ×4 + 二层 ×2）
 ├── scripts/                 # 种子数据（组长）、课件切块（组员3）
 ├── tests/                   # 公共层单测 + 跨域集成测试
-├── alembic/                 # 组长：唯一 DDL 出口（13 张表迁移）
-├── data/                    # 课件 Markdown、FAQ、SQLite 本地库
+├── alembic/                 # 组长：唯一 DDL 出口（13 张表迁移链）
+├── data/                    # 课件 Markdown、FAQ、切块产物
 ├── .importlinter            # 四条依赖契约（PR 必过）
 ├── pyproject.toml           # 依赖 / pytest / 覆盖率 / ruff 配置
 └── requirements.txt
@@ -43,30 +43,56 @@ mbz-back/
 ## 3. 快速开始（Windows）
 
 ```powershell
-# 1) 装依赖（仓库根目录）
+# 1) 装依赖（仓库根目录；requirements-dev.txt = 运行依赖 + 测试工具）
 python -m venv .venv
-.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 
 # 2) 配置（复制后按需改；密钥只从环境变量读，禁止提交）
 Copy-Item .env.example .env
 
-# 3) 建库 + 迁移（13 张表）
+# 3) 起 MySQL（唯一数据库口径）
+docker compose up -d mysql
+
+# 4) 建库 + 迁移（13 张表）
 .venv\Scripts\python.exe -m alembic upgrade head
 
-# 4) 种子数据（本地离线可跑通全链路）
+# 5) 种子数据（本地离线可跑通全链路）
 .venv\Scripts\python.exe -m scripts.seed_data
 
-# 5) 起服务
+# 6) 起服务
 .venv\Scripts\python.exe -m uvicorn api.main:app --reload
 
-# 6) 自检
+# 7) 自检
 Invoke-RestMethod http://127.0.0.1:8000/api/v1/health
 .venv\Scripts\python.exe -m pytest -q
 .venv\Scripts\lint-imports.exe
 ```
 
-切 MySQL：改 `.env` 的 `DATABASE_URL=mysql+pymysql://user:pwd@127.0.0.1:3306/mbz?charset=utf8mb4`
-后执行 `alembic upgrade head` 即可（迁移同时兼容 SQLite 与 MySQL 8）。
+数据库口径：**只有 MySQL 8**（不做 SQLite 降级）。
+连接串在 `.env` 里给，默认走 `MYSQL_HOST / MYSQL_PORT / MYSQL_USER / MYSQL_PASSWORD / MYSQL_DATABASE`
+五件套拼装；也可以直接写 `DATABASE_URL=mysql+pymysql://user:pwd@127.0.0.1:3306/mbz?charset=utf8mb4`。
+连接串务必带 `charset=utf8mb4`，否则中文会二次编码变乱码。
+跑 `pytest` 需要 MySQL 在跑（测试库是独立的 `mbz_test`）。
+
+### 3.1 Docker 一键起栈（后端 + MySQL + Nginx，推荐）
+
+```powershell
+Copy-Item .env.example .env      # 按需改 DEEPSEEK_API_KEY / LLM_PROVIDER
+docker compose up -d --build     # 起栈
+docker compose ps                # 三个服务状态
+docker compose logs -f api       # 后端日志
+```
+
+| 服务 | 访问地址 | 说明 |
+|---|---|---|
+| nginx | <http://localhost:8080> | 统一入口：`/api` 反代后端，其余走前端静态页 |
+| api | 仅容器内 `:8000` | 统一从 Nginx 进，不直接暴露宿主机端口 |
+| mysql | `localhost:3307` | 容器内用服务名 `mysql`；避开本机常驻 MySQL 的 3306 |
+
+容器启动流程：`alembic upgrade head` → `scripts.seed_data` → `uvicorn`。
+不灌种子数据设 `SEED_ON_STARTUP=false`；停栈 `docker compose down`（加 `-v` 连数据卷一起删）。
+
+详见 `docs/部署手册.md`。
 
 ## 4. D1 交付清单（对照《03 · 任务卡-组长》）
 
@@ -77,9 +103,31 @@ Invoke-RestMethod http://127.0.0.1:8000/api/v1/health
 | 冻结错误码 | ✅ | `shared/common/exception/codes.py`（13 个，值不重复，code↔HTTP 映射） |
 | 冻结端口契约 | ✅ | `shared/.../llm/port.py`、`memory/port.py`、`retrieval/port.py`；`contexts/self_practice/domain/ports.py`；`contexts/sales_assistant/domain/ports.py` |
 | 冻结 9 个 API 契约 | ✅ | `api/contracts/` + `api/routes/`（占位返回 50000/500，待 owner 替换） |
-| 13 张表 DDL + 迁移 | ✅ | `alembic/versions/c37f5b050d54_init_schema_13_tables.py`，`alembic upgrade head` 已验证 |
+| 13 张表 DDL + 迁移 | ✅ | 迁移链 `c37f5b050d54` → `b1f2c3d4e5f6` → `d4e5f6a7b8c9` → `e5f6a7b8c9d0`（契约 V1.2 拆分会话表，D-17），`alembic upgrade head` 已验证 |
 | 依赖守护 | ✅ | `.importlinter` 四条契约，`lint-imports` 全绿（4 kept / 0 broken） |
 | 公共层与骨架自检 | ✅ | `pytest -q` 全绿，覆盖率 **89.96%**（目标 ≥80%） |
+
+## 5. 交付清单（对照《03 · 任务卡-组长》）
+
+| 组长动作 | 状态 | 落点 |
+|---|---|---|
+| `shared/` 公共层全部模块 | ✅ | `shared/common` + `shared/infrastructure`（15 个模块） |
+| `api/` 骨架 + 路由聚合 | ✅ | `api/main.py` + `api/routes/` + `api/contracts/`（9 接口契约） |
+| 13 张表 DDL + Alembic 迁移 | ✅ | `alembic/versions/`（init → charset/longtext → V1.1 契约同步 → V1.2 会话表拆分） |
+| 种子数据脚本 | ✅ | `scripts/seed_data.py`（幂等，按主键覆盖） |
+| 依赖守护接入 CI | ✅ | `.importlinter` 四条契约 + `.github/workflows/ci.yml`（lint-imports 必过） |
+| Dockerfile + docker-compose | ✅ | `Dockerfile` + `docker-compose.yml`（后端 + MySQL 8 + Nginx 1.27） |
+| Nginx 反代 | ✅ | `nginx.conf`（`/api` 反代 + SPA 回退 + SSE 不缓冲） |
+| 容器启动编排 | ✅ | `scripts/startup.py`（迁移 → 种子 → uvicorn） |
+| 环境变量模板 | ✅ | `.env.example`（密钥只从环境变量读） |
+| MySQL 切库 | ✅ | `pymysql` 驱动已进依赖；`alembic/env.py` 做 `%` 转义 |
+| 总架构文档 | ✅ | `docs/架构/总架构文档.md`（上下文图 + 依赖图 + 请求时序） |
+| 数据库设计导出 | ✅ | `docs/数据库设计.md` + `docs/ddl/`（从 ORM 自动生成，`scripts/export_db_design.py` 可重跑） |
+| 契约一致性对账 | ✅ | `docs/02-统一字段与数据契约.md`（契约副本）+ `tests/unit/test_contract_conformance.py` + `test_api_contract_conformance.py`（逐字段/逐接口对账） |
+| 部署手册 | ✅ | `docs/部署手册.md`（本地 / 切库 / Docker / Nginx / 故障） |
+| 演示脚本 | ✅ | `docs/演示脚本.md`（营销 → 答疑 → 练习 → 考试 → 学情） |
+| 前端工程骨架 | ⏳ | 前端工程尚未建仓（D1 任务，组长） |
+| 领域接口真实实现 | ⏳ | 由 4 位 owner 提交后由组长聚合（D3–D6） |
 
 ## 5. 冻结契约速查（写代码前必读）
 
@@ -94,6 +142,8 @@ Invoke-RestMethod http://127.0.0.1:8000/api/v1/health
   JSON 解析失败重试 1 次后丢弃该题（`request_json` 已实现）。
 - **分层铁律**：`domain` 不得 import `sqlalchemy` / `fastapi` / `httpx` / 任何 SDK；
   四个叶子上下文之间不得互相 import（由 `.importlinter` 强制）。
+- **契约是唯一口径**：字段 / 枚举 / ID 前缀以 `docs/02-统一字段与数据契约.md` 为准。
+  改了 ORM、枚举或接口形状而没同步契约，`pytest` 会在 CI 直接失败——先改契约，再改代码。
 
 ## 6. 各领域 owner 接入指引
 
@@ -113,3 +163,10 @@ Invoke-RestMethod http://127.0.0.1:8000/api/v1/health
 - `data/chunks.jsonl` 由组员3 的切块脚本生成；未生成时检索自动回落到 `data/docs/*.md` 本地切块。
 - `alembic.ini` 与 `.importlinter` 保持 **ASCII-only**：这两个文件由第三方库按系统 locale 读取，
   在中文 Windows（GBK）下写中文注释会导致读取报错。
+- 容器化交付在 `Dockerfile` / `docker-compose.yml` / `nginx.conf`；
+  前端 `dist` 构建产物拷进 `deploy/html/` 即由 Nginx 接管。
+- `shared/infrastructure/llm/factory.py` 对 DeepSeek 适配器做进程级缓存（复用 HTTP 连接池），
+  应用关闭时由 lifespan 钩子释放；Fake 实现不缓存以保证测试隔离。
+- `GET /practice/{practiceId}` 的 `answers[]` 带 `answer`（学生原始作答，回顾页要展示），
+  与 `POST /practice/submit` 的 `results[]` 形状不同，分别用 `PracticeAnswerDTO` / `GradeResultDTO`，
+  不可混用（依据 02 文档 `6.4）。

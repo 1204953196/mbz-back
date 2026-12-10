@@ -1,6 +1,7 @@
 """leads 表：销售线索（业务表，组员2 负责实现，DDL 由组长维护）。
 
-channel 字段命名遵循 D-09：线索渠道叫 lead.channel，不与 conversation_message.source 混淆。
+channel 字段命名遵循 D-09：线索渠道叫 lead.channel，与会话来源无关
+（D-17 起会话按表拆分，sales_messages / teaching_messages 也没有 source 列）。
 """
 
 from __future__ import annotations
@@ -10,13 +11,14 @@ from datetime import datetime
 from sqlalchemy import Boolean, DateTime, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
-from shared.infrastructure.db.base import Base, utcnow
+from shared.infrastructure.db.base import MYSQL_TABLE_ARGS, Base, utcnow
 
 
 class Lead(Base):
     """销售线索。"""
 
     __tablename__ = "leads"
+    __table_args__ = MYSQL_TABLE_ARGS
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, comment="lead_xxx")
     student_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True, comment="学生（游客为空）")

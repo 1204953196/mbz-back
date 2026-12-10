@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from sqlalchemy import inspect
 
 from scripts.seed_data import main, seed
 from shared.infrastructure.config import get_settings
 from shared.infrastructure.db.models import Course, Student, Video
-from shared.infrastructure.db.session import get_engine, get_session_factory, reset_engine_cache
+from shared.infrastructure.db.session import get_engine, reset_engine_cache
 
 
 def test_seed_writes_expected_rows(db_session):
@@ -22,10 +20,9 @@ def test_seed_writes_expected_rows(db_session):
     assert db_session.query(Student).count() == 2
 
 
-def test_seed_main_creates_database_file(tmp_path: Path, monkeypatch):
-    """脚本入口可跑通并建库。"""
-    db_path = tmp_path / "seed.db"
-    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_path.as_posix()}")
+def test_seed_main_creates_tables(monkeypatch, test_database_url):
+    """脚本入口可跑通：建表 + 写种子数据（跑在测试库上）。"""
+    monkeypatch.setenv("DATABASE_URL", test_database_url)
     get_settings.cache_clear()
     reset_engine_cache()
     try:

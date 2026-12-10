@@ -5,12 +5,16 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from api.handlers import register_exception_handlers
 from api.routes import analytics, health, practice, sales, teaching
 from shared.infrastructure.config import get_settings
+from shared.infrastructure.llm.factory import close_llm_cache
 from shared.infrastructure.observability.logging import configure_logging, get_logger
 from shared.infrastructure.observability.tracing import TraceIdMiddleware
 
@@ -18,6 +22,14 @@ logger = get_logger(__name__)
 
 APP_VERSION = "0.1.0"
 APP_DESCRIPTION = "码帮智 · 教育智能体平台 —— 后端服务（组长维护 shared/ + api/）"
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """应用生命周期：关闭时释放 LLM 底层连接池。"""
+    yield
+    close_llm_cache()
+    logger.info("event=app_shutdown")
 
 
 def create_app() -> FastAPI:
@@ -31,6 +43,7 @@ def create_app() -> FastAPI:
         description=APP_DESCRIPTION,
         docs_url="/docs",
         openapi_url="/openapi.json",
+        lifespan=lifespan,
     )
 
     # 中间件：trace_id 必须在最外层，保证响应头一定带 X-Trace-Id
