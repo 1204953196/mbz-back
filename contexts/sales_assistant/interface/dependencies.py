@@ -8,7 +8,7 @@ from fastapi import Depends, FastAPI, Request
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
-from api.dependencies import get_llm, get_memory, get_session
+from api.dependencies import get_memory, get_session
 from contexts.sales_assistant.application.chat import SalesChat
 from contexts.sales_assistant.domain.ports import CourseApiPort
 from contexts.sales_assistant.infrastructure.conversation_repository import ConversationRepository
@@ -20,6 +20,7 @@ from contexts.sales_assistant.infrastructure.lead_repository import LeadReposito
 from contexts.sales_assistant.infrastructure.offline_model import OfflineSalesModel
 from contexts.sales_assistant.infrastructure.sales_language import SalesLanguage
 from shared.infrastructure.config import get_settings
+from shared.infrastructure.llm.factory import get_llm
 from shared.infrastructure.llm.port import LLMPort
 from shared.infrastructure.memory.port import MemoryPort
 
@@ -48,14 +49,14 @@ def get_courses(request: Request, session: Annotated[Session, Depends(get_sessio
 def get_sales_llm() -> LLMPort:
     if get_settings().llm_provider == "fake":
         return OfflineSalesModel()
-    return get_llm()
+    return get_llm(thinking=False)
 
 
 def get_language(
     llm: Annotated[LLMPort, Depends(get_sales_llm)], courses: Annotated[CourseApiPort, Depends(get_courses)],
 ) -> SalesLanguage:
     return CustomerLanguage(
-        llm, load_questions(), courses=courses, intent_fallback=get_settings().llm_provider != "fake"
+        llm, load_questions(), courses=courses, model_routing=get_settings().llm_provider == "deepseek"
     )
 
 

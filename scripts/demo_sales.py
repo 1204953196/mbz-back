@@ -77,14 +77,14 @@ def serve() -> None:
     from alembic import command
     from api.main import app
     from scripts.sales_assistant import test_catalog
-    from scripts.seed_data import seed
+    from scripts.seed_data import prepare_sales_catalog
     from shared.infrastructure.db.session import get_session_factory
 
     command.upgrade(Config("alembic.ini"), "head")
     with get_session_factory()() as session:
-        counts = seed(session)
+        course_count = prepare_sales_catalog(session)
     app.include_router(test_catalog)
-    print(f"MySQL: mbz_sales_demo | 种子课程: {counts['courses']} | 模型: 离线演示桩", flush=True)
+    print(f"MySQL: mbz_sales_demo | 项目课程: {course_count} | 模型: 离线演示桩", flush=True)
     uvicorn.run(app, host="127.0.0.1", port=8000)
 
 

@@ -13,10 +13,10 @@ from shared.infrastructure.db.session import get_engine, reset_engine_cache
 def test_seed_writes_expected_rows(db_session):
     """种子数据写入同步缓存表。"""
     counts = seed(db_session)
-    assert counts["courses"] == 2
+    assert counts["courses"] == 40
     assert counts["students"] == 2
     assert counts["videos"] == 2
-    assert db_session.query(Course).count() == 2
+    assert db_session.query(Course).count() == 40
     assert db_session.query(Student).count() == 2
 
 

@@ -82,6 +82,7 @@ def test_path_params_are_camel_case_and_reach_handler():
     assert detail.status_code == 500, "路径参数没取到值，说明模板名与别名不匹配"
     assert detail.json()["code"] == 50000
 
-    board = client.get("/api/v1/analytics/student/stu_1001")
-    assert board.status_code == 500, "路径参数没取到值，说明模板名与别名不匹配"
-    assert board.json()["code"] == 50000
+    board = client.get("/api/v1/analytics/student/stu_missing_path_param")
+    assert board.status_code == 404
+    assert board.json()["code"] == 40400
+    assert board.json()["message"] == "学生不存在"

@@ -1,4 +1,5 @@
 import json
+import socket
 from pathlib import Path
 from unittest.mock import Mock
 from uuid import uuid4
@@ -8,7 +9,6 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from api.main import create_app as team_app
 from contexts.sales_assistant.infrastructure.customer_questions import (
     UNSUPPORTED,
     CustomerLanguage,
@@ -16,7 +16,9 @@ from contexts.sales_assistant.infrastructure.customer_questions import (
 )
 from contexts.sales_assistant.infrastructure.lead_repository import LocalVipReport
 from contexts.sales_assistant.infrastructure.offline_model import OfflineSalesModel
-from scripts.sales_assistant import create_app
+from scripts import sales_assistant
+from scripts.sales_assistant import bind_web_port, create_app
+from scripts.sales_local_mysql import local_mysql_home
 from scripts.seed_data import seed
 from shared.infrastructure.db.models import Course, Lead, SalesMessage
 from shared.infrastructure.llm.fake import FakeLLMAdapter
@@ -47,7 +49,35 @@ def test_optional_model_can_only_select_a_supported_answer():
     assert language.classify("讲一个神奇故事", {}).notice == UNSUPPORTED
 
 
-@pytest.mark.parametrize("app_factory", [create_app, team_app], ids=["standalone", "team"])
+def test_local_mysql_uses_profile_when_project_data_directory_is_read_only(tmp_path, monkeypatch):
+    project = tmp_path / "repo"
+    profile = tmp_path / "profile"
+    monkeypatch.setenv("LOCALAPPDATA", str(profile))
+    original_home = local_mysql_home(project)
+    assert original_home == project / ".sales-local"
+
+    def deny_write(*args, **kwargs):
+        raise PermissionError("[WinError 5] 拒绝访问。")
+
+    monkeypatch.setattr("scripts.sales_local_mysql.tempfile.TemporaryDirectory", deny_write)
+    fallback = local_mysql_home(project)
+    assert fallback.parent == profile / "mbz-sales"
+    assert local_mysql_home(project) == fallback
+    assert original_home.is_dir()
+
+
+def test_web_port_falls_back_only_when_the_user_did_not_specify_one(monkeypatch):
+    with socket.socket() as occupied, socket.socket() as automatic, socket.socket() as explicit:
+        occupied.bind(("127.0.0.1", 0))
+        occupied.listen()
+        port = occupied.getsockname()[1]
+        monkeypatch.setattr(sales_assistant, "_DEFAULT_PORT", port)
+        fallback = bind_web_port(automatic, None)
+        assert fallback != port and automatic.getsockname() == ("127.0.0.1", fallback)
+        with pytest.raises(OSError):
+            bind_web_port(explicit, port)
+
+
 @pytest.mark.parametrize("name", INTENT_CASES)
 def test_preset_intents_and_answers_through_http(sales_db, app_factory, name):
     case = INTENT_CASES[name]
@@ -72,7 +102,7 @@ def test_preset_intents_and_answers_through_http(sales_db, app_factory, name):
         "undecided_between_directions": "后端开发",
         "ask_for_go_courses": "《Go 后端开发实战》",
         "ask_about_selected_course": "《Go 后端开发实战》",
-        "ask_enrollment_materials": "来源：FAQ《报名流程是怎样的？缴费后怎么安排？》",
+        "ask_enrollment_materials": "来源：FAQ《怎么核对报名信息、合同样本和收款渠道？》",
         "ask_employment_guarantee": "无法承诺录用",
         "ask_about_self_study": "可以自行安排时间观看录播课程",
         "ask_study_duration": "预计约 4～6 个月",
@@ -87,7 +117,6 @@ def test_preset_intents_and_answers_through_http(sales_db, app_factory, name):
     assert data["leadCaptured"] is (name == "consent_with_wechat")
 
 
-@pytest.mark.parametrize("app_factory", [create_app, team_app], ids=["standalone", "team"])
 def test_course_card_filters_the_same_restricted_text_as_the_reply(sales_db, app_factory):
     with Session(sales_db) as session, session.begin():
         session.add(Course(
@@ -108,7 +137,6 @@ def test_course_card_filters_the_same_restricted_text_as_the_reply(sales_db, app
     }]
 
 
-@pytest.mark.parametrize("app_factory", [create_app, team_app], ids=["standalone", "team"])
 def test_wechat_before_ascii_period_is_redacted_in_sales_messages(sales_db, app_factory):
     cid = f"conv_{uuid4().hex[:12]}"
     with TestClient(app_factory()) as client:
@@ -126,7 +154,6 @@ def test_wechat_before_ascii_period_is_redacted_in_sales_messages(sales_db, app_
     }
 
 
-@pytest.mark.parametrize("app_factory", [create_app, team_app], ids=["standalone", "team"])
 @pytest.mark.parametrize("message", [
     "我不愿意老师给我回电，电话：13800008000。",
     "我同意老师联系我，但请别回电。电话：13800008000。",
@@ -145,9 +172,37 @@ def test_refused_callback_creates_no_lead_and_never_calls_vip(sales_db, app_fact
     assert (lead_count, report.call_count) == (0, 0)
     data = response.json()["data"]
     assert data["leadCaptured"] is False and data["leadId"] is None
+    assert "不会登记" in data["reply"]
 
 
-@pytest.mark.parametrize("app_factory", [create_app, team_app], ids=["standalone", "team"])
+def test_explicit_wechat_only_consent_and_platform_faq(sales_db, app_factory):
+    conversation = f"conv_{uuid4().hex[:12]}"
+    wechat = "review_example_01"
+    with TestClient(app_factory()) as client:
+        def ask(message):
+            payload = {"conversationId": conversation, "message": message}
+            response = client.post("/api/v1/sales/chat", json=payload)
+            response.raise_for_status()
+            return response.json()["data"]
+
+        faq = ask("自主练习选了两个视频，累计时长怎么看？")
+        assert "45 至 120 分钟" in faq["reply"] and "来源：FAQ" in faq["reply"]
+        denied = ask(f"我不方便接电话，不同意老师通过微信 {wechat} 联系我。")
+        assert not denied["leadCaptured"]
+        message = f"我不能接电话，不过我允许工作人员通过我的微信号 {wechat} 联系我。"
+        first, second = ask(message), ask(message)
+        assert first["leadCaptured"] and first["leadId"] == second["leadId"]
+        assert "通过微信" in first["reply"]
+        stop = ask("以前登记过，想撤回后续跟进，该走什么渠道？")
+        assert "官方渠道" in stop["reply"] and not stop["leadCaptured"]
+
+    with Session(sales_db) as session:
+        lead = session.scalars(select(Lead).where(Lead.conversation_id == conversation)).one()
+        assert lead.phone is None and lead.wechat == wechat
+        history = session.scalars(select(SalesMessage).where(SalesMessage.conversation_id == conversation))
+        assert all(wechat not in item.message for item in history)
+
+
 def test_customer_journey_through_web_api_and_mysql(sales_db, app_factory):
     with Session(sales_db) as session:
         seed(session)
@@ -156,7 +211,7 @@ def test_customer_journey_through_web_api_and_mysql(sales_db, app_factory):
         if app_factory is create_app:
             assert client.get("/").url.path == "/assistant/"
             assert client.get("/assistant/page.mjs").is_success
-            assert client.get("/assistant/catalog").json()[0]["subjectName"] == "后端开发"
+            assert any(node["subjectName"] == "人工智能" for node in client.get("/assistant/catalog").json())
         assert client.get("/api/v1/health/db").json()["data"]["database"] == "up"
 
         def ask(message):
@@ -168,13 +223,21 @@ def test_customer_journey_through_web_api_and_mysql(sales_db, app_factory):
         assert "老师" in ask("还是没想好")["reply"]
         browse = ask("有哪些课程？")
         assert browse["courses"] == [] and browse["subject"] is None
-        primary = ask("后端开发")
+        primary = ask("人工智能")
         assert primary["courses"] == [] and primary["subSubject"] is None
-        assert len(ask("Go 后端")["courses"]) == 2
+        cards = ask("大模型算法开发岗")["courses"]
+        assert len(cards) == 4
+        transformer = next(c for c in cards if c["courseId"] == "1947866074820304898")
+        assert transformer["courseName"] == "第五模块: Transformer热身赛"
+        assert transformer["durationMinutes"] == 88
         assert "开票" in ask("能给我开张发票吗？")["reply"]
         assert "开票" in ask("能再讲一遍吗？")["reply"]
         assert "无法承诺录用" in ask("那包就业吗？")["reply"]
         assert ask("预测明天股价")["reply"] == UNSUPPORTED
+        unlisted = ask("课程视频能提供英文字幕吗？")
+        assert "请工作人员帮你核实" in unlisted["reply"]
+        assert "来源：FAQ" not in unlisted["reply"]
+        assert not unlisted["leadCaptured"]
         assert not ask("别联系我，微信号：case_demo_test")["leadCaptured"]
         message = "我同意老师联系我，微信号：case_demo_test。"
         lead = ask(message)
@@ -184,6 +247,6 @@ def test_customer_journey_through_web_api_and_mysql(sales_db, app_factory):
         assert len(leads) == 1 and leads[0].vip_reported and leads[0].wechat == "case_demo_test"
         history = session.scalars(select(SalesMessage).where(SalesMessage.conversation_id == cid)
                                   .order_by(SalesMessage.created_at, SalesMessage.id)).all()
-        assert [row.role for row in history] == ["user", "assistant"] * 12
+        assert [row.role for row in history] == ["user", "assistant"] * 13
         assert all("case_demo_test" not in row.message for row in history)
         assert history[11].sources == [{"title": "可以开发票吗？"}]

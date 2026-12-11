@@ -8,10 +8,27 @@ import subprocess
 import tempfile
 import time
 from contextlib import contextmanager
+from hashlib import sha256
 from pathlib import Path
 
 import pymysql
 from sqlalchemy.engine import URL
+
+
+def local_mysql_home(project: Path) -> Path:
+    """优先复用仓库中的演示库，权限不足时使用当前账户的数据目录。"""
+    home = project / ".sales-local"
+    try:
+        home.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with tempfile.TemporaryDirectory(dir=home):
+            pass
+    except PermissionError:
+        profile = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share")
+        project_id = sha256(os.fsencode(project.resolve())).hexdigest()[:16]
+        fallback = profile / "mbz-sales" / project_id
+        print(f"当前账户无法写入 {home}，演示数据库将使用 {fallback}。", flush=True)
+        return fallback
+    return home
 
 
 @contextmanager

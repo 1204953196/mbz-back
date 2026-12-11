@@ -4,7 +4,13 @@ import json
 import re
 
 from contexts.sales_assistant.application.support_turn import SupportTurn
-from contexts.sales_assistant.domain.contacts import contact_values, has_capture_request, phone_digits
+from contexts.sales_assistant.domain.contacts import (
+    contact_values,
+    declines_contact,
+    explicit_wechat_contact,
+    has_capture_request,
+    phone_digits,
+)
 from contexts.sales_assistant.domain.direction import DirectionState
 from contexts.sales_assistant.domain.lead_ports import VipReportPort
 from contexts.sales_assistant.domain.leads import LeadFields
@@ -17,10 +23,6 @@ _ASK_CONSENT = "如果希望老师跟进，请明确同意联系，并提供你�
 _ASK_CONTACT = "还无法确认你的联系方式，请重新填写你本人的电话或微信并确认留资。"
 _UNCONFIRMED = re.compile(
     r"如果|假如|假设|举例|示例|比如|能否|是否|[“「『\"]|(?:吗|么)[？?]"
-    r"|(?:不(?:要|想|愿意|同意|允许|用|必|需要|方便)|别|勿|无需|拒绝|取消|撤回)"
-    r"[^。！？!?；;，,.\n]{0,30}?(?:回电|回拨|致电|回(?:个)?电话)"
-    r"|(?:不|别|勿|未|没|无需|取消|拒绝|撤回|不要|不想|不同意|不允许|不方便|不愿意)"
-    r"[^。！？；，,]{0,9}(?:联系|同意|留资|登记|打电话|加微信|提交|记录|保存)"
     r"|不是(?:我(?:本人)?的|本人(?:的|使用))|(?:朋友|同学|同事|家人|别人|他|她)的"
     r"|(?:代替|帮)(?:朋友|同学|同事|别人)(?:登记|留资|报名)"
 )
@@ -63,6 +65,16 @@ class LeadCapture:
 
     def __call__(self, turn: SupportTurn, state: DirectionState) -> tuple[str, str | None]:
         message = turn.message
+        wechat_only = explicit_wechat_contact(message)
+        if wechat_only:
+            saved = self.repository.find_receipt(turn.conversation_id, set(), {wechat_only})
+            if not saved:
+                fields = LeadFields(wechat=wechat_only)
+                saved = self.repository.capture(turn.conversation_id, turn.user_id, fields, self.vip)
+            acknowledgement = "已记下你的微信，工作人员可以通过微信跟你联系。"
+            return acknowledgement, saved.lead_id
+        if declines_contact(message):
+            return "好的，这次咨询不会登记你的联系方式。你可以继续在这里了解课程。", None
         if _UNCONFIRMED.search(message) or not has_capture_request(message):
             return _ASK_CONSENT, None
         phones, wechats = contact_values(message)

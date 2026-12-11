@@ -25,6 +25,29 @@ _CAPTURE_REQUEST = re.compile(
 
 # 聊天中经常只粘贴手机号，不带电话标签。
 _MOBILE = re.compile(r"(?<![A-Za-z0-9_])(?:\+?86[ -]?)?1[3-9](?:[ -]?[0-9]){9}(?![A-Za-z0-9_])")
+_DECLINES_CONTACT = re.compile(
+    r"(?:不(?:要|想|愿意|同意|允许|用|必|需要|方便)|别|勿|无需|拒绝|取消|撤回)"
+    r"[^。！？!?；;，,.\n]{0,30}?(?:回电|回拨|致电|回(?:个)?电话)"
+    r"|(?:不|别|勿|未|没|无需|取消|拒绝|撤回|不要|不想|不同意|不允许|不方便|不愿意)"
+    r"[^。！？；，,]{0,9}(?:联系|同意|留资|登记|打电话|加微信|提交|记录|保存)"
+)
+_WECHAT_ONLY = re.compile(
+    r"(?:我)?(?:不方便|不能|不想|不要|不用|请别|无需)(?:接电话|打电话|回电话|回电|回拨)"
+    r"[，,；;]\s*(?:但(?:是)?|不过)?\s*(?:我)?(?:只|仅)?(?:同意|允许|愿意)(?:让|由)?"
+    r"(?:课程)?(?:老师|工作人员|顾问|你们)?(?:用|通过)(?:我本人(?:的)?|我的)?微信(?:号|账号)?"
+    r"[\s:：=]*([a-z][a-z0-9_-]{5,19})\s*联系我(?:[，,]?\s*可以吗)?[。！？!?]?",
+    re.IGNORECASE | re.ASCII,
+)
+
+
+def explicit_wechat_contact(message: str) -> str | None:
+    """拒接电话的同一条消息，可单独明确授权使用一个微信账号。"""
+    match = _WECHAT_ONLY.fullmatch(message.strip())
+    return match[1] if match else None
+
+
+def declines_contact(message: str) -> bool:
+    return bool(_DECLINES_CONTACT.search(message))
 
 
 def phone_digits(phone: str | None) -> str:

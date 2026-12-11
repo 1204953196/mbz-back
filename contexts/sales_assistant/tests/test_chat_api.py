@@ -12,7 +12,6 @@ from sqlalchemy.orm import sessionmaker
 from starlette.routing import Match
 
 from api.dependencies import get_memory, get_session
-from api.main import create_app
 from api.routes import sales
 from contexts.sales_assistant.domain.ports import CourseApiPort
 from contexts.sales_assistant.infrastructure.conversation_repository import ConversationRepository
@@ -30,7 +29,7 @@ NEXT = "conv_53b2dc9cd169"
 
 
 @pytest.fixture
-def rig(sales_db):
+def rig(sales_db, team_app_factory):
     engine = sales_db
     sessions = sessionmaker(engine)
     with sessions.begin() as db:
@@ -47,7 +46,7 @@ def rig(sales_db):
         with sessions() as db:
             yield db
 
-    app = create_app()
+    app = team_app_factory()
     llm = FakeLLMAdapter(default_response='{"intent":"direction_guide"}')
     memory = InMemoryStore()
     app.dependency_overrides.update(

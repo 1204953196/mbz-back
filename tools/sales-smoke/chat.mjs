@@ -11,7 +11,9 @@ export function createConversation() {
 }
 
 export function maskPhones(text) {
-  return text.replace(/\+?\(?\d(?:[ \t()-]*\d){6,}\)?/g, (match) => {
+  const numbers = /(未列名(?:分类|方向)[ \t]+\d{18,20}(?![\w-]))|\+?\(?\d(?:[ \t()-]*\d){6,}\)?/g;
+  return text.replace(numbers, (match, catalogLabel) => {
+    if (catalogLabel) return catalogLabel;
     const digits = match.replace(/\D/g, '');
     const tail = digits.length > 7 ? 4 : 2;
     return `${digits.slice(0, 3)}****${digits.slice(-tail)}`;

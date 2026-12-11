@@ -228,7 +228,7 @@ def test_faq_preserves_class_and_holiday_conditions():
 
 def test_faq_without_evidence_declines_without_a_source():
     reply = FaqAnswers.local().answer("宿舍床位如何分配？")
-    assert "无法确认" in reply and "联系方式" in reply and "来源" not in reply
+    assert "还确认不了" in reply and "联系方式" in reply and "来源" not in reply
 
 
 def test_both_contacts_and_all_intent_fields_saved_and_retry_via_wechat(db, capsys, caplog):

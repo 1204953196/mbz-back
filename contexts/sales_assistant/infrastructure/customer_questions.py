@@ -4,22 +4,40 @@ import json
 import re
 import unicodedata
 from collections.abc import Sequence
+from dataclasses import replace
 from difflib import SequenceMatcher
 from functools import lru_cache
 from pathlib import Path
 
 from contexts.sales_assistant.application.chat import Interpretation
-from contexts.sales_assistant.domain.contacts import has_capture_request
+from contexts.sales_assistant.domain.contacts import (
+    declines_contact,
+    explicit_wechat_contact,
+    has_capture_request,
+    redact_contacts,
+)
 from contexts.sales_assistant.domain.intents import SalesIntent
 from contexts.sales_assistant.domain.ports import CourseApiPort
 from contexts.sales_assistant.domain.recommendation import CourseSummary, build_recommendation_reply
+from contexts.sales_assistant.infrastructure.faq_corpus import REPLIES, routing_catalog, sales_faq_text
 from contexts.sales_assistant.infrastructure.sales_language import SalesLanguage, undecided_direction
 from shared.common.exception.base import InternalErrorException, LLMUnavailableException
+from shared.infrastructure.llm.call_budget import DeepSeekBudgetExhausted
 from shared.infrastructure.llm.port import LLMPort, request_json
 
 _DATA = Path(__file__).resolve().parents[3] / "data"
-UNSUPPORTED = "暂不支持回答此类问题。"
+UNSUPPORTED = "这个细节我现在还确认不了，可以请工作人员帮你核实一下。"
+_CLARIFY = "你想确认的是哪项安排？可以补充一下课程名称，或说明是想问上课、答疑还是报名。"
 _ACTIONS = {"guide", "courses", "unsupported", "consent", "catalog"}
+_REPEAT = re.compile(
+    r"(?:请|麻烦|能不能|可以|能)?(?:把|将)?"
+    r"(?:(?:刚才|刚刚|上次|上面|上一条|之前)(?:说的|的)?(?:说明|回答|答复|内容|那段话|话)?)?"
+    r"(?:再(?:说|讲|发|解释|重复)(?:一遍|一次)|(?:复述|重复)(?:一下|一遍))(?:吗|么|吧)?"
+)
+_BARE_FOLLOWUP = re.compile(
+    r"(?:请问)?(?:那|这|它)?(?:个|具体|到底|究竟)*(?:是|在|要)?"
+    r"(?:哪天|几号|哪一天|几点|什么时候|多少钱|多久)(?:啊|呢|呀|吗)?"
+)
 
 
 def normalize(question: str) -> str:
@@ -29,27 +47,48 @@ def normalize(question: str) -> str:
 
 
 class QuestionBank:
-    def __init__(self, titles: list[str], aliases: dict[str, list[str]]) -> None:
+    def __init__(
+        self, titles: list[str], aliases: dict[str, list[str]], rules: dict[str, str] | None = None,
+    ) -> None:
         self.titles = set(titles)
         if set(aliases) - self.titles - _ACTIONS:
             raise ValueError("客户问法关联了不存在的 FAQ 标题")
-        self.options = {normalize(title): title for title in titles}
+        self.title_options = {normalize(title): title for title in titles}
+        self.options = self.title_options.copy()
         for title, questions in aliases.items():
             for question in questions:
                 key = normalize(question)
                 if self.options.setdefault(key, title) != title:
                     raise ValueError(f"问法关联了多种答复：{question}")
+        # 学生原稿常将几个可独立提问的句子合在一个标题里。
+        parts: dict[str, set[str]] = {}
+        for title in titles:
+            for question in re.split(r"[？?]", title):
+                key = normalize(question)
+                if key:
+                    parts.setdefault(key, set()).add(title)
+        self.title_parts = {key: next(iter(matches)) for key, matches in parts.items() if len(matches) == 1}
+        if rules and rules.keys() - self.titles:
+            raise ValueError("FAQ 主题规则引用了不存在的标题")
+        self.rules = [(re.compile(pattern), title) for title, pattern in (rules or {}).items()]
 
-    def match(self, message: str) -> str | None:
-        key = normalize(message)
-        if key in self.options:
-            return self.options[key]
+    def match(self, message: str, *, approximate: bool = True) -> str | None:
+        original = normalize(message)
         # Strip conversational wrappers without dropping topic words or conditions.
-        key = re.sub(r"^(?:我想了解一下|我想了解|我想知道|能告诉我|麻烦问一下|请问下)", "", key)
-        if key in self.options:
-            return self.options[key]
+        key = re.sub(r"^(?:我想了解一下|我想了解|我想知道|能告诉我|麻烦问一下|请问下)", "", original)
+        literal = self.title_options.get(original) or self.title_options.get(key) or self.title_parts.get(key)
+        if literal:
+            return literal
+        alias = self.options.get(original) or self.options.get(key)
+        if alias:
+            return alias
+        matched = [title for pattern, title in self.rules if pattern.search(key)]
+        if len(matched) == 1:
+            return matched[0]
+        if matched:
+            return None
         # 只接受轻微改写。较长提问新加的条件、否定或第二个问题可能改变答案。
-        if not 5 <= len(key) <= 64:
+        if not approximate or not 5 <= len(key) <= 64:
             return None
         ranks = {}
         for example, title in self.options.items():
@@ -66,27 +105,59 @@ class QuestionBank:
 
 @lru_cache(maxsize=1)
 def load_questions() -> QuestionBank:
-    source = (_DATA / "faq.md").read_text(encoding="utf-8-sig")
+    source = sales_faq_text()
     titles = re.findall(r"^## Q: (.+)$", source, re.MULTILINE)
-    return QuestionBank(titles, json.loads((_DATA / "sales_questions.json").read_text(encoding="utf-8")))
+    aliases = json.loads((_DATA / "sales_questions.json").read_text(encoding="utf-8"))
+    rules = json.loads(REPLIES.read_text(encoding="utf-8")).get("routing_rules", {})
+    return QuestionBank(titles, aliases, rules)
 
 
 class CustomerLanguage(SalesLanguage):
     def __init__(
         self, llm: LLMPort, bank: QuestionBank, *, courses: CourseApiPort | None = None,
-        model_routing: bool = False, intent_fallback: bool = False,
+        model_routing: bool = False,
     ):
         super().__init__(llm)
         self.bank = bank
         self.courses = courses
-        self.intent_fallback = intent_fallback
         self.model_routing = model_routing
 
     def classify(self, message: str, state: dict) -> Interpretation:
-        route = self.bank.match(message)
-        if route is None and normalize(message) in {"再说一遍", "刚才说的是什么", "能再讲一遍吗"}:
-            route = state.get("lastFaqTitle")
-        if route in (None, "guide") and undecided_direction(message):
+        if explicit_wechat_contact(message):
+            return Interpretation(SalesIntent.LEAD_CAPTURE)
+        if declines_contact(message):
+            faq = self.bank.match(message, approximate=False)
+            if faq in self.bank.titles:
+                return self._faq_decision([faq])
+            parts = re.split(r"[，,。！？!?；;\n]", message)
+            questions = [
+                part for part in parts
+                if not declines_contact(part) and not has_capture_request(part)
+                and re.search(r"怎么|怎样|多少|哪些|哪[个天门]|能否|是否|[吗么]|想问|想了解|介绍一下", part)
+            ]
+            if not questions:
+                return Interpretation(SalesIntent.LEAD_CAPTURE)
+            message = "，".join(questions)
+        route = self.bank.match(message, approximate=not self.model_routing)
+        normalized = normalize(message)
+        if route is None and "字幕" in normalized and re.search(r"课程|录播|视频|课件", normalized):
+            return Interpretation(SalesIntent.STUDY_FAQ, notice=UNSUPPORTED)
+        switch = re.search(r"(?:改选|换到|改问|这次.{0,10}问)(前端|后端)(?:开发)?", normalized)
+        if switch and (route is None or route in {"catalog", "guide"}):
+            return Interpretation(SalesIntent.DIRECTION_GUIDE, requested_direction=f"{switch[1]}开发")
+        if (route in (None, "guide")
+                and re.search(r"(?:方向|暂时).{0,10}(?:选不定|定不下来|没想好)", normalized)
+                and re.search(r"(?:老师|顾问).{0,5}(?:聊|沟通|帮我选)", normalized)):
+            return Interpretation(
+                SalesIntent.DIRECTION_GUIDE, notice="可以先和老师聊聊。你可以说说现在的基础和想做的事，"
+                "老师会帮你缩小选择范围。",
+            )
+        if route is None and (normalized == "刚才说的是什么" or _REPEAT.fullmatch(normalized)):
+            return self._repeat_decision(state)
+        if (route is None and not state.get("lastFaqTitle") and not state.get("lastReply")
+                and not state.get("subjectId") and _BARE_FOLLOWUP.fullmatch(normalized)):
+            return Interpretation(SalesIntent.STUDY_FAQ, notice=_CLARIFY)
+        if (route == "guide" or (route is None and not self.model_routing)) and undecided_direction(message):
             return Interpretation(SalesIntent.DIRECTION_GUIDE, uncertain=True)
         if route is None:
             if has_capture_request(message) or re.search(
@@ -96,24 +167,40 @@ class CustomerLanguage(SalesLanguage):
             elif self._is_catalog_choice(message):
                 route = "courses"
             elif self.model_routing:
-                route = self._choose_title(message, state)
-            elif self.intent_fallback:
-                return super().classify(message, state)
+                return self._choose_route(message, state)
         if route == "consent":
             return Interpretation(SalesIntent.LEAD_CAPTURE)
         if route == "courses":
             topics = tuple(word for word in ("调优", "部署", "数据库", "工程化") if word in message)
+            if re.search(r"慢请求|性能瓶颈|排查性能", message):
+                topics += ("性能剖析",)
             return Interpretation(SalesIntent.COURSE_INTRO, course_topics=topics)
         if route == "catalog":
             return Interpretation(SalesIntent.DIRECTION_GUIDE, list_catalog=True)
         if route == "guide":
             return Interpretation(SalesIntent.DIRECTION_GUIDE)
         if route in self.bank.titles:
-            pattern = r"发票|报名|合同|学费|优惠|有效期|服务多久|就业|录用|薪资|内推|留资|联系方式"
-            enrollment = re.search(pattern, route)
-            intent = SalesIntent.ENROLLMENT_FAQ if enrollment else SalesIntent.STUDY_FAQ
-            return Interpretation(intent, faq_title=route)
+            return self._faq_decision([route])
         return Interpretation(SalesIntent.STUDY_FAQ, notice=UNSUPPORTED)
+
+    @staticmethod
+    def _faq_decision(titles: list[str], partial: bool = False) -> Interpretation:
+        pattern = r"发票|报名|合同|学费|优惠|有效期|服务多久|就业|录用|薪资|内推|留资|联系方式"
+        enrollment = re.search(pattern + r"|订单|付款|支付|退费|退款|报到", titles[0])
+        return Interpretation(
+            SalesIntent.ENROLLMENT_FAQ if enrollment else SalesIntent.STUDY_FAQ,
+            faq_title=titles[0], additional_faq_titles=tuple(titles[1:]), needs_confirmation=partial,
+        )
+
+    def _repeat_decision(self, state: dict) -> Interpretation:
+        if state.get("lastReply"):
+            return Interpretation(SalesIntent.STUDY_FAQ, notice=state["lastReply"])
+        titles = state.get("lastFaqTitles") or [state.get("lastFaqTitle")]
+        if isinstance(titles, list) and titles and all(isinstance(t, str) and t in self.bank.titles
+                                                       for t in titles):
+            prior = self._faq_decision(titles, state.get("lastFaqNeedsConfirmation") is True)
+            return replace(prior, repeat_previous=True)
+        return Interpretation(SalesIntent.STUDY_FAQ, notice=_CLARIFY)
 
     def _is_catalog_choice(self, message: str) -> bool:
         if self.courses is None:
@@ -122,16 +209,20 @@ class CustomerLanguage(SalesLanguage):
             r"(?:我)?(?:想学|想看|想了解|介绍一下|推荐|改选|改学|换成|换到)?"
             r"\s*([\w +#.-]{1,48}?)(?:的?课(?:程)?)?[吗呢？?。！!\s]*", message.strip(),
         )
-        if not choice:
+        list_courses = re.search(r"哪(?:些|几门).{0,4}课|课程(?:有哪些|列表|清单)|有几门课", message)
+        if not choice and not list_courses:
             return False
-        candidate = "".join(choice[1].casefold().split())
+        candidate = "".join((choice[1] if choice else "").casefold().split())
         try:
             tree = self.courses.get_all_subject()
         except InternalErrorException:
             return False
         for subject in tree:
             names = [subject["subjectName"], *(child["subSubjectName"] for child in subject["children"])]
-            if any(candidate == "".join(name.casefold().split()) for name in names):
+            normalized = ["".join(name.casefold().split()) for name in names]
+            if candidate in normalized:
+                return True
+            if list_courses and any(name in "".join(message.casefold().split()) for name in normalized):
                 return True
         return False
 
@@ -141,19 +232,122 @@ class CustomerLanguage(SalesLanguage):
         except LLMUnavailableException:
             return build_recommendation_reply(courses)
 
-    def _choose_title(self, message: str, state: dict) -> str | None:
-        prompt = ("你是课程售前客服。判断本轮问题。选课填 courses，选择方向填 guide。"
-                  "FAQ 只能从提供的标题中选一个，且该条答案必须能回答问题。超范围、信息不足、"
-                  "具体订单或无依据的承诺填 unsupported。禁止推测或生成答案。只输出含 route 的 JSON。")
-        options = (_DATA / "faq.md").read_text(encoding="utf-8")
-        user = json.dumps({"本轮": message, "上轮": state, "资料": options}, ensure_ascii=False)
+    def _choose_route(self, message: str, state: dict) -> Interpretation:
+        catalog = routing_catalog()
+        titles_by_id = dict(enumerate(catalog, 1))
+        prompt = (
+            "把本轮咨询映射到审核资料或业务动作，只输出 JSON。"
+            '知识问题返回条目编号数组，例如 {"route":[1],"needs_confirmation":false}。'
+            "逐个分句识别用户要确认的事情，对照正文检查每个问题都得到直接回答，再选能回答全部问题的最少条目。"
+            "同一件事的概括和细问只选一条；课程内容和训练成果不表示在问毕业或录用。"
+            "题目更聚焦时优先选同主题的具体标题：课程知识范围和侧重理论还是实战分别有独立条目。"
+            "学员能否自行安排看课与老师是否在线是两件事，只有答疑排班的条目不能回答何时能看视频。"
+            "在职、轮班、空档不固定是个人排课条件，优先选择按可用时间安排学习的条目；"
+            "仅当用户在比较直播和录播形式时才选上课形式。问具体星期几是否必然有人值班，需要核实。"
+            "按提问顺序返回编号。每条正文均会完整展示，禁止添加同义条目或顺带推荐。"
+            "上轮只用于解析指代，不得把上轮的话题自动加入新问题。指代不明且缺少相关上文时选 clarify。"
+            "资料只给一般条件而用户要确认某个具体日期、报价等未载明事实，标记 needs_confirmation=true。"
+            "单纯询问一般规则或怎样核实应标记 false。"
+            "只知道课程的大类或授课形式，不能回答字幕、设备、讲解语言等具体问题；资料没写就选 unsupported。"
+            "问某方向具体有哪些课或上一轮选定方向的课程选 courses。只想浏览方向分类选 catalog。"
+            "选学习方向选 guide，请重复上次回答选 repeat，"
+            "查个人订单、实际支付或退款状态选 order，资料无法回答或与课程无关选 unsupported。"
+            "业务动作单独返回，"
+            '例如 {"route":["catalog"],"needs_confirmation":false}。'
+        )
+        data = {
+            "本轮": redact_contacts(message), "上轮": state,
+            "资料": [{"编号": i, "标题": t, "范围": catalog[t]} for i, t in titles_by_id.items()],
+        }
+        user = json.dumps(data, ensure_ascii=False)
         messages = [{"role": "system", "content": prompt}, {"role": "user", "content": user}]
         try:
-            result = request_json(self._llm, messages, temperature=0, response_format="json_object",
-                                  required_keys=["route"])
+            result = request_json(
+                self._llm, messages, temperature=0, max_tokens=2048,
+                response_format="json_object", required_keys=["route"],
+            )
+        except DeepSeekBudgetExhausted:
+            return Interpretation(
+                SalesIntent.STUDY_FAQ,
+                notice="智能咨询额度已用完。你仍可浏览课程目录，或按常见问题的标题提问。",
+            )
         except LLMUnavailableException:
-            return None
-        value = (result or {}).get("route")
-        if isinstance(value, str) and value in self.bank.titles | {"guide", "courses"}:
-            return value
-        return None
+            return Interpretation(SalesIntent.STUDY_FAQ, notice="智能咨询暂时连接失败，请稍后重试。")
+        if result is None or not isinstance(result.get("needs_confirmation", False), bool):
+            return Interpretation(
+                SalesIntent.STUDY_FAQ,
+                notice="智能咨询未能确认这个问法，请换个说法再试，或联系工作人员核实。",
+            )
+        value = result.get("route")
+        by_number = {str(i): title for i, title in titles_by_id.items()}
+        if not isinstance(value, list):
+            value = [value]
+        value = [by_number.get(str(item), item) if type(item) in (int, str) else item for item in value]
+        if isinstance(value, list) and len(value) == 1:
+            value = value[0]
+        if value == "clarify":
+            return Interpretation(SalesIntent.STUDY_FAQ, notice=_CLARIFY)
+        if value == "repeat":
+            return self._repeat_decision(state)
+        if value == "order":
+            return Interpretation(SalesIntent.ENROLLMENT_FAQ, notice=(
+                "我这里看不到你的订单。你可以先看订单页面，也可以从报名时的官方渠道找客服，"
+                "提供订单号、支付时间和金额，让工作人员帮你查一下。"
+            ))
+        if value == "courses":
+            return Interpretation(SalesIntent.COURSE_INTRO)
+        if value in ("guide", "catalog"):
+            return Interpretation(
+                SalesIntent.DIRECTION_GUIDE, list_catalog=value == "catalog",
+                uncertain=value == "guide" and undecided_direction(message),
+            )
+        titles = [value] if isinstance(value, str) else value
+        if (isinstance(titles, list) and titles
+                and all(isinstance(t, str) and t in self.bank.titles for t in titles)):
+            selected = list(dict.fromkeys(titles))
+            partial = result.get("needs_confirmation") is True
+            hours_form = "每天要学几个小时？学习时间怎么填？"
+            flexible = "我时间不固定（在职/实习），能学吗？"
+            staff_hours = "老师几点在线？辅导时间是几点到几点？"
+            asks_daily_hours = re.search(r"填|表格|每天.{0,10}(?:多久|小时|时长|多长)", message)
+            variable_schedule = re.search(r"倒班|轮班|坐班|打卡|在职|换班|空档|(?:时间|作息)不固定", message)
+            asks_access = re.search(r"看(?:课|片|视频|录播)|能.{0,6}学|抽空学", message)
+            if hours_form in selected and not asks_daily_hours:
+                if variable_schedule and asks_access:
+                    selected[selected.index(hours_form)] = flexible
+                elif len(selected) > 1:
+                    selected.remove(hours_form)
+            specific_duty = re.search(r"(?:周|星期|礼拜)[一二三四五六日天]|节假日", message)
+            asks_for_staff = re.search(r"有人|答疑|找.{0,3}老师|老师.{0,5}在线", message)
+            if variable_schedule and asks_access and specific_duty and asks_for_staff:
+                form = "上课形式是怎样的？是直播还是录播？"
+                if not re.search(r"直播|录播.{0,4}区别", message) and form in selected:
+                    selected.remove(form)
+                ordered = [flexible, staff_hours]
+                if specific_duty.start() < variable_schedule.start():
+                    ordered.reverse()
+                selected = ordered + [title for title in selected if title not in ordered]
+                partial = True
+            selected = list(dict.fromkeys(selected))
+            study_exam = "考研还是就业？一边考研一边学可以吗？"
+            general_service = "你们的学习模式是什么？有哪些教学服务？"
+            if study_exam in selected and general_service in selected and not re.search(
+                r"教学服务|学习模式|(?:所有|全部|整体|平时|通常|一般).{0,8}(?:服务|辅导)|(?:服务|辅导).{0,4}有哪些",
+                message,
+            ):
+                selected.remove(general_service)
+            # 课程范围条目已完整说明理论深度、独立实现模块及上线，重复展示实战条目不会增加信息。
+            if "课程涉及哪些内容？学习范围是什么？" in selected and "学这个偏理论还是实战？" in selected:
+                selected.remove("学这个偏理论还是实战？")
+            graduation = "学到什么程度算毕业？什么时候能就业？"
+            duration = "课程一般几个月能学完？学习周期多久？"
+            if graduation in selected and duration in selected:
+                # 区分找工作的时间与上课的时间。仍然保留明确同时询问两个周期的问题。
+                asks_study_time = re.search(
+                    r"(?:学|课|脱产).{0,6}(?:多久|多长|几[个周月天]|周期|耗时)"
+                    r"|(?:多久|多长时间|几[个周月天]).{0,6}(?:学|上完|结课)", message,
+                )
+                if not asks_study_time and re.search(r"就业|入职|找工作|录用", message):
+                    selected.remove(duration)
+            return self._faq_decision(selected, partial)
+        return Interpretation(SalesIntent.STUDY_FAQ, notice=UNSUPPORTED)

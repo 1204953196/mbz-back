@@ -41,6 +41,7 @@ data/chunks.jsonl
 
 # 独立营销助手的私有 MySQL 数据和运行日志
 .sales-local/
+.deepseek-usage/
 
 # ===== 日志 =====
 *.log

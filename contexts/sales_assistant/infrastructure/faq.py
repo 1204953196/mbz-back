@@ -5,13 +5,19 @@ from pathlib import Path
 
 from contexts.sales_assistant.application.support_turn import FaqAnswer, SupportTurn
 from contexts.sales_assistant.domain.direction import DirectionState
+from contexts.sales_assistant.infrastructure.faq_corpus import PUBLISHED_FAQ, sales_faq_text
 from shared.infrastructure.config import get_settings
 from shared.infrastructure.retrieval.local_impl import LocalRetrievalImpl
 from shared.infrastructure.retrieval.port import RetrievalPort
 
-_FAQ_PATH = Path(__file__).resolve().parents[3] / "data" / "faq.md"
-_FALLBACK = "现有 FAQ 无法确认这个问题。如果你愿意，可以留下联系方式，请老师帮你核实。"
+_FALLBACK = "这个细节我现在还确认不了。可以请工作人员帮你核实，也可以自愿留下联系方式让他们回复你。"
 _COLLECTION = "sales_faq"
+
+
+def _read_faq(path: Path) -> str:
+    if path == PUBLISHED_FAQ:
+        return sales_faq_text()
+    return path.read_text(encoding="utf-8-sig") if path.is_file() else ""
 
 
 def _entry(source: str, title: str) -> str | None:
@@ -31,7 +37,7 @@ class _LocalFaqLookup:
 
     def search(self, query: str, top_k: int, collection: str, threshold: float | None = None) -> list[dict]:
         title = query.strip()
-        answer = _entry(self.path.read_text(encoding="utf-8-sig"), title) if self.path.is_file() else None
+        answer = _entry(_read_faq(self.path), title)
         if answer and collection == _COLLECTION and top_k > 0:
             return [
                 {
@@ -45,7 +51,7 @@ class _LocalFaqLookup:
 
 class FaqAnswers:
     def __init__(
-        self, retrieval: RetrievalPort, path: Path = _FAQ_PATH,
+        self, retrieval: RetrievalPort, path: Path = PUBLISHED_FAQ,
         *, threshold: float | None = None,
     ) -> None:
         self.retrieval = retrieval
@@ -56,7 +62,7 @@ class FaqAnswers:
 
     @classmethod
     def local(cls, *, threshold: float | None = None) -> "FaqAnswers":
-        retrieval = _LocalFaqLookup(_FAQ_PATH)
+        retrieval = _LocalFaqLookup(PUBLISHED_FAQ)
         return cls(retrieval, threshold=threshold)
 
     def __call__(self, turn: SupportTurn, state: DirectionState) -> str:
@@ -101,9 +107,9 @@ class FaqAnswers:
             score = hit.get("score")
             if type(score) in (float, int) and 0 < score <= 1 and score >= self.threshold:
                 candidates.append((score, hit))
-        if not candidates or not self.path.is_file():
+        if not candidates:
             return FaqAnswer(_FALLBACK)
-        source = self.path.read_text(encoding="utf-8-sig")
+        source = _read_faq(self.path)
         for _, hit in sorted(candidates, key=lambda item: item[0], reverse=True):
             verified = self._verify(hit, source)
             if verified:

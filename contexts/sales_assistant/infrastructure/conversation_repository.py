@@ -15,14 +15,18 @@ class ConversationRepository:
     def __init__(self, session: Session) -> None:
         self.session = session
 
-    def save_turn(self, turn: SupportTurn, reply: str, faq_title: str | None = None) -> None:
+    def save_turn(
+        self, turn: SupportTurn, reply: str, faq_title: str | tuple[str, ...] | None = None,
+    ) -> None:
         """仅在两条 INSERT 均成功后提交本轮问答。"""
+        titles = (faq_title,) if isinstance(faq_title, str) else faq_title
+        sources = [{"title": title} for title in titles] if titles else None
         try:
             for role, message in (("user", turn.message), ("assistant", reply)):
                 self.session.add(SalesMessage(
                     id=new_message_id(), conversation_id=turn.conversation_id, user_id=turn.user_id,
                     role=role, message=redact_contacts(message),
-                    sources=[{"title": faq_title}] if role == "assistant" and faq_title else None,
+                    sources=sources if role == "assistant" else None,
                 ))
                 self.session.flush()
             self.session.commit()
