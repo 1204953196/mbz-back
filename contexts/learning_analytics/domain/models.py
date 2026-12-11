@@ -1,0 +1,88 @@
+"""学情分析领域模型。
+
+领域模型只描述统计所需的作答事实和计算结果，不引用 ORM 或 API schema。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+
+
+@dataclass(frozen=True, slots=True)
+class AnswerFact:
+    """一条已提交且已判分的作答事实。"""
+
+    question_type: str
+    is_correct: bool
+    score: float
+    answered_at: datetime
+    chapter_id: str | None = None
+    chapter_title: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AnalyticsSnapshot:
+    """生成学情报告所需的学生学习事实。"""
+
+    course_count: int = 0
+    completed_video_count: int = 0
+    total_video_count: int = 0
+    last_video_completed_at: datetime | None = None
+    answers: tuple[AnswerFact, ...] = field(default_factory=tuple)
+
+
+@dataclass(frozen=True, slots=True)
+class LearningProfile:
+    """学习画像计算结果。"""
+
+    student_id: str
+    course_count: int
+    completed_video_count: int
+    total_video_count: int
+    overall_accuracy: float | None
+    subjective_avg_score: float | None
+    last_active_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class MasteryTrendPoint:
+    """章节在某个中国时区自然日的掌握度。"""
+
+    chapter_id: str
+    chapter_title: str
+    date: str
+    accuracy: float
+
+
+@dataclass(frozen=True, slots=True)
+class TypeStat:
+    """一个章节中某题型的确定性统计，只供内部诊断和 LLM 提示使用。"""
+
+    question_type: str
+    right: int
+    total: int
+    score_sum: float
+
+
+@dataclass(frozen=True, slots=True)
+class WeakPoint:
+    """薄弱点及其确定性兜底说明。"""
+
+    chapter_id: str
+    chapter_title: str
+    accuracy: float
+    reason: str
+    answer_count: int = 0
+    type_stats: tuple[TypeStat, ...] = field(default_factory=tuple)
+    recent_accuracy: float | None = None
+    recent_count: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class StudentAnalyticsReport:
+    """学情看板的三块领域结果。"""
+
+    profile: LearningProfile
+    trend: tuple[MasteryTrendPoint, ...] = field(default_factory=tuple)
+    weak_points: tuple[WeakPoint, ...] = field(default_factory=tuple)

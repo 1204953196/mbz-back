@@ -14,6 +14,7 @@ import httpx
 
 from shared.common.exception.base import LLMUnavailableException
 from shared.infrastructure.config import Settings, get_settings
+from shared.infrastructure.llm.call_budget import reserve_deepseek_call
 from shared.infrastructure.llm.port import LLMResult
 from shared.infrastructure.observability.logging import get_logger
 
@@ -63,16 +64,20 @@ def _upstream_error(response: httpx.Response) -> str:
 class DeepSeekAdapter:
     """DeepSeek 适配器。"""
 
-    def __init__(self, settings: Settings | None = None, *, client: httpx.Client | None = None) -> None:
+    def __init__(
+        self, settings: Settings | None = None, *, client: httpx.Client | None = None,
+        thinking: bool | None = None,
+    ) -> None:
         self._settings = settings or get_settings()
+        self._thinking = thinking
         self._client = client or httpx.Client(timeout=self._settings.llm_timeout)
         self._owns_client = client is None
 
-    @property
-    def _headers(self) -> dict[str, str]:
+    def _reserve_request(self) -> dict[str, str]:
         api_key = self._settings.deepseek_api_key
         if not api_key:
             raise LLMUnavailableException("未配置 DEEPSEEK_API_KEY，无法调用大模型")
+        reserve_deepseek_call(self._settings.deepseek_usage_file, self._settings.deepseek_call_limit)
         return {
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
@@ -96,6 +101,8 @@ class DeepSeekAdapter:
             payload["max_tokens"] = max_tokens
         if response_format:
             payload["response_format"] = {"type": response_format}
+        if self._thinking is not None:
+            payload["thinking"] = {"type": "enabled" if self._thinking else "disabled"}
         return payload
 
     @property

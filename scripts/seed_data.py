@@ -5,22 +5,24 @@ r"""种子数据脚本（组长维护）。
 
 ID 口径（D-14）：
 - documents 是自建文档 -> doc_{12 位十六进制}（本脚本用确定性派生值，保证幂等）
-- courses / chapters / videos / students 是**既有系统的外部透传 ID**，
-  原样保留上游形态（雪花 ID 字符串），不加前缀、不转数字
+- 官网课程保留上游字符串 ID，本地 Go 示例使用独立课程标识
 
 用法：
 
-    .venvScriptspython.exe -m scripts.seed_data
-    .venvScriptspython.exe -m scripts.seed_data --reset
+    .\.venv\Scripts\python.exe -m scripts.seed_data
+    .\.venv\Scripts\python.exe -m scripts.seed_data --reset
 """
 
 from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import sys
 from pathlib import Path
 
+from sqlalchemy import select, update
+from sqlalchemy.dialects.mysql import insert
 from sqlalchemy.orm import Session
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -30,6 +32,7 @@ from shared.infrastructure.db.models import (  # noqa: E402
     Chapter,
     Course,
     Document,
+    PracticeSession,
     Student,
     StudentCourse,
     StudentVideoProgress,
@@ -43,9 +46,11 @@ def _doc_id(seed: str) -> str:
     return "doc_" + hashlib.md5(seed.encode("utf-8")).hexdigest()[:12]
 
 
-#: 外部透传 ID（既有课程系统的真实形态，02 文档 §2.3）
-COURSE_ID = "1947866074820304898"
+# 旧 Go 示例曾借用官网 Transformer 课程的 ID。演示记录沿用已迁移的独立 ID。
+LEGACY_GO_ID = "1947866074820304898"
+COURSE_ID = "demo_go_backend"
 COURSE_ID_2 = "1947866074820304899"
+COURSE_CATALOG = Path(__file__).resolve().parents[1] / "data" / "sales_courses.json"
 CHAPTER_ID = "1949536597392482305"
 CHAPTER_ID_2 = "1949536597392482306"
 VIDEO_ID = "2038618714734256130"
@@ -132,7 +137,7 @@ COURSE_SEED = [
         "id": COURSE_ID,
         "name": "Go 后端开发实战",
         "subject_id": "sub_backend",
-        "subject_name": "后端开发",
+        "subject_name": "本地演示课程",
         "sub_subject_id": "sub_go",
         "sub_subject_name": "Go 后端",
         "duration_minutes": 96,
@@ -143,7 +148,7 @@ COURSE_SEED = [
         "id": COURSE_ID_2,
         "name": "Go 高并发进阶",
         "subject_id": "sub_backend",
-        "subject_name": "后端开发",
+        "subject_name": "本地演示课程",
         "sub_subject_id": "sub_go",
         "sub_subject_name": "Go 后端",
         "duration_minutes": 72,
@@ -158,36 +163,75 @@ STUDENT_SEED = [
 ]
 
 
+def _write_rows(session: Session, model, rows: list[dict], *, fill_missing: bool = False) -> None:
+    table = model.__table__
+    statement = insert(table).values(sorted(rows, key=lambda row: row["id"]))
+    updates = {"id": table.c.id} if fill_missing else {
+        key: statement.inserted[key] for key in rows[0] if key != "id"
+    }
+    session.execute(statement.on_duplicate_key_update(updates))
+
+
+def seed_courses(session: Session) -> int:
+    """补齐官网快照和两门演示课。事务由调用方提交。"""
+    rows = json.loads(COURSE_CATALOG.read_text(encoding="utf-8"))
+    catalog = {r["id"]: {**r, "duration_minutes": r["duration_minutes"] or 0} for r in rows}
+    if len(catalog) != len(rows) or any(r["id"] in catalog for r in COURSE_SEED):
+        raise ValueError("官网快照含有重复课程 ID 或占用了本地演示 ID")
+    _write_rows(session, Course, list(catalog.values()), fill_missing=True)
+
+    # 插入已锁住同 ID 的现有行。只有确认是旧演示记录才迁移它的关联。
+    old = session.get(Course, LEGACY_GO_ID, populate_existing=True, with_for_update=True)
+    demo = COURSE_SEED[0]
+    if old and old.subject_id == demo["subject_id"] and old.sub_subject_id == demo["sub_subject_id"]:
+        if old.name != demo["name"] or old.cover_url != demo["cover_url"]:
+            raise ValueError("Transformer 的课程 ID 对应到无法确认的旧课程，请核对后再初始化")
+        dest = session.get(Course, COURSE_ID, with_for_update=True)
+        if dest is not None and (dest.name, dest.sub_subject_id) != (old.name, old.sub_subject_id):
+            raise ValueError("旧 Go 演示课程的迁移目标 ID 已被占用")
+        if dest is None:
+            saved = {k: getattr(old, k) for k in demo}
+            saved.update(id=COURSE_ID, subject_name=demo["subject_name"])
+            session.add(Course(**saved, created_at=old.created_at))
+            session.flush()
+        for model in (Chapter, Video, StudentCourse, PracticeSession):
+            session.execute(update(model).where(model.course_id == LEGACY_GO_ID).values(course_id=COURSE_ID))
+        for field, value in catalog[LEGACY_GO_ID].items():
+            setattr(old, field, value)
+        session.flush()
+
+    _write_rows(session, Course, COURSE_SEED, fill_missing=True)
+    second = COURSE_SEED[1]
+    session.execute(update(Course).where(
+        Course.id == second["id"], Course.name == second["name"], Course.cover_url == second["cover_url"],
+        Course.subject_id == second["subject_id"], Course.subject_name == "后端开发",
+    ).values(subject_name=second["subject_name"]))
+    return len(catalog) + len(COURSE_SEED)
+
+
+def prepare_sales_catalog(session: Session) -> int:
+    """新演示库同时准备演练资料，已有库只补齐课程。"""
+    if session.scalar(select(Course.id).limit(1)) is None:
+        return seed(session)["courses"]
+    count = seed_courses(session)
+    session.commit()
+    return count
+
+
 def seed(session: Session) -> dict[str, int]:
-    """写入种子数据（幂等：按主键覆盖）。"""
-    counts = {"documents": 0, "chapters": 0, "videos": 0, "courses": 0, "students": 0}
-
-    for item in DOCUMENT_SEED:
-        session.merge(Document(**item))
-        counts["documents"] += 1
-    for item in CHAPTER_SEED:
-        session.merge(Chapter(**item))
-        counts["chapters"] += 1
-    for item in VIDEO_SEED:
-        session.merge(Video(**item))
-        counts["videos"] += 1
-    for item in COURSE_SEED:
-        session.merge(Course(**item))
-        counts["courses"] += 1
-    for item in STUDENT_SEED:
-        session.merge(Student(**item))
-        counts["students"] += 1
-
-    session.merge(StudentCourse(id="sc_1001_go", student_id="stu_1001", course_id=COURSE_ID))
-    session.merge(StudentCourse(id="sc_1002_go", student_id="stu_1002", course_id=COURSE_ID_2))
-    session.merge(
-        StudentVideoProgress(
-            id="svp_1001_01",
-            student_id="stu_1001",
-            video_id=VIDEO_ID,
-            chapter_id=CHAPTER_ID,
-        )
-    )
+    """补齐课程并初始化离线全链路演练资料。"""
+    counts = {"courses": seed_courses(session)}
+    for model, rows in ((Document, DOCUMENT_SEED), (Chapter, CHAPTER_SEED),
+                        (Video, VIDEO_SEED), (Student, STUDENT_SEED)):
+        _write_rows(session, model, rows)
+        counts[model.__tablename__] = len(rows)
+    _write_rows(session, StudentCourse, [
+        {"id": "sc_1001_go", "student_id": "stu_1001", "course_id": COURSE_ID},
+        {"id": "sc_1002_go", "student_id": "stu_1002", "course_id": COURSE_ID_2},
+    ])
+    _write_rows(session, StudentVideoProgress, [{
+        "id": "svp_1001_01", "student_id": "stu_1001", "video_id": VIDEO_ID, "chapter_id": CHAPTER_ID,
+    }])
     session.commit()
     return counts
 

@@ -17,8 +17,10 @@ _ADAPTERS: list[DeepSeekAdapter] = []
 
 
 @lru_cache(maxsize=4)
-def _cached_deepseek_adapter(model: str, base_url: str, timeout: float) -> DeepSeekAdapter:
-    """按 (model, base_url, timeout) 缓存 DeepSeek 适配器。
+def _cached_deepseek_adapter(
+    model: str, base_url: str, timeout: float, thinking: bool | None = None,
+) -> DeepSeekAdapter:
+    """按模型、接口地址、超时和思考模式缓存 DeepSeek 适配器。
 
     必须缓存的原因：DeepSeekAdapter 自建 httpx.Client，若每个请求新建一个，
     连接池与文件句柄会随请求数线性增长，生产长跑必然耗尽。
@@ -27,12 +29,14 @@ def _cached_deepseek_adapter(model: str, base_url: str, timeout: float) -> DeepS
     conf = get_settings().model_copy(
         update={"llm_model": model, "deepseek_base_url": base_url, "llm_timeout": timeout}
     )
-    adapter = DeepSeekAdapter(conf)
+    adapter = DeepSeekAdapter(conf, thinking=thinking)
     _ADAPTERS.append(adapter)
     return adapter
 
 
-def get_llm(settings: Settings | None = None, *, provider: str | None = None) -> LLMPort:
+def get_llm(
+    settings: Settings | None = None, *, provider: str | None = None, thinking: bool | None = None,
+) -> LLMPort:
     """按 provider 返回 LLM 实现（配置切换生效）。
 
     provider 取值：fake（默认，离线）/ deepseek（真实调用）。
@@ -47,9 +51,9 @@ def get_llm(settings: Settings | None = None, *, provider: str | None = None) ->
     if chosen == "deepseek":
         if settings is None and provider is None:
             return _cached_deepseek_adapter(
-                conf.llm_model, conf.deepseek_base_url, conf.llm_timeout
+                conf.llm_model, conf.deepseek_base_url, conf.llm_timeout, thinking
             )
-        return DeepSeekAdapter(conf)
+        return DeepSeekAdapter(conf, thinking=thinking)
     raise ValueError(f"未知的 LLM provider: {chosen}")
 
 

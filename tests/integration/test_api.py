@@ -68,4 +68,21 @@ def test_openapi_schema_is_generated():
     assert "/api/v1/sales/chat" in paths
     assert "/api/v1/practice/start" in paths
     assert "/api/v1/teaching/ask" in paths
-    assert "/api/v1/analytics/student/{student_id}" in paths
+    assert "/api/v1/analytics/student/{studentId}" in paths
+    assert "/api/v1/practice/{practiceId}" in paths
+
+
+def test_path_params_are_camel_case_and_reach_handler():
+    """路径参数用 camelCase，且请求要能真正进到处理器（不能停在 400 参数校验）。
+
+    背景：路径模板写成 snake_case（{practice_id}）而参数别名是 camelCase 时，
+    FastAPI 会按模板名去取值并报 422 -> 被统一异常处理器转成 400，接口永远调不通。
+    """
+    detail = client.get("/api/v1/practice/prac_test_0001")
+    assert detail.status_code == 500, "路径参数没取到值，说明模板名与别名不匹配"
+    assert detail.json()["code"] == 50000
+
+    board = client.get("/api/v1/analytics/student/stu_missing_path_param")
+    assert board.status_code == 404
+    assert board.json()["code"] == 40400
+    assert board.json()["message"] == "学生不存在"

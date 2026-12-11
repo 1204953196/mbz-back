@@ -10,7 +10,7 @@ from typing import Literal
 import httpx
 from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
 from pydantic.alias_generators import to_camel
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -80,18 +80,26 @@ class LocalCourseApiAdapter(_SubjectCache):
         self._sessions = sessions
 
     def _load_subjects(self) -> list[dict]:
-        query = select(Course.subject_id, Course.subject_name, Course.sub_subject_id, Course.sub_subject_name)
-        query = query.distinct().order_by(Course.subject_id, Course.sub_subject_id)
+        query = select(
+            Course.subject_id, func.max(Course.subject_name),
+            Course.sub_subject_id, func.max(Course.sub_subject_name),
+        ).group_by(Course.subject_id, Course.sub_subject_id)
+        query = query.order_by(Course.subject_id, Course.sub_subject_id)
         tree: dict[str, dict] = {}
         try:
             with self._sessions() as session:
                 for primary, name, secondary, child_name in session.execute(query):
-                    if primary and name:
-                        node = tree.setdefault(
-                            primary, {"subjectId": primary, "subjectName": name, "children": []},
-                        )
-                        if secondary and child_name:
-                            node["children"].append({"subSubjectId": secondary, "subSubjectName": child_name})
+                    if primary:
+                        node = tree.setdefault(primary, {
+                            "subjectId": primary, "subjectName": f"未列名分类 {primary}", "children": [],
+                        })
+                        if name:
+                            node["subjectName"] = name
+                        if secondary:
+                            node["children"].append({
+                                "subSubjectId": secondary,
+                                "subSubjectName": child_name or f"未列名方向 {secondary}",
+                            })
         except SQLAlchemyError as error:
             raise InternalErrorException(_COURSE_ERROR) from error
         return list(tree.values())
@@ -101,7 +109,8 @@ class LocalCourseApiAdapter(_SubjectCache):
         try:
             with self._sessions() as session:
                 return [
-                    {"courseId": row.id, "courseName": row.name, "durationMinutes": row.duration_minutes,
+                    {"courseId": row.id, "courseName": row.name,
+                     "durationMinutes": row.duration_minutes or None,
                      "coverUrl": row.cover_url, "intro": row.intro}
                     for row in session.scalars(query.order_by(Course.id))
                 ]

@@ -11,12 +11,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 from starlette.routing import Match
 
-from api.dependencies import get_llm, get_memory, get_session
-from api.main import create_app
+from api.dependencies import get_memory, get_session
 from api.routes import sales
 from contexts.sales_assistant.domain.ports import CourseApiPort
 from contexts.sales_assistant.infrastructure.conversation_repository import ConversationRepository
-from contexts.sales_assistant.interface.dependencies import get_courses
+from contexts.sales_assistant.interface.dependencies import get_courses, get_sales_llm
 from shared.infrastructure.db.models.courses import Course
 from shared.infrastructure.db.models.leads import Lead
 from shared.infrastructure.db.models.sales_messages import SalesMessage
@@ -30,7 +29,7 @@ NEXT = "conv_53b2dc9cd169"
 
 
 @pytest.fixture
-def rig(sales_db):
+def rig(sales_db, team_app_factory):
     engine = sales_db
     sessions = sessionmaker(engine)
     with sessions.begin() as db:
@@ -47,11 +46,11 @@ def rig(sales_db):
         with sessions() as db:
             yield db
 
-    app = create_app()
+    app = team_app_factory()
     llm = FakeLLMAdapter(default_response='{"intent":"direction_guide"}')
     memory = InMemoryStore()
     app.dependency_overrides.update(
-        {get_session: db_session, get_llm: lambda: llm, get_memory: lambda: memory}
+        {get_session: db_session, get_sales_llm: lambda: llm, get_memory: lambda: memory}
     )
     try:
         with TestClient(app, raise_server_exceptions=False) as client:
@@ -85,8 +84,14 @@ def test_two_turns_then_reopen(rig):
         assert response.json()["code"] == 0 and response.json()["message"] == "ok"
         data = response.json()["data"]
         assert set(data) == {
-            "reply", "intent", "subject", "subSubject",
-            "courses", "leadCaptured", "leadId", "sessionId",
+            "reply",
+            "intent",
+            "subject",
+            "subSubject",
+            "courses",
+            "leadCaptured",
+            "leadId",
+            "sessionId",
         }
         assert data["leadId"] is None and data["leadCaptured"] is False
         replies.append(data)
@@ -163,15 +168,9 @@ def test_missing_message_uses_shared_handler_without_writing(rig):
 
 def test_faq_and_lead_use_real_handlers_and_same_conversation(rig):
     client, sessions, llm, _ = rig
-    llm.set_responses([
-        '{"intent":"enrollment_faq"}', '{"reply":"可以，下单后联系客服登记开票信息。"}',
-        '{"intent":"lead_capture"}',
-        json.dumps({
-            "phone": None, "wechat": "fixture_chat", "intentSubject": None,
-            "intentPosition": None, "remark": None,
-        }),
-    ])
-    faq = client.post(PATH, json={"conversationId": FIRST, "message": "可以开发票吗？"})
+    llm.set_responses([json.dumps({"phone": None, "wechat": "fixture_chat", "intentSubject": None,
+                                   "intentPosition": None, "remark": None})])
+    faq = client.post(PATH, json={"conversationId": FIRST, "message": "能开发票吗？"})
     with sessions() as db:
         question, answer = ConversationRepository(db).history(FIRST)
         assert question.sources is None
@@ -202,7 +201,7 @@ def test_sales_post_registered_once(rig):
 
 def test_guest_without_user_id_persists_turn_but_not_lead_when_extraction_fails(rig):
     client, sessions, llm, _ = rig
-    llm.set_responses(['{"intent":"lead_capture"}', "not JSON", '{"phone":12345678901}'])
+    llm.set_responses(["not JSON", '{"phone":12345678901}'])
     message = "我同意老师联系我，微信号：demo_contact_01。"
     response = client.post(PATH, json={"conversationId": FIRST, "message": message})
 
@@ -212,12 +211,12 @@ def test_guest_without_user_id_persists_turn_but_not_lead_when_extraction_fails(
     assert data["sessionId"] == FIRST and data["intent"] == "lead_capture"
     assert data["leadCaptured"] is False and data["leadId"] is None
     assert "重新填写" in data["reply"]
-    assert llm.call_count == 3
+    assert llm.call_count == 2
     with sessions() as db:
         assert db.scalars(select(Lead)).all() == []
         history = ConversationRepository(db).history(FIRST)
         assert [(row.role, row.message, row.user_id) for row in history] == [
-            ("user", message, None), ("assistant", data["reply"], None),
+            ("user", "我同意老师联系我，微信号：****。", None), ("assistant", data["reply"], None),
         ]
 
 
