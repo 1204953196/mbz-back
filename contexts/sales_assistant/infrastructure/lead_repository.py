@@ -40,7 +40,9 @@ class LeadRepository:
         self.engine = engine
 
     @staticmethod
-    def _existing(session: Session, conversation_id: str, phones: set[str], wechats: set[str]) -> LeadReceipt | None:
+    def _existing(
+        session: Session, conversation_id: str, phones: set[str], wechats: set[str],
+    ) -> LeadReceipt | None:
         rows = session.scalars(select(Lead).where(Lead.conversation_id == conversation_id))
         for row in rows:
             if (row.phone and phone_digits(row.phone) in phones) or (row.wechat and row.wechat in wechats):
@@ -77,7 +79,8 @@ class LeadRepository:
         phone = phone_digits(fields.phone)
         try:
             with self._transaction(conversation_id) as session:
-                saved = self._existing(session, conversation_id, {phone}, {fields.wechat} if fields.wechat else set())
+                wechats = {fields.wechat} if fields.wechat else set()
+                saved = self._existing(session, conversation_id, {phone}, wechats)
                 if saved:
                     return saved
                 lead = Lead(

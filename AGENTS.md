@@ -2,8 +2,8 @@ AGENTS.md
 ---
 # AGENTS.md（后端仓库 mbz-back）
 
-> **小组唯一权威规范在仓库上一层：`../../AGENTS.md`**（分工、分层、字段、错误码、LLM、测试、Git、前端、越界清单）。
-> 本文件只补充"在本仓库里具体怎么做"的部分。**两者冲突时以 `../../AGENTS.md` 为准。**
+> **小组唯一权威规范：本仓库 `docs/AGENTS.md`**（分工、分层、字段、错误码、LLM、测试、Git、前端、越界清单）。
+> 本文件只补充"在本仓库里具体怎么做"的部分。**两者冲突时以 `docs/AGENTS.md` 为准。**
 
 ## 你在这里做什么
 
@@ -18,6 +18,7 @@ AGENTS.md
 | `api/` | FastAPI 骨架、全局异常→统一响应、依赖注入、health、9 个接口契约模型、路由聚合位 | 组长（契约与聚合） |
 | `alembic/` | 13 张表迁移链（**唯一 DDL 出口**） | 组长 |
 | `scripts/seed_data.py` | 课程/章节/视频/学生/FAQ 种子数据 | 组长 |
+| `scripts/check_git_convention.py` | Git 规范校验（分支名 + 提交信息），本地提交前手动执行 | 组长 |
 | `scripts/build_chunks.py` | 通用课件切块器 → `data/chunks.jsonl`（组员 2 复用） | 组员 3 |
 | `contexts/self_practice/` | 练习发起 / 章节考试 / 提交判分 / 历史回顾编排，出题与批改端口定义 | 组员 1 |
 | `contexts/exam_paper_generation/` | 出题实现（Markdown 清洗、题量映射、LLM 出题、代码填空挖空、JSON 容错） | 组员 1 |
@@ -31,7 +32,7 @@ AGENTS.md
 | DB 表 `teaching_messages` | 助教会话消息落库，**组员 3 独占写入**（D-17 分表，无 `source` 列） | 组员 3 |
 | DB 表 `chapters` / `documents` / `videos` / `courses` / `students` / `student_courses` / `student_video_progress` | 既有课程系统同步缓存表（只读，外部 ID 原样透传） | 组长 |
 | `tests/` | 跨域集成测试 | 组长 |
-| `.importlinter`、`pyproject.toml`、CI | 四条依赖契约、pytest/覆盖率/ruff 配置、CI 流水线 | 组长 |
+| `.importlinter`、`pyproject.toml` | 四条依赖契约、pytest/覆盖率/ruff 配置（本地门禁，本期不接 CI） | 组长 |
 
 组内功能与需求编号对照：组长 = 全域契约与公共层；组员 1 = FR-010~FR-021、FR-036~FR-040（练习与考试）；组员 2 = FR-001~FR-006（营销客服）；组员 3 = FR-008~FR-009（答疑助教）；组员 4 = FR-022~FR-024（学情分析）。
 
@@ -43,7 +44,8 @@ AGENTS.md
 python -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 Copy-Item .env.example .env
-docker compose up -d mysql
+Get-Service MySQL80          # 本机 MySQL 8（原生服务部署）
+Start-Service MySQL80        # 未启动时执行
 .venv\Scripts\python.exe -m alembic upgrade head
 .venv\Scripts\python.exe -m scripts.seed_data
 .venv\Scripts\python.exe -m uvicorn api.main:app --reload
@@ -51,11 +53,12 @@ docker compose up -d mysql
 .venv\Scripts\python.exe -m pytest contexts/<你的context> -q
 .venv\Scripts\lint-imports.exe
 .venv\Scripts\ruff.exe check .
+.venv\Scripts\python.exe -m scripts.check_git_convention --branch <你的分支名>
 ```
 
-- 数据库只有 **MySQL 8**（CI 也用 mysql:8.0 服务，不用 SQLite 替身）；连接串必须带 `charset=utf8mb4`；测试库 `mbz_test`。
-- `ruff` 配置在 `pyproject.toml`（line-length 110，target py311），但未写进 `requirements-dev.txt`，需先 `pip install ruff`。
-- CI（`.github/workflows/ci.yml`）= `lint-imports` + `pytest --cov`（阈值 80%），PR 必过。
+- 数据库只有 **MySQL 8**（本机原生服务，不用 SQLite 替身）；连接串必须带 `charset=utf8mb4`；测试库 `mbz_test`。
+- `ruff` 配置在 `pyproject.toml`（line-length 110，target py311），已写进 `requirements-dev.txt`，装完依赖即可用。
+- **本期不接 CI**：`.github/workflows/` 已移除，门禁改为本地手动执行 `lint-imports` + `ruff check` + `pytest --cov`（阈值 80%），提交前必须全绿；分支名与提交信息用 `scripts.check_git_convention` 本地校验。
 - 密钥只从环境变量读（`DEEPSEEK_API_KEY` 等），`LLM_PROVIDER=fake` 时全离线可跑。
 
 ## 本仓库的硬约束（摘要，细则见 ../../AGENTS.md）

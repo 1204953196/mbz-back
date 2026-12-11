@@ -116,7 +116,9 @@ class LocalRetrievalImpl:
         for chunk in self._load_chunks():
             text = str(chunk.get("text") or "")
             metadata = chunk.get("metadata") or {}
-            doc_tokens = set(tokenize(f"{text} {metadata.get('title', '')} {metadata.get('headingPath', '')}"))
+            doc_tokens = set(
+                tokenize(f"{text} {metadata.get('title', '')} {metadata.get('headingPath', '')}")
+            )
             score = _score(query_tokens, doc_tokens)
             if score <= 0:
                 continue

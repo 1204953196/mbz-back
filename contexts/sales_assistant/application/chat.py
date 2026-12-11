@@ -124,7 +124,9 @@ def _ask_direction(tree: list[Subject], subject_id: str | None) -> str:
             return f"已选{selected.name}，想了解哪个具体方向？可选方向有{choices}。"
         return "该分类暂无细分方向，可以请老师帮你确认。"
     choices = "、".join(subject.name for subject in tree)
-    return f"你想了解哪个学习方向？可选方向有{choices}。" if choices else "目前没有可选方向，可以请老师帮你确认。"
+    if choices:
+        return f"你想了解哪个学习方向？可选方向有{choices}。"
+    return "目前没有可选方向，可以请老师帮你确认。"
 
 
 class SalesChat:

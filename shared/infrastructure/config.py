@@ -72,7 +72,7 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
     @model_validator(mode="after")
-    def _compose_database_url(self) -> "Settings":
+    def _compose_database_url(self) -> Settings:
         """没给完整连接串时，用 MYSQL_* 五件套拼一个。
 
         口令不写死在这里：留空则连接串里不带密码（容器 / 环境变量注入更安全）。

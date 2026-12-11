@@ -7,10 +7,10 @@ from __future__ import annotations
 
 from logging.config import fileConfig
 
-from alembic import context
 from sqlalchemy import engine_from_config, pool
 
 import shared.infrastructure.db.models  # noqa: F401  —— 注册全部 13 张表到 metadata
+from alembic import context
 from shared.infrastructure.config import get_settings
 from shared.infrastructure.db.base import Base
 

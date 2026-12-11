@@ -122,12 +122,15 @@ def test_user_still_unsure_is_directed_to_an_advisor_without_looking_up_courses(
 @pytest.mark.parametrize(
     "restricted_text",
     [
-        "售价 ￥199。", "限时免费。", "课程共 12 学时。", "每节 60 分钟。", "你应该先学 Java 再学 Go。", "保证就业。",
+        "售价 ￥199。", "限时免费。", "课程共 12 学时。",
+        "每节 60 分钟。", "你应该先学 Java 再学 Go。", "保证就业。",
         "Java 后端工程师是你最应该选择的目标岗位。", "进中大型互联网公司没问题。", "学完就能拿到 offer。",
     ],
 )
 def test_recommendation_uses_course_name_and_content_and_omits_red_lines(restricted_text: str) -> None:
-    reply = build_recommendation_reply([CourseSummary("Go 后端开发实战", "涵盖并发与工程化。" + restricted_text)])
+    reply = build_recommendation_reply(
+        [CourseSummary("Go 后端开发实战", "涵盖并发与工程化。" + restricted_text)]
+    )
     assert reply == "《Go 后端开发实战》涵盖并发与工程化。"
 
 
