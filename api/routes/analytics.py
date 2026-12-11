@@ -1,21 +1,10 @@
-"""analytics 域路由（组员4 实现，组长聚合）。
+"""组长在 api.main 挂载的学情路由入口。
 
-冻结契约：GET /api/v1/analytics/student/{studentId}
+业务实现位于 contexts/learning_analytics/interface，本文件只负责向公共
+路由聚合层导出同一个 router，避免 api/main.py 直接依赖业务模块细节。
 """
 
-from __future__ import annotations
+from contexts.learning_analytics.interface.routes import router
 
-from fastapi import APIRouter, Path
-
-from shared.common.exception.base import InternalErrorException
-
-router = APIRouter(tags=["analytics"])
-
-#: 接口归属与实现方（D1 契约冻结记录）
 OWNER = "组员4（learning_analytics）"
-
-
-@router.get("/student/{studentId}", summary="学情看板", response_model=None)
-def student_board(student_id: str = Path(alias="studentId")) -> dict:
-    """学情看板 —— 待组员4 实现。"""
-    raise InternalErrorException(f"学情看板接口由{OWNER}实现，尚未接入（D1 骨架占位）")
+__all__ = ["OWNER", "router"]
