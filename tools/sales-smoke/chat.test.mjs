@@ -70,6 +70,23 @@ test('发给接口的手机号保留原值，消息与错误展示脱敏', async
   assert.doesNotMatch(JSON.stringify(conversation.messages), /13800138000|138 0013 8000/);
 });
 
+test('未列名方向保留可复制的目录编号，联系方式继续脱敏', async () => {
+  const conversation = createConversation();
+  const subject = '未列名分类 1514842693166444546';
+  const direction = '未列名方向 1934275036071505921';
+  await sendTurn(conversation, '有哪些课程？', (payload) => success(payload, {
+    reply: `可选${subject}、${direction}。手机号 13800138000。`,
+  }));
+  const reply = conversation.messages.at(-1).data.reply;
+  assert.ok(reply.includes(subject) && reply.includes(direction));
+  assert.match(reply, /138\*{4}8000/);
+  await sendTurn(conversation, direction, (payload) => {
+    assert.equal(payload.message, direction);
+    return success(payload);
+  });
+  assert.equal(conversation.messages.at(-2).text, direction);
+});
+
 test('HTTP 错误和会话 ID 不匹配各显示一次错误', async () => {
   const conversation = createConversation();
   await sendTurn(conversation, '第一次', (payload) => requestChat(payload, {
@@ -80,4 +97,13 @@ test('HTTP 错误和会话 ID 不匹配各显示一次错误', async () => {
   assert.deepEqual(errors.map(({ text }) => text), ['请求参数不合法', '响应会话 ID 与请求不一致。']);
   assert.equal(errors[0].traceId, 'trace-bad');
   assert.equal(conversation.pending, false);
+});
+
+test('保留提交原文，显示微信号时脱敏', async () => {
+  const conversation = createConversation();
+  await sendTurn(conversation, '微信号：demo_review', (payload) => {
+    assert.match(payload.message, /demo_review/);
+    return success(payload);
+  });
+  assert.equal(conversation.messages[0].text, '微信号：****');
 });

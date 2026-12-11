@@ -9,7 +9,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from api.contracts.sales import SalesChatRequest, SalesChatResponse
-from api.main import app
 from shared.infrastructure.web.response import ApiResponse
 
 CHAT_PATH = "/api/v1/sales/chat"
@@ -72,7 +71,7 @@ def test_unselected_categories_default_to_null():
     assert payload["subSubject"] is None
 
 
-def test_missing_message_fixture_matches_http_validation(chat_cases):
+def test_missing_message_fixture_matches_http_validation(chat_cases, team_app_factory):
     case = chat_cases["missing_message"]
     request = case["request"]
     expected = case["response"]
@@ -80,7 +79,7 @@ def test_missing_message_fixture_matches_http_validation(chat_cases):
     assert re.fullmatch(r"conv_[0-9a-f]{12}", request["conversationId"])
     assert re.fullmatch(r"[0-9a-f]{12}", expected["traceId"])
 
-    with TestClient(app) as client:
+    with TestClient(team_app_factory()) as client:
         response = client.post(CHAT_PATH, json=request)
     assert response.status_code == case["status"] == 400
     actual = response.json()

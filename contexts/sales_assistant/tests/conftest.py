@@ -4,9 +4,16 @@ import pytest
 from sqlalchemy import delete, text
 from sqlalchemy.engine import make_url
 
+from scripts.sales_assistant import create_app as standalone_app
 from shared.infrastructure.db.models import Course, Lead, SalesMessage, TeachingMessage
 from tests.conftest import _derive_test_url
 from tests.conftest import engine as mysql_test_engine  # noqa: F401 (pytest fixture)
+from tests.conftest import team_app_factory as team_app_factory
+
+
+@pytest.fixture(params=["standalone", "team"])
+def app_factory(request, team_app_factory):
+    return standalone_app if request.param == "standalone" else team_app_factory
 
 
 @pytest.fixture(scope="session")

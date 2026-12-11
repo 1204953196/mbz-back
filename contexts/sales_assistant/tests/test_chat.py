@@ -1,7 +1,6 @@
 """D3 假端口联测，复用 D1 的十条意图 fixture。"""
 
 import json
-import re
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -9,6 +8,8 @@ import pytest
 
 from contexts.sales_assistant.application.chat import ChatTurn, SalesChat
 from contexts.sales_assistant.application.support_turn import FaqAnswer
+from contexts.sales_assistant.infrastructure.customer_questions import CustomerLanguage, load_questions
+from contexts.sales_assistant.infrastructure.faq import FaqAnswers
 from contexts.sales_assistant.infrastructure.sales_language import SalesLanguage
 from shared.common.exception.base import InternalErrorException
 from shared.infrastructure.llm.fake import FakeLLMAdapter
@@ -84,6 +85,7 @@ def test_sequence_switch_and_expiry(rig, monkeypatch):
     assert memory.get(KEY) == {
         "subjectId": "sub_backend", "subjectName": "后端开发", "subSubjectId": "sub_go",
         "subSubjectName": "Go 后端", "intent": "course_intro", "stage": "recommended",
+        "lastReply": result.reply, "lastCourseName": GO_CARDS[0]["courseName"],
     }
     switched = chat.chat(ChatTurn(CONV, "改选前端开发", subject_id="sub_backend", sub_subject_id="sub_go"))
     assert switched.courses == [] and "Vue 前端" in switched.reply
@@ -180,15 +182,15 @@ def test_save_port_receives_the_question_and_answer_with_visitor_identity(rig):
 
 @pytest.mark.parametrize("case", STUDENT_FAQ, ids=[case["sourceTitle"] for case in STUDENT_FAQ])
 def test_student_faq_routes_with_a_real_source_after_course_selection(rig, case):
-    chat, memory, courses, llm, faq, capture, _ = rig
+    _, memory, courses, llm, _, capture, save = rig
+    faq = Mock(wraps=FaqAnswers.local().resolve)
+    language = CustomerLanguage(llm, load_questions(), courses=courses)
+    chat = SalesChat(language, courses, memory, faq=faq, capture=capture, save_turn=save)
     memory.set(KEY, INTENTS["ask_about_selected_course"]["previousState"], 1800)
-    corpus = Path(__file__).resolve().parents[3] / "data" / "faq.md"
-    answers = dict(re.findall(r"^## Q: (.+)\n+A: (.+)$", corpus.read_text(encoding="utf-8"), re.MULTILINE))
-    title = case["sourceTitle"]
-    faq.return_value = FaqAnswer(f"{answers[title]}\n来源：FAQ《{title}》", title)
-    llm.set_responses([json.dumps({"intent": case["expectedIntent"]})])
     result = chat.chat(ChatTurn(CONV, case["message"]))
-    assert (result.intent, result.reply) == (case["expectedIntent"], faq.return_value.reply)
+    assert (result.intent, result.faq_title) == (case["expectedIntent"], case["sourceTitle"])
+    body, source = result.reply.rsplit("\n", 1)
+    assert case["expectedFact"] in body and source == f"来源：FAQ《{case['sourceTitle']}》"
     assert result.state.sub_subject_id == "sub_go"
     faq.assert_called_once()
     capture.assert_not_called()
