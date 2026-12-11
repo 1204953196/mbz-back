@@ -25,7 +25,7 @@ AGENTS.md
 
 | 角色 | 业务功能（本期交付） | 需求编号 | 前端页面 |
 |---|---|---|---|
-| **组长** | 规范与契约冻结（8 份开发包、9 个接口 JSON、13 张表 DDL）、`shared/` 公共层、`api/` 骨架与路由聚合、依赖守护（import-linter，本地门禁）、前端工程骨架与公共组件、种子数据、部署与交付文档 | 全域契约 | 前端骨架 + `ChatWindow` / `QuestionRenderer` / `ResultPanel` |
+| **组长** | 规范与契约冻结（8 份开发包、9 个接口 JSON、13 张表 DDL）、`shared/` 公共层、`api/` 骨架与路由聚合、依赖守护（import-linter，本地门禁）、前端工程骨架与公共组件、种子数据、部署与交付文档 | 全域契约 | 前端骨架 + 门户官网（`/`）+ 登录后工作台（`/home`）+ `ChatWindow` / `QuestionRenderer` / `ResultPanel` |
 | **组员 1** 练习闭环 | 练习发起、章节考试、提交判分、历史回顾 4 个用例；**出题/批改端口定义方**；出题实现（Markdown 清洗、题量映射、LLM 出题、代码填空挖空、JSON 容错）；批改实现（客观题确定性判分、主观题 LLM 批改、单题异常隔离）；每日限额与百分制计分 | FR-010~FR-021、FR-036~FR-040 | 自主练习页 `/practice`、章节考试页 `/exam` |
 | **组员 2** 营销客服 | 意图识别、多轮课程分类引导、课程推荐、FAQ 语义问答、线索留资、会话记忆与记录落库；`CourseApiPort` 定义方 | FR-001~FR-006 | 对话页 · 营销标签（消息流、课程卡片、留资表单、意向选择） |
 | **组员 3** 答疑助教 | 课件切块、向量化建库、检索问答、溯源定位、会话记录落库；通用切块脚本（组员 2 的 FAQ 语料复用） | FR-008~FR-009 | 对话页 · 答疑标签（消息流、溯源折叠面板、无法回答兜底态） |
@@ -66,8 +66,13 @@ AGENTS.md
 | 前端 `src/api/{sales,teaching,practice,analytics}.ts` | 各域接口封装 | 对应领域 owner |
 | 前端 `src/components/{ChatWindow,QuestionRenderer,ResultPanel}.vue` | 公共组件（props 契约由组长冻结） | 组长 |
 | 前端 `src/views/practice*`、`src/views/exam*` | 自主练习页、章节考试页 | 组员 1 |
-| 前端 `src/views/`（对话页 `/chat` 的营销标签） | 营销窗口 | 组员 2 |
-| 前端 `src/views/`（对话页 `/chat` 的答疑标签） | 答疑窗口 | 组员 3 |
+| 前端 `src/views/chat/SalesChatPanel.vue` | 对话页营销标签（营销窗口） | 组员 2 |
+| 前端 `src/views/chat/TeachingChatPanel.vue` | 对话页答疑标签（答疑窗口） | 组员 3 |
+| 前端 `src/views/chat/ChatPage.vue` | 对话页外壳（双标签 + 按标签鉴权） | 组长 |
+| 前端 `src/views/portal/` | 门户官网首页 + 登录页（对外获客层） | 组长 |
+| 前端 `src/views/workspace/` | 登录后工作台（需求功能目录 + 入口中枢） | 组长 |
+| 前端 `src/views/placeholder/` | 占位页骨架（owner 交付后替换为自己的页面） | 组长 |
+| 前端 `src/config/` | 页面结构单一数据源：导航配置 + 需求功能目录 | 组长 |
 | 前端 `src/views/analytics*` | 学情看板页 | 组员 4 |
 | 前端 `src/stores/{sales,teaching,practice,analytics}.ts` | 各域 store | 对应领域 owner |
 | 前端 `src/stores/useSession.ts` | 跨域共享状态（如 studentId） | 组长 |
@@ -79,7 +84,7 @@ AGENTS.md
 
 | 角色 | 可自由修改 | 必须先问组长 |
 |---|---|---|
-| 组长 | `shared/`、`api/`、`alembic/`、`scripts/seed_data.py`、`.importlinter`、`pyproject.toml`、前端骨架与公共组件、`src/types/` | —— |
+| 组长 | `shared/`、`api/`、`alembic/`、`scripts/seed_data.py`、`.importlinter`、`pyproject.toml`、前端骨架与公共组件、`src/types/`、前端 `src/layouts/`、`src/config/`、`src/views/portal/`、`src/views/workspace/` | —— |
 | 组员 1 练习闭环 | `contexts/self_practice/`、`contexts/exam_paper_generation/`、`contexts/exam_grading/`、`src/api/practice.ts`、练习页 / 考试页 | DDL、端口签名、`api/contracts/` |
 | 组员 2 营销客服 | `contexts/sales_assistant/`、`src/api/sales.ts`、营销 tab 组件 | DDL、接口契约、`api/routes/sales.py` 聚合位 |
 | 组员 3 答疑助教 | `contexts/teaching_assistant/`、`src/api/teaching.ts`、答疑 tab 组件、`scripts/build_chunks.py` | DDL、接口契约 |
