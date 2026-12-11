@@ -15,7 +15,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import datetime
+from typing import cast
 
 from contexts.learning_analytics.domain.models import AnalyticsSnapshot, AnswerFact
 from contexts.learning_analytics.domain.statistics import (
@@ -59,6 +61,24 @@ def answer(
         chapter_id=chapter_id,
         chapter_title=chapter_title,
     )
+
+
+class Once:
+    """只允许被遍历一次的测试容器。
+
+    report() 正确实现单次遍历时可以通过；如果内部重新调用 profile、trend
+    或 weak 并重复迭代同一输入，第二次遍历会立即失败。
+    """
+
+    def __init__(self, facts: list[AnswerFact]) -> None:
+        self.facts = facts
+        self.calls = 0
+
+    def __iter__(self) -> Iterator[AnswerFact]:
+        self.calls += 1
+        if self.calls > 1:
+            raise AssertionError("作答记录被重复遍历")
+        return iter(self.facts)
 
 
 def test_accuracy_empty_and_mixed() -> None:
@@ -146,7 +166,12 @@ def test_trend_groups_and_sorts() -> None:
     的作答用于防止系统猜测章节归属。
     """
     facts = [
-        answer(correct=True, when=datetime(2026, 12, 9, 15, 59, 59), chapter_id="cha-b", chapter_title="并发"),
+        answer(
+            correct=True,
+            when=datetime(2026, 12, 9, 15, 59, 59),
+            chapter_id="cha-b",
+            chapter_title="并发",
+        ),
         answer(correct=False, when=datetime(2026, 12, 9, 16, 0, 0), chapter_id="cha-b", chapter_title="并发"),
         answer(correct=True, when=datetime(2026, 12, 9, 16, 1, 0), chapter_id="cha-b", chapter_title="并发"),
         answer(correct=True, when=datetime(2026, 12, 9, 16, 2, 0), chapter_id="cha-a", chapter_title="基础"),
@@ -265,6 +290,26 @@ def test_report_contains_three_blocks() -> None:
     assert len(result.trend) == 2
     assert len(result.weak_points) == 1
     assert result.weak_points[0].chapter_id == "cha-1"
+
+
+def test_report_scans_answers_once() -> None:
+    """验证报告统计只遍历作答记录一次，避免画像和趋势重复扫全量数据。"""
+    source = Once(
+        [
+            answer(correct=True, chapter_id="cha-a", chapter_title="基础"),
+            answer(correct=False, chapter_id="cha-b", chapter_title="并发"),
+        ]
+    )
+    snapshot = AnalyticsSnapshot(
+        answers=cast(tuple[AnswerFact, ...], source),
+    )
+
+    result = report("stu_once", snapshot)
+
+    assert source.calls == 1
+    assert result.profile.overall_accuracy == 0.5
+    assert len(result.trend) == 2
+    assert len(result.weak_points) == 1
 
 
 def test_empty_report_returns_empty_lists() -> None:

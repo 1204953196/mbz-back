@@ -6,8 +6,8 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
 from collections.abc import Iterable
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from contexts.learning_analytics.domain.constants import (
@@ -27,13 +27,74 @@ from contexts.learning_analytics.domain.models import (
 )
 
 
-def _facts(answers: Iterable[AnswerFact]) -> tuple[AnswerFact, ...]:
-    """把输入固定成 tuple。
+@dataclass(slots=True)
+class _Bucket:
+    """一个趋势或章节分组的累计值。"""
 
-    调用方可能传入生成器。生成器只能遍历一次，如果统计过程中多次遍历，
-    第二次会得到空结果。这里先转成 tuple，保证每次聚合看到的是同一批数据。
+    right: int = 0
+    total: int = 0
+
+
+@dataclass(slots=True)
+class _Tally:
+    """一次遍历得到的全部统计中间结果。
+
+    画像、趋势和薄弱点需要的数据略有不同，但它们都来自同一批作答。把所有
+    累加器放在一个对象中，可以在 report() 中只遍历一次作答记录。
     """
-    return tuple(answers)
+
+    answer_count: int = 0
+    right: int = 0
+    sub_total: float = 0.0
+    sub_count: int = 0
+    last_answer: datetime | None = None
+    chapters: dict[str, _Bucket] = field(default_factory=dict)
+    titles: dict[str, str] = field(default_factory=dict)
+    days: dict[tuple[str, str], _Bucket] = field(default_factory=dict)
+
+
+def _scan(answers: Iterable[AnswerFact]) -> _Tally:
+    """单次遍历并累计所有统计所需数据。
+
+    每次取出作答后同步完成：
+    - 总作答数和答对数：用于整体正确率；
+    - 主观题分数与数量：用于主观题平均分；
+    - 最近作答时间：用于最近活跃时间；
+    - 章节累计：用于薄弱点；
+    - 章节日期累计：用于掌握度趋势。
+
+    相比各函数分别扫描一遍，本方式把报告统计从最多五次遍历降为一次。
+    """
+    tally = _Tally()
+    for answer in answers:
+        tally.answer_count += 1
+        tally.right += int(answer.is_correct)
+        tally.last_answer = (
+            answer.answered_at
+            if tally.last_answer is None
+            else max(tally.last_answer, answer.answered_at)
+        )
+
+        if answer.question_type in SUBJECTIVE_QUESTION_TYPES:
+            tally.sub_total += float(answer.score)
+            tally.sub_count += 1
+
+        chapter_id = answer.chapter_id
+        if not chapter_id:
+            # 无章节作答仍进入整体正确率，但不能猜测它属于哪一章。
+            continue
+        title = answer.chapter_title or chapter_id
+        tally.titles.setdefault(chapter_id, title)
+
+        chapter = tally.chapters.setdefault(chapter_id, _Bucket())
+        chapter.right += int(answer.is_correct)
+        chapter.total += 1
+
+        key = (chapter_id, day(answer.answered_at))
+        trend = tally.days.setdefault(key, _Bucket())
+        trend.right += int(answer.is_correct)
+        trend.total += 1
+    return tally
 
 
 def _rate(top: int, bottom: int) -> float | None:
@@ -53,9 +114,8 @@ def accuracy(answers: Iterable[AnswerFact]) -> float | None:
     这里不按练习场次计算，也不先算每场正确率再平均。原因是一道题就是一次
     判分事实，直接合并全部作答才能避免“题少的会话权重过大”。
     """
-    facts = _facts(answers)
-    right = sum(1 for answer in facts if answer.is_correct)
-    return _rate(right, len(facts))
+    tally = _scan(answers)
+    return _rate(tally.right, tally.answer_count)
 
 
 def sub_avg(answers: Iterable[AnswerFact]) -> float | None:
@@ -64,15 +124,11 @@ def sub_avg(answers: Iterable[AnswerFact]) -> float | None:
     只统计 short_answer（论述）和 scenario（场景）两种题型。多选和代码填空
     即使也有 score，也不能进入主观题均分，否则会把客观题混进画像。
     """
-    scores = [
-        float(answer.score)
-        for answer in _facts(answers)
-        if answer.question_type in SUBJECTIVE_QUESTION_TYPES
-    ]
+    tally = _scan(answers)
     # 没有主观题样本时返回 None，页面据此显示“—”，而不是错误的 0 分。
-    if not scores:
+    if tally.sub_count == 0:
         return None
-    return round(sum(scores) / len(scores), RATIO_DECIMALS)
+    return round(tally.sub_total / tally.sub_count, RATIO_DECIMALS)
 
 
 def last_active(
@@ -84,8 +140,12 @@ def last_active(
     “最近活跃”不是两者相加，也不是优先选作答。只要学生最近学完视频或最近
     完成作答，任一种行为都算活跃，所以取所有候选时间中的最大值。
     """
-    answer_times = [answer.answered_at for answer in _facts(answers)]
-    candidates = [value for value in (last_video_completed_at, *answer_times) if value is not None]
+    tally = _scan(answers)
+    candidates = [
+        value
+        for value in (last_video_completed_at, tally.last_answer)
+        if value is not None
+    ]
     return max(candidates) if candidates else None
 
 
@@ -95,14 +155,35 @@ def profile(student_id: str, snapshot: AnalyticsSnapshot) -> LearningProfile:
     计数是确定事实：没有购课就是 0 门，没有视频就是 0 个。正确率、主观均分
     和最近活跃时间在无样本时由上面的函数返回 None，二者不能混成同一种“空”。
     """
+    return _profile(student_id, snapshot, _scan(snapshot.answers))
+
+
+def _profile(
+    student_id: str,
+    snapshot: AnalyticsSnapshot,
+    tally: _Tally,
+) -> LearningProfile:
+    """使用已经完成的一次扫描结果构造画像。"""
     return LearningProfile(
         student_id=student_id,
         course_count=max(0, snapshot.course_count),
         completed_video_count=max(0, snapshot.completed_video_count),
         total_video_count=max(0, snapshot.total_video_count),
-        overall_accuracy=accuracy(snapshot.answers),
-        subjective_avg_score=sub_avg(snapshot.answers),
-        last_active_at=last_active(snapshot.last_video_completed_at, snapshot.answers),
+        overall_accuracy=_rate(tally.right, tally.answer_count),
+        subjective_avg_score=(
+            round(tally.sub_total / tally.sub_count, RATIO_DECIMALS)
+            if tally.sub_count
+            else None
+        ),
+        last_active_at=(
+            max(
+                value
+                for value in (snapshot.last_video_completed_at, tally.last_answer)
+                if value is not None
+            )
+            if snapshot.last_video_completed_at is not None or tally.last_answer is not None
+            else None
+        ),
     )
 
 
@@ -123,27 +204,20 @@ def trend(answers: Iterable[AnswerFact]) -> tuple[MasteryTrendPoint, ...]:
     趋势和薄弱点中排除。分组键同时包含章节和日期，同一章节不同日期会形成
     不同趋势点。
     """
-    grouped: dict[tuple[str, str], list[int]] = defaultdict(lambda: [0, 0])
-    titles: dict[str, str] = {}
-    for answer in _facts(answers):
-        if not answer.chapter_id:
-            continue
-        key = (answer.chapter_id, day(answer.answered_at))
-        # [0] 保存答对数，[1] 保存总作答数，最后一次性求正确率。
-        grouped[key][0] += int(answer.is_correct)
-        grouped[key][1] += 1
-        # 第 0 次遇到的标题即可；同一章节 ID 不应出现两个不同业务标题。
-        titles.setdefault(answer.chapter_id, answer.chapter_title or answer.chapter_id)
+    return _trend(_scan(answers))
 
+
+def _trend(tally: _Tally) -> tuple[MasteryTrendPoint, ...]:
+    """把一次扫描得到的章节日期累计转换成趋势点。"""
     points = [
         MasteryTrendPoint(
             chapter_id=chapter_id,
-            chapter_title=titles[chapter_id],
+            chapter_title=tally.titles[chapter_id],
             date=date,
-            accuracy=round(correct / total, RATIO_DECIMALS),
+            accuracy=round(bucket.right / bucket.total, RATIO_DECIMALS),
         )
-        for (chapter_id, date), (correct, total) in grouped.items()
-        if total > 0
+        for (chapter_id, date), bucket in tally.days.items()
+        if bucket.total > 0
     ]
     # 先按日期排序，再按章节 ID 排序，使相同数据每次返回的顺序一致。
     return tuple(sorted(points, key=lambda point: (point.date, point.chapter_id)))
@@ -180,27 +254,27 @@ def weak(answers: Iterable[AnswerFact]) -> tuple[WeakPoint, ...]:
     3. 正确率并列时先让样本多的章节靠前，再按 chapter_id 排序，避免接口
        每次返回不同顺序。
     """
-    grouped: dict[str, list[int]] = defaultdict(lambda: [0, 0])
-    titles: dict[str, str] = {}
-    for answer in _facts(answers):
-        if not answer.chapter_id:
-            continue
-        grouped[answer.chapter_id][0] += int(answer.is_correct)
-        grouped[answer.chapter_id][1] += 1
-        titles.setdefault(answer.chapter_id, answer.chapter_title or answer.chapter_id)
+    return _weak(_scan(answers))
 
+
+def _weak(tally: _Tally) -> tuple[WeakPoint, ...]:
+    """根据一次扫描得到的章节累计筛选薄弱点。"""
     candidates = []
-    for chapter_id, (correct, total) in grouped.items():
-        accuracy = round(correct / total, RATIO_DECIMALS) if total else 0.0
+    for chapter_id, bucket in tally.chapters.items():
+        accuracy = (
+            round(bucket.right / bucket.total, RATIO_DECIMALS)
+            if bucket.total
+            else 0.0
+        )
         if accuracy < WEAK_POINT_THRESHOLD:
-            title = titles[chapter_id]
+            title = tally.titles[chapter_id]
             candidates.append(
                 WeakPoint(
                     chapter_id=chapter_id,
                     chapter_title=title,
                     accuracy=accuracy,
                     reason=fallback(title, accuracy),
-                    answer_count=total,
+                    answer_count=bucket.total,
                 )
             )
 
@@ -215,8 +289,9 @@ def report(student_id: str, snapshot: AnalyticsSnapshot) -> StudentAnalyticsRepo
     这里只计算，不调用 LLM，也不访问数据库。应用层稍后可只为 weak 中的章节
     补充 AI 归因；归因失败时，每个 WeakPoint 已有的 fallback 文案仍然有效。
     """
+    tally = _scan(snapshot.answers)
     return StudentAnalyticsReport(
-        profile=profile(student_id, snapshot),
-        trend=trend(snapshot.answers),
-        weak_points=weak(snapshot.answers),
+        profile=_profile(student_id, snapshot, tally),
+        trend=_trend(tally),
+        weak_points=_weak(tally),
     )

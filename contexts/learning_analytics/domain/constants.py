@@ -19,5 +19,11 @@ SUBJECTIVE_QUESTION_TYPES = frozenset({"short_answer", "scenario"})
 #: 对外返回的 0～1 比率保留位数。
 RATIO_DECIMALS = 4
 
+#: 内部统计口径版本。算法调整时递增，用于日志排查，不进入 API 响应。
+ANALYTICS_VERSION = "v1"
+
+#: 少于该作答数时记录低样本告警；只记日志，不改变薄弱点判定。
+LOW_SAMPLE_COUNT = 5
+
 #: 中国标准时间固定为 UTC+8，与数据库 UTC 存储口径配合。
 CHINA_TZ = timezone(timedelta(hours=8), name="UTC+8")
