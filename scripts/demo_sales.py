@@ -13,42 +13,6 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError, OperationalError
 
-from contexts.sales_assistant.infrastructure.customer_questions import CustomerLanguage, load_questions
-from contexts.sales_assistant.infrastructure.lead_capture import contact_values
-from shared.infrastructure.llm.fake import FakeLLMAdapter
-from shared.infrastructure.llm.port import LLMResult
-
-
-class DemoLLM(FakeLLMAdapter):
-    """离线模式仅使用已查询的课程、经核验的 FAQ 和用户本轮填写的联系信息。"""
-
-    def chat(
-        self, messages: list[dict], *, temperature: float = 0.7,
-        max_tokens: int | None = None, response_format: str | None = None,
-    ) -> LLMResult:
-        task, text = (item["content"] for item in messages)
-        result = {}
-        if task.startswith("从本轮真实课程"):
-            result["reply"] = "".join(json.loads(text)[:2])
-        elif task.startswith("从给定 FAQ"):
-            result["reply"] = text.partition("\n")[2]
-        elif task.startswith("只抽取本轮用户"):
-            phones, wechats = contact_values(text)
-            direction = re.search(r"想学([^，。；]+)", text)
-            result = {
-                "phone": next(iter(phones), None), "wechat": next(iter(wechats), None),
-                "intentSubject": direction[1] if direction else None, "intentPosition": None, "remark": None,
-            }
-        return LLMResult(content=json.dumps(result, ensure_ascii=False), model="local-sales")
-
-
-def _demo_model() -> DemoLLM:
-    return DemoLLM()
-
-
-def offline_language() -> CustomerLanguage:
-    return CustomerLanguage(_demo_model(), load_questions())
-
 
 def configure_demo(*, create_missing: bool = False) -> None:
     """只连接专用演示库，交互模式仅访问本机 MySQL。"""
@@ -111,17 +75,15 @@ def serve() -> None:
     from alembic.config import Config
 
     from alembic import command
-    from api.dependencies import get_llm
     from api.main import app
-    from contexts.sales_assistant.interface.dependencies import get_language
+    from scripts.sales_assistant import test_catalog
     from scripts.seed_data import seed
     from shared.infrastructure.db.session import get_session_factory
 
     command.upgrade(Config("alembic.ini"), "head")
     with get_session_factory()() as session:
         counts = seed(session)
-    app.dependency_overrides[get_llm] = _demo_model
-    app.dependency_overrides[get_language] = offline_language
+    app.include_router(test_catalog)
     print(f"MySQL: mbz_sales_demo | 种子课程: {counts['courses']} | 模型: 离线演示桩", flush=True)
     uvicorn.run(app, host="127.0.0.1", port=8000)
 

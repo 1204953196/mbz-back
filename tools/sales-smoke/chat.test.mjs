@@ -81,3 +81,12 @@ test('HTTP 错误和会话 ID 不匹配各显示一次错误', async () => {
   assert.equal(errors[0].traceId, 'trace-bad');
   assert.equal(conversation.pending, false);
 });
+
+test('保留提交原文，显示微信号时脱敏', async () => {
+  const conversation = createConversation();
+  await sendTurn(conversation, '微信号：demo_review', (payload) => {
+    assert.match(payload.message, /demo_review/);
+    return success(payload);
+  });
+  assert.equal(conversation.messages[0].text, '微信号：****');
+});

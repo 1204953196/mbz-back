@@ -26,7 +26,7 @@ FIELDS = dict(phone=PHONE, wechat=None, intentSubject="后端开发", intentPosi
 PHONE_TURN = f"我同意老师联系我，电话 {PHONE}，想了解后端开发。"
 
 
-def test_faq_filters_grounding_before_llm_and_appends_real_title(tmp_path):
+def test_faq_filters_unverified_hits_and_appends_real_title(tmp_path):
     path = tmp_path / "faq.md"
     path.write_text(
         "## Q: 报名流程\nA: 请先填写报到信息。\n\n## Q: 课程回看\nA: 可以回看。\n",
@@ -41,25 +41,20 @@ def test_faq_filters_grounding_before_llm_and_appends_real_title(tmp_path):
         hit("报名流程", "伪造优惠。", 0.99),
         hit("报名流程", "请先填写报到信息。", 0.5),
     ]
-    llm = FakeLLMAdapter(['{"reply":"请先填写报到信息。"}'])
-    service = FaqAnswers(llm, retrieval, path, threshold=0.5)
+    service = FaqAnswers(retrieval, path, threshold=0.5)
     reply = service.answer("报名怎么办？")
     assert reply == "请先填写报到信息。\n来源：FAQ《报名流程》"
-    prompt = str(llm.last_messages)
-    assert "请先填写报到信息。" in prompt and "可以回看" not in prompt and "伪造优惠" not in prompt
     retrieval.search.assert_called_once_with("报名怎么办？", top_k=5, collection="sales_faq", threshold=0.5)
     retrieval.search.return_value = retrieval.search.return_value[:3]
     fallback = service.answer("报名怎么办？")
     assert "确认" in fallback and "联系方式" in fallback and "来源" not in fallback
-    assert llm.call_count == 1
 
 
 @pytest.mark.parametrize(("title", "intent"), [
     ("可以开发票吗？", SalesIntent.ENROLLMENT_FAQ), ("课程适合零基础吗？", SalesIntent.STUDY_FAQ),
 ])
 def test_local_faq_answers_in_frozen_response(title, intent):
-    llm = FakeLLMAdapter(['{"reply":"随意编造。来源：FAQ《错误标题》"}'])
-    faq = FaqAnswers.local(llm, threshold=0.35)
+    faq = FaqAnswers.local(threshold=0.35)
     request = SalesChatRequest(conversation_id=CONV, message=title)
     result = support_response(request, DirectionState(intent=intent), faq=faq, capture=Mock())
     data = result.model_dump(by_alias=True)
@@ -221,16 +216,19 @@ def test_does_not_report_if_database_insert_fails(db):
     ("包就业吗？", "无法承诺录用"),
 ])
 def test_faq_addresses_enrollment_employment_and_study(title, fact):
-    faq = FaqAnswers.local(FakeLLMAdapter())
+    faq = FaqAnswers.local()
     reply = faq.answer(title)
     assert fact in reply and reply.endswith(f"来源：FAQ《{title}》")
 
 
-def test_faq_without_evidence_declines_without_a_source_or_model_call():
-    llm = FakeLLMAdapter()
-    reply = FaqAnswers.local(llm).answer("宿舍床位如何分配？")
+def test_faq_preserves_class_and_holiday_conditions():
+    answer = FaqAnswers.local().answer("老师几点在线？辅导时间是几点到几点？")
+    assert "每周六天。节假日及本人班型的当期排班需另外核对。" in answer
+
+
+def test_faq_without_evidence_declines_without_a_source():
+    reply = FaqAnswers.local().answer("宿舍床位如何分配？")
     assert "无法确认" in reply and "联系方式" in reply and "来源" not in reply
-    assert llm.call_count == 0
 
 
 def test_both_contacts_and_all_intent_fields_saved_and_retry_via_wechat(db, capsys, caplog):

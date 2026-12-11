@@ -11,9 +11,9 @@
 | infrastructure | 课程适配器、FAQ 检索、模型适配、线索及消息仓储 |
 | interface | 冻结请求转换、响应序列化与依赖装配 |
 
-本分支已合入团队主干 `175bbe9`。`api/contracts/sales.py` 和 [课程端口](domain/ports.py) 与本分支对应的 02 §6.4 和 §5.3 签名一致。应用共用团队前缀和异常处理，营销路由由 `api/routes/sales.py` 挂载。领域层依赖标准库和 Pydantic，四层依赖由 `import-linter` 校验。
+本分支已合入团队主干 `4fcf8f0`。`api/contracts/sales.py` 和 [课程端口](domain/ports.py) 与本分支对应的 02 §6.4 和 §5.3 签名一致。应用共用团队前缀和异常处理，营销路由由 `api/routes/sales.py` 挂载。领域层依赖标准库和 Pydantic，四层依赖由 `import-linter` 校验。
 
-课程端口保留以下签名。默认请求走本地种子适配器，HTTP 适配器保留独立的组装入口，分类树缓存 300 秒，课程列表逐轮按两级 ID 查询。
+课程端口保留以下签名。默认请求走本地种子适配器，设置 `COURSE_API_MODE=http` 和 `COURSE_API_BASE_URL` 为课程服务基础地址后重启，即通过 HTTP 适配器读取课程，分类树缓存 300 秒，课程列表逐轮按两级 ID 查询。
 
 ```python
 def get_all_subject(self) -> list[dict]: ...
@@ -21,6 +21,20 @@ def get_front_course_list(self, subject_id: str, sub_subject_id: str) -> list[di
 ```
 
 POST /api/v1/sales/chat 使用 conversationId、可空或省略的 userId、message 以及 context 中的 subjectId、subSubjectId。成功响应原样回传 data.sessionId，成功与错误体的 traceId 均对应响应头 X-Trace-Id。走统一响应包裹 {code, message, data, traceId}。手机号或微信号仅在访客明确同意后通过 message 送入现有聊天接口，页面显示脱敏手机号。
+
+## 当前版本验收
+
+在仓库根目录运行 `.\.venv\Scripts\python.exe -m scripts.sales_assistant`，打开 `http://127.0.0.1:8012/assistant/`。目录下拉读取当前课程源。使用默认种子时，先问“有哪些课程？”，再依次回复“后端开发”“Go 后端”，第三轮应显示两张课程卡。连续表示拿不定方向时，助手会建议咨询老师。
+
+独立网页与团队接口均支持离线 FAQ 和确认留资。“能开发票吗？”应返回完整条目和来源。重复提交同一会话同一联系方式应返回原线索 ID。新写入的咨询记录会遮蔽可识别的电话和微信号，确认后的完整联系方式保存在 `leads`。
+
+### 拒绝回电验收
+
+独立营销助手和团队 API 都必须通过此用例。分别向两个入口的 `POST /api/v1/sales/chat` 发送带虚构联系方式的拒绝消息，覆盖直接拒绝回电、同一条消息中先同意联系再拒绝回电，以及拒绝回拨。每次使用新会话，确认响应为 HTTP 200、`leadCaptured=false`、`leadId=null`，并通过独立 MySQL 测试库和 VIP 桩分别核对线索数为 0、调用次数为 0。
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest contexts/sales_assistant/tests/test_customer_assistant.py -k refused_callback
+```
 
 ## 新版数据库契约
 
@@ -117,8 +131,8 @@ if (Test-Path -LiteralPath '.\mbz-back\scripts\demo_sales.py') { Set-Location -L
 
 | 项目 | 当前状态和验收证据 |
 | --- | --- |
-| 部署 SHA 与健康接口 | 主干 `175bbe9` 已有 Docker Compose 和部署手册。公网地址与实际构建 SHA 待组长确认。按实际镜像或发布记录核对 SHA，并记录两条健康接口的 HTTP 状态、`traceId` 和数据库状态。 |
-| MySQL 回查 | 主干 `175bbe9` 已采用 MySQL 8，D-17 将会话消息拆成 `sales_messages` 与 `teaching_messages`。本分支已适配新表。上线时按实际部署 SHA，用虚构联系方式回查线索、营销消息及 VIP 桩状态。 |
+| 联调 SHA 与健康接口 | 主干使用本机 MySQL 8。确认联调版本的提交 SHA 和实际 API 地址，记录两条健康接口的 HTTP 状态、`traceId` 和数据库状态。 |
+| MySQL 回查 | D-17 将会话消息拆成 `sales_messages` 与 `teaching_messages`。本分支已适配新表。联调时按同一提交 SHA，用虚构联系方式回查线索、营销消息及 VIP 桩状态。 |
 | 真实模型与 FAQ | 待在组长提供的模型环境重跑 10 条意图，逐项写明期望、实际和是否匹配，并核对 FAQ 来源及留资确认。本地 data/faq.md 有 13 条，指南要求的 30 条及组员 3 索引联调待补齐。 |
-| 统一 Vue | 主干 `175bbe9` 的 `deploy/html/index.html` 是部署占位页。确认统一 Vue 仓库、分支和 SHA 后，回归正式双标签、共享 Axios、组件测试与构建，记录命令和版本。 |
-| 同一部署版本回归 | 本地同进程回归已通过上表场景。待 D9 实际部署版本确认后复跑，并记录同一 SHA 的线上结果。 |
+| 统一 Vue | 确认统一 Vue 仓库、分支和 SHA 后，回归正式双标签、共享 Axios、组件测试与构建，记录命令和版本。 |
+| 同一联调版本回归 | 本地同进程回归已通过上表场景。确认 D9 联调版本后复跑，并记录同一 SHA 的结果。 |

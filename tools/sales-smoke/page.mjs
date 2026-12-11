@@ -12,10 +12,7 @@ const sample = new URLSearchParams(location.search).get('sample');
 const sampleNames = { loading: '加载中', empty: '课程为空', error: '接口错误' };
 const activeSample = !standalone && Object.hasOwn(sampleNames, sample) ? sample : null;
 
-// 下拉选项来自本地种子，咨询后也接受接口返回的分类。
-const catalog = new Map([
-  ['sub_backend', { name: '后端开发', children: new Map([['sub_go', 'Go 后端']]) }],
-]);
+const catalog = new Map();
 
 const byId = (id) => document.getElementById(id);
 const chat = byId('chat');
@@ -112,6 +109,25 @@ function renderMessage(message) {
 function updateOptions(select, entries, selected, prompt) {
   select.replaceChildren(new Option(prompt, ''), ...Array.from(entries, ([id, name]) => new Option(name, id)));
   select.value = selected ?? '';
+}
+
+async function loadCatalog() {
+  if (activeSample) return;
+  const url = standalone ? '/assistant/catalog' : 'http://127.0.0.1:8000/assistant/catalog';
+  try {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error();
+    const subjects = await response.json();
+    for (const { subjectId, subjectName, children } of subjects) {
+      catalog.set(subjectId, {
+        name: subjectName,
+        children: new Map(children.map(child => [child.subSubjectId, child.subSubjectName])),
+      });
+    }
+    renderDirections();
+  } catch {
+    byId('catalog-status').textContent = '目录暂时无法加载，可以在咨询框输入想了解的方向。';
+  }
 }
 
 function renderDirections() {
@@ -221,3 +237,4 @@ leadForm.addEventListener('submit', (event) => {
 });
 
 render();
+void loadCatalog();

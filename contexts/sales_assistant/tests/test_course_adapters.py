@@ -1,15 +1,23 @@
 """D4 课程端口的本地与 HTTP 契约。"""
 
+import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
+from urllib.parse import parse_qs, urlsplit
+
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker
 
+from api.main import create_app
 from contexts.sales_assistant.infrastructure.course_api import (
     HttpCourseApiAdapter,
     LocalCourseApiAdapter,
     open_course_api,
 )
 from shared.common.exception.base import InternalErrorException
+from shared.infrastructure.config import get_settings
 from shared.infrastructure.db.models.courses import Course
 
 
@@ -91,3 +99,51 @@ def test_factory_defaults_to_local_and_accepts_http_transport(sales_db):
         assert remote.get_front_course_list("a", "b") == []
     with pytest.raises(ValueError, match="课程服务地址"), open_course_api("http"):
         pass
+
+
+def test_runtime_http_mode_uses_the_configured_catalog(sales_db, monkeypatch):
+    requests = []
+    tree = [{"subjectId": "frontend", "subjectName": "前端开发", "children": [
+        {"subSubjectId": "vue", "subSubjectName": "Vue 开发"},
+    ]}]
+    cards = [{"courseId": "remote-01", "courseName": "组件开发"}]
+
+    class CourseHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            path = urlsplit(self.path)
+            requests.append((path.path, parse_qs(path.query)))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(tree if path.path.endswith("getAllSubject") else cards).encode())
+
+        def log_message(self, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), CourseHandler) as server:
+        worker = Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        monkeypatch.setenv("COURSE_API_MODE", "http")
+        monkeypatch.setenv("COURSE_API_BASE_URL", f"http://127.0.0.1:{server.server_port}/catalog/")
+        get_settings.cache_clear()
+        try:
+            with TestClient(create_app()) as client:
+                def ask(message):
+                    response = client.post("/api/v1/sales/chat", json={
+                        "conversationId": "conv_a3420abcd560", "message": message,
+                    })
+                    assert response.is_success
+                    return response.json()["data"]
+
+                assert ask("有哪些课程？")["courses"] == []
+                assert ask("前端开发")["subSubject"] is None
+                assert ask("Vue 开发")["courses"][0]["courseId"] == "remote-01"
+                assert ask("推荐课程")["courses"][0]["courseId"] == "remote-01"
+        finally:
+            get_settings.cache_clear()
+            server.shutdown()
+            worker.join()
+    assert requests == [
+        ("/catalog/getAllSubject", {}),
+        ("/catalog/getFrontCourseList", {"subjectId": ["frontend"], "subSubjectId": ["vue"]}),
+        ("/catalog/getFrontCourseList", {"subjectId": ["frontend"], "subSubjectId": ["vue"]}),
+    ]

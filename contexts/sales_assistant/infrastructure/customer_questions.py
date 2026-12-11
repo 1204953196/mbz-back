@@ -9,10 +9,12 @@ from functools import lru_cache
 from pathlib import Path
 
 from contexts.sales_assistant.application.chat import Interpretation
+from contexts.sales_assistant.domain.contacts import has_capture_request
 from contexts.sales_assistant.domain.intents import SalesIntent
+from contexts.sales_assistant.domain.ports import CourseApiPort
 from contexts.sales_assistant.domain.recommendation import CourseSummary, build_recommendation_reply
-from contexts.sales_assistant.infrastructure.sales_language import SalesLanguage
-from shared.common.exception.base import LLMUnavailableException
+from contexts.sales_assistant.infrastructure.sales_language import SalesLanguage, undecided_direction
+from shared.common.exception.base import InternalErrorException, LLMUnavailableException
 from shared.infrastructure.llm.port import LLMPort, request_json
 
 _DATA = Path(__file__).resolve().parents[3] / "data"
@@ -70,28 +72,38 @@ def load_questions() -> QuestionBank:
 
 
 class CustomerLanguage(SalesLanguage):
-    def __init__(self, llm: LLMPort, bank: QuestionBank, *, model_routing: bool = False):
+    def __init__(
+        self, llm: LLMPort, bank: QuestionBank, *, courses: CourseApiPort | None = None,
+        model_routing: bool = False, intent_fallback: bool = False,
+    ):
         super().__init__(llm)
         self.bank = bank
+        self.courses = courses
+        self.intent_fallback = intent_fallback
         self.model_routing = model_routing
 
     def classify(self, message: str, state: dict) -> Interpretation:
         route = self.bank.match(message)
         if route is None and normalize(message) in {"再说一遍", "刚才说的是什么", "能再讲一遍吗"}:
             route = state.get("lastFaqTitle")
+        if route in (None, "guide") and undecided_direction(message):
+            return Interpretation(SalesIntent.DIRECTION_GUIDE, uncertain=True)
         if route is None:
-            if re.search(r"(?:同意|请|麻烦|允许|愿意).{0,18}(?:联系我|登记我的|给我回电)", message):
+            if has_capture_request(message) or re.search(
+                r"(?:同意|请|麻烦|允许|愿意).{0,18}(?:联系我|登记我的|给我回电)", message,
+            ):
                 route = "consent"
-            elif re.fullmatch(r"(?:我)?(?:想学|想看|想了解|介绍一下|推荐)?\s*(?:go\s*后端|后端开发)"
-                              r"(?:的?课(?:程)?)?[吗呢？?。！!\s]*", message, re.I):
+            elif self._is_catalog_choice(message):
                 route = "courses"
             elif self.model_routing:
                 route = self._choose_title(message, state)
+            elif self.intent_fallback:
+                return super().classify(message, state)
         if route == "consent":
             return Interpretation(SalesIntent.LEAD_CAPTURE)
         if route == "courses":
             topics = tuple(word for word in ("调优", "部署", "数据库", "工程化") if word in message)
-            return Interpretation(SalesIntent.COURSE_INTRO, browse_courses=True, course_topics=topics)
+            return Interpretation(SalesIntent.COURSE_INTRO, course_topics=topics)
         if route == "catalog":
             return Interpretation(SalesIntent.DIRECTION_GUIDE, list_catalog=True)
         if route == "guide":
@@ -102,6 +114,26 @@ class CustomerLanguage(SalesLanguage):
             intent = SalesIntent.ENROLLMENT_FAQ if enrollment else SalesIntent.STUDY_FAQ
             return Interpretation(intent, faq_title=route)
         return Interpretation(SalesIntent.STUDY_FAQ, notice=UNSUPPORTED)
+
+    def _is_catalog_choice(self, message: str) -> bool:
+        if self.courses is None:
+            return False
+        choice = re.fullmatch(
+            r"(?:我)?(?:想学|想看|想了解|介绍一下|推荐|改选|改学|换成|换到)?"
+            r"\s*([\w +#.-]{1,48}?)(?:的?课(?:程)?)?[吗呢？?。！!\s]*", message.strip(),
+        )
+        if not choice:
+            return False
+        candidate = "".join(choice[1].casefold().split())
+        try:
+            tree = self.courses.get_all_subject()
+        except InternalErrorException:
+            return False
+        for subject in tree:
+            names = [subject["subjectName"], *(child["subSubjectName"] for child in subject["children"])]
+            if any(candidate == "".join(name.casefold().split()) for name in names):
+                return True
+        return False
 
     def recommend(self, courses: Sequence[CourseSummary]) -> str:
         try:

@@ -16,7 +16,12 @@ from contexts.sales_assistant.domain.direction import (
 )
 from contexts.sales_assistant.domain.intents import SalesIntent
 from contexts.sales_assistant.domain.ports import CourseApiPort
-from contexts.sales_assistant.domain.recommendation import CourseSummary, build_recommendation_reply
+from contexts.sales_assistant.domain.recommendation import (
+    CourseSummary,
+    build_recommendation_reply,
+    has_safe_course_name,
+    sanitize_course_intro,
+)
 from shared.common.exception.base import InternalErrorException
 from shared.infrastructure.memory.port import MemoryPort
 
@@ -39,7 +44,6 @@ class Interpretation:
     compare_directions: bool = False
     faq_title: str | None = None
     notice: str | None = None
-    browse_courses: bool = False
     list_catalog: bool = False
     course_topics: tuple[str, ...] = ()
 
@@ -195,9 +199,6 @@ class SalesChat:
             reply = f"当前目录有{names}。\n{explanation.reply}" if names else explanation.reply
             return ChatReply(turn.conversation_id, reply, state, faq_title=explanation.title)
         primary, secondary, ambiguous = _mentions(turn, tree, previous)
-        if (decision.browse_courses and not ambiguous and len(tree) == 1 and len(tree[0].children) == 1
-                and primary in (None, tree[0].id) and secondary is None):
-            primary, secondary = tree[0].id, tree[0].children[0].id
         if ambiguous or decision.uncertain:
             state = replace(previous, intent=SalesIntent.DIRECTION_GUIDE, stage=GuideStage.CLASSIFYING)
             if previous.intent == SalesIntent.DIRECTION_GUIDE:
@@ -212,6 +213,10 @@ class SalesChat:
             cards = self._courses.get_front_course_list(state.subject_id, state.sub_subject_id)
         except InternalErrorException:
             return ChatReply(turn.conversation_id, "课程列表暂时查询失败，请稍后重试。", state)
+        cards = [
+            {**card, "intro": sanitize_course_intro(card.get("intro"))}
+            for card in cards if has_safe_course_name(card["courseName"])
+        ]
         if not cards:
             return ChatReply(turn.conversation_id, build_recommendation_reply([]), state)
         if decision.course_topics:

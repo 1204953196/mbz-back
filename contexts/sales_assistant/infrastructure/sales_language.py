@@ -9,6 +9,13 @@ from contexts.sales_assistant.domain.recommendation import CourseSummary, build_
 from shared.infrastructure.llm.port import LLMPort, request_json
 
 
+def undecided_direction(message: str) -> bool:
+    return bool(re.search(
+        r"没想好|拿不定|还是不确定|(?:不知道|不确定|不清楚)(?:该|要|应该)?(?:学|选|选学)(?:哪个|什么|哪种)?",
+        message,
+    ))
+
+
 class SalesLanguage:
     def __init__(self, llm: LLMPort) -> None:
         self._llm = llm
@@ -28,10 +35,7 @@ class SalesLanguage:
             {"role": "system", "content": prompt},
             {"role": "user", "content": content},
         ], temperature=0.0, response_format="json_object", required_keys=["intent"])
-        uncertain = any(
-            phrase in message
-            for phrase in ("没想好", "拿不定", "不知道选", "不确定选", "还是不确定")
-        )
+        uncertain = undecided_direction(message)
         comparing = bool(re.search(
             r"(?:比较|对比|区别|选哪个).{0,12}(?:方向|岗位)|(?:方向|岗位).{0,12}区别"
             r"|(?:两个|几个|不同).{0,8}(?:方向|岗位).{0,12}怎么选", message,

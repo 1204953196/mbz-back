@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from typing import Literal
 from urllib.parse import quote_plus, urlsplit, urlunsplit
 
 from pydantic import Field, model_validator
@@ -62,6 +63,9 @@ class Settings(BaseSettings):
     llm_max_retries: int = 1
     deepseek_base_url: str = "https://api.deepseek.com"
     deepseek_api_key: str | None = Field(default=None, repr=False)
+
+    course_api_mode: Literal["local", "http"] = "local"
+    course_api_base_url: str | None = None
 
     # --- 检索 ---
     retrieval_collection: str = "courseware"

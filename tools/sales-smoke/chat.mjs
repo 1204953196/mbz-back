@@ -18,6 +18,11 @@ export function maskPhones(text) {
   });
 }
 
+function maskContacts(text) {
+  const wechat = /((?:微信(?:号|账号)?|wechat|\bwx)(?:是|为|叫)?[\s:：=]*)([a-z0-9_-]+)/gi;
+  return maskPhones(text.replace(wechat, '$1****'));
+}
+
 function sampleResponse(payload, sample) {
   const traceId = `sample-${sample}`;
   if (sample === 'error') {
@@ -84,7 +89,7 @@ export async function sendTurn(conversation, message, request) {
     message,
     context: { ...conversation.context },
   };
-  conversation.messages.push({ role: 'user', text: maskPhones(message) });
+  conversation.messages.push({ role: 'user', text: maskContacts(message) });
   conversation.pending = true;
 
   try {
@@ -108,13 +113,13 @@ export async function sendTurn(conversation, message, request) {
     }
     conversation.messages.push({
       role: 'assistant',
-      data: { ...data, reply: maskPhones(data.reply) },
+      data: { ...data, reply: maskContacts(data.reply) },
       traceId,
     });
   } catch (error) {
     conversation.messages.push({
       role: 'error',
-      text: maskPhones(error.message),
+      text: maskContacts(error.message),
       traceId: error.traceId,
     });
   } finally {

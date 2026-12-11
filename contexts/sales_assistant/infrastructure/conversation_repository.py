@@ -5,6 +5,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from contexts.sales_assistant.application.support_turn import SupportTurn
+from contexts.sales_assistant.domain.contacts import redact_contacts
 from shared.common.exception.base import InternalErrorException
 from shared.common.util.id_util import new_message_id
 from shared.infrastructure.db.models.sales_messages import SalesMessage
@@ -20,7 +21,7 @@ class ConversationRepository:
             for role, message in (("user", turn.message), ("assistant", reply)):
                 self.session.add(SalesMessage(
                     id=new_message_id(), conversation_id=turn.conversation_id, user_id=turn.user_id,
-                    role=role, message=message,
+                    role=role, message=redact_contacts(message),
                     sources=[{"title": faq_title}] if role == "assistant" and faq_title else None,
                 ))
                 self.session.flush()

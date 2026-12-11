@@ -5,9 +5,7 @@ from pathlib import Path
 
 from contexts.sales_assistant.application.support_turn import FaqAnswer, SupportTurn
 from contexts.sales_assistant.domain.direction import DirectionState
-from shared.common.exception.base import LLMUnavailableException
 from shared.infrastructure.config import get_settings
-from shared.infrastructure.llm.port import LLMPort, request_json
 from shared.infrastructure.retrieval.local_impl import LocalRetrievalImpl
 from shared.infrastructure.retrieval.port import RetrievalPort
 
@@ -35,20 +33,21 @@ class _LocalFaqLookup:
         title = query.strip()
         answer = _entry(self.path.read_text(encoding="utf-8-sig"), title) if self.path.is_file() else None
         if answer and collection == _COLLECTION and top_k > 0:
-            return [{
-                "score": 1.0,
-                "text": answer,
-                "metadata": {"title": title, "sourcePath": self.path.as_posix()},
-            }]
+            return [
+                {
+                    "score": 1.0,
+                    "text": answer,
+                    "metadata": {"title": title, "sourcePath": self.path.as_posix()},
+                }
+            ]
         return self.searcher.search(query, top_k, collection, threshold)
 
 
 class FaqAnswers:
     def __init__(
-        self, llm: LLMPort, retrieval: RetrievalPort, path: Path = _FAQ_PATH,
+        self, retrieval: RetrievalPort, path: Path = _FAQ_PATH,
         *, threshold: float | None = None,
     ) -> None:
-        self.llm = llm
         self.retrieval = retrieval
         self.path = path.resolve()
         self.threshold = get_settings().retrieval_threshold if threshold is None else threshold
@@ -56,8 +55,9 @@ class FaqAnswers:
             raise ValueError("FAQ 阈值须在 0 至 1 之间")
 
     @classmethod
-    def local(cls, llm: LLMPort, *, threshold: float | None = None) -> "FaqAnswers":
-        return cls(llm, _LocalFaqLookup(_FAQ_PATH), threshold=threshold)
+    def local(cls, *, threshold: float | None = None) -> "FaqAnswers":
+        retrieval = _LocalFaqLookup(_FAQ_PATH)
+        return cls(retrieval, threshold=threshold)
 
     def __call__(self, turn: SupportTurn, state: DirectionState) -> str:
         return self.answer(turn.message)
@@ -77,8 +77,12 @@ class FaqAnswers:
         excerpt = hit.get("text")
         if not isinstance(excerpt, str) or not answer:
             return None
-        allowed = {answer, f"A: {answer}", f"Q: {title}\nA: {answer}", f"## Q: {title}\nA: {answer}"}
-        if excerpt.strip() not in allowed:
+        if excerpt.strip() not in {
+            answer,
+            f"A: {answer}",
+            f"Q: {title}\nA: {answer}",
+            f"## Q: {title}\nA: {answer}",
+        }:
             return None
         return title, answer
 
@@ -104,32 +108,5 @@ class FaqAnswers:
             verified = self._verify(hit, source)
             if verified:
                 title, answer = verified
-                break
-        else:
-            return FaqAnswer(_FALLBACK)
-
-        messages = [
-            {
-                "role": "system",
-                "content": (
-                    "从给定 FAQ 的回答中选取能独立作答的完整原句，"
-                    "保留条件与限定。只返回含 reply 的 JSON。"
-                ),
-            },
-            {"role": "user", "content": f"{title}\n{answer}"},
-        ]
-        try:
-            result = request_json(
-                self.llm, messages, temperature=0, response_format="json_object", required_keys=["reply"]
-            )
-        except LLMUnavailableException:
-            result = None
-        reply = (result or {}).get("reply")
-        # 保留上下文：只能选择从开头起的完整句子，以免丢掉资格条件或反转否定。
-        if (
-            not isinstance(reply, str)
-            or not answer.startswith(reply)
-            or not reply.endswith(("。", "！", "？"))
-        ):
-            reply = answer
-        return FaqAnswer(f"{reply}\n来源：FAQ《{title}》", title)
+                return FaqAnswer(f"{answer}\n来源：FAQ《{title}》", title)
+        return FaqAnswer(_FALLBACK)

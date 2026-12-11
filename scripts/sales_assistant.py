@@ -7,26 +7,35 @@ from pathlib import Path
 
 import uvicorn
 from alembic.config import Config
-from fastapi import FastAPI
+from fastapi import APIRouter, Depends, FastAPI
 from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from alembic import command
-from scripts.demo_sales import DemoLLM, configure_demo
+from contexts.sales_assistant.infrastructure.offline_model import OfflineSalesModel
+from contexts.sales_assistant.interface.dependencies import get_courses
+from scripts.demo_sales import configure_demo
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
+test_catalog = APIRouter()
+
+
+@test_catalog.get("/assistant/catalog", include_in_schema=False)
+def catalog(courses=Depends(get_courses)):
+    return courses.get_all_subject()
+
+
 def create_app(*, online: bool = False) -> FastAPI:
-    from api.dependencies import get_llm
     from api.handlers import register_exception_handlers
     from api.routes import health
     from contexts.sales_assistant.infrastructure.customer_questions import CustomerLanguage, load_questions
-    from contexts.sales_assistant.interface.dependencies import get_language
+    from contexts.sales_assistant.interface.dependencies import get_language, get_sales_llm, sales_lifespan
     from contexts.sales_assistant.interface.routes import router
     from shared.infrastructure.observability.tracing import TraceIdMiddleware
 
-    app = FastAPI(title="码帮智 · 课程咨询")
+    app = FastAPI(title="码帮智 · 课程咨询", lifespan=sales_lifespan)
     app.add_middleware(TraceIdMiddleware)
     register_exception_handlers(app)
     app.include_router(health.router, prefix="/api/v1")
@@ -34,12 +43,14 @@ def create_app(*, online: bool = False) -> FastAPI:
     bank = load_questions()
     if not online:
         # 隐藏测试适配器的构造参数，避免 FastAPI 将它们解析为请求参数。
-        app.dependency_overrides[get_llm] = lambda: DemoLLM()
+        app.dependency_overrides[get_sales_llm] = lambda: OfflineSalesModel()
 
-    def language():
-        return CustomerLanguage(get_llm() if online else DemoLLM(), bank, model_routing=online)
+    def language(llm=Depends(get_sales_llm), courses=Depends(get_courses)):
+        return CustomerLanguage(llm, bank, courses=courses, model_routing=online)
 
     app.dependency_overrides[get_language] = language
+
+    app.include_router(test_catalog)
 
     @app.get("/", include_in_schema=False)
     def home():

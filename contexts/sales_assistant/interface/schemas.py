@@ -19,13 +19,16 @@ def to_turn(request: SalesChatRequest) -> ChatTurn:
 def to_response(result: ChatReply) -> SalesChatResponse:
     state = result.state
     return SalesChatResponse(
-        reply=result.reply, intent=result.intent.value, session_id=result.session_id, courses=result.courses,
-        subject=(
-            SalesSubject(subject_id=state.subject_id, subject_name=state.subject_name)
-            if state.subject_id
-            else None
-        ),
+        reply=result.reply,
+        intent=result.intent.value,
+        session_id=result.session_id,
+        courses=result.courses,
+        subject=SalesSubject(subject_id=state.subject_id, subject_name=state.subject_name)
+        if state.subject_id
+        else None,
         sub_subject=SalesSubject(sub_subject_id=state.sub_subject_id, sub_subject_name=state.sub_subject_name)
-        if state.sub_subject_id else None,
-        lead_captured=result.lead_id is not None, lead_id=result.lead_id,
+        if state.sub_subject_id
+        else None,
+        lead_captured=result.lead_id is not None,
+        lead_id=result.lead_id,
     )
