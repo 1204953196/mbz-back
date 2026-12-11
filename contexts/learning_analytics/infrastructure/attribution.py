@@ -16,14 +16,16 @@ logger = get_logger(__name__)
 
 _PROMPT = """
 你是学习分析助手。根据给定章节的统计事实，为每个章节生成一句具体、友善、
-可执行的改进建议。不能改变正确率，不能编造学生没有做过的行为，不要提及
-价格、排名或其他学生。只输出 JSON：
+有先后顺序的改进建议。必须引用至少一个具体题型事实，并给出两个可执行动作。
+不能改变正确率，不能编造学生没有做过的行为，不要使用空泛的“多加练习”，
+不要提及价格、排名或其他学生。只输出 JSON：
 {"items":[{"chapterId":"章节ID","reason":"一句话建议"}]}
 """.strip()
 
-_MAX_REASON = 160
+_MAX_REASON = 240
 _PERCENT = re.compile(r"\d+(?:\.\d+)?%")
 _BLOCKED = re.compile(r"https?://|www\.|价格|收费|学费|排名|手机号|微信号")
+_CONCRETE = re.compile(r"多选题|论述题|场景题|代码填空|最近")
 
 
 def _clean(reason: object, point: WeakPoint) -> str | None:
@@ -39,7 +41,12 @@ def _clean(reason: object, point: WeakPoint) -> str | None:
     if not isinstance(reason, str):
         return None
     text = " ".join(reason.split())
-    if not text or len(text) > _MAX_REASON or _BLOCKED.search(text):
+    if (
+        not text
+        or len(text) > _MAX_REASON
+        or _BLOCKED.search(text)
+        or _CONCRETE.search(text) is None
+    ):
         return None
 
     for mark in ("。", "！", "？", "!", "?"):
@@ -96,6 +103,19 @@ class LLMAttribution:
                 "chapterTitle": point.chapter_title,
                 "accuracy": point.accuracy,
                 "answerCount": point.answer_count,
+                "recentAccuracy": point.recent_accuracy,
+                "recentCount": point.recent_count,
+                "types": [
+                    {
+                        "type": item.question_type,
+                        "right": item.right,
+                        "total": item.total,
+                        "avgScore": round(item.score_sum / item.total, 4)
+                        if item.total
+                        else 0.0,
+                    }
+                    for item in point.type_stats
+                ],
             }
             for point in missing
         ]
@@ -150,5 +170,10 @@ class LLMAttribution:
         """
         return (
             f"{point.chapter_id}|{point.chapter_title}|"
-            f"{point.accuracy:.4f}|{point.answer_count}"
+            f"{point.accuracy:.4f}|{point.answer_count}|"
+            f"{point.recent_accuracy}|{point.recent_count}|"
+            + ",".join(
+                f"{item.question_type}:{item.right}/{item.total}/{item.score_sum:.2f}"
+                for item in point.type_stats
+            )
         )

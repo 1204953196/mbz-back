@@ -22,26 +22,28 @@ def point(chapter_id: str = "cha-a") -> WeakPoint:
 def test_valid_json_returns_reason_by_chapter() -> None:
     """合法 JSON 应按 chapterId 返回清洗后的一句话建议。"""
     llm = FakeLLMAdapter(
-        ['{"items":[{"chapterId":"cha-a","reason":"先复习变量作用域。"}]}']
+        ['{"items":[{"chapterId":"cha-a","reason":"多选题先复习变量作用域，再完成两道同类题。"}]}']
     )
 
     result = LLMAttribution(llm).attribute([point()])
 
-    assert result == {"cha-a": "先复习变量作用域。"}
+    assert result == {"cha-a": "多选题先复习变量作用域，再完成两道同类题。"}
     assert llm.call_count == 1
 
 
 def test_cached_reason_skips_second_llm_call() -> None:
     """完全相同的章节统计再次请求时应直接使用缓存。"""
     llm = FakeLLMAdapter(
-        ['{"items":[{"chapterId":"cha-a","reason":"先复习变量作用域。"}]}']
+        ['{"items":[{"chapterId":"cha-a","reason":"多选题先复习变量作用域，再完成两道同类题。"}]}']
     )
     adapter = LLMAttribution(llm)
 
     first = adapter.attribute([point()])
     second = adapter.attribute([point()])
 
-    assert first == second == {"cha-a": "先复习变量作用域。"}
+    assert first == second == {
+        "cha-a": "多选题先复习变量作用域，再完成两道同类题。"
+    }
     assert llm.call_count == 1
 
 
@@ -93,12 +95,12 @@ def test_conflicting_percentage_is_rejected() -> None:
 def test_matching_percentage_is_allowed() -> None:
     """建议中引用与统计一致的正确率时允许正常返回。"""
     llm = FakeLLMAdapter(
-        ['{"items":[{"chapterId":"cha-a","reason":"当前正确率 40%，建议复习变量作用域。"}]}']
+        ['{"items":[{"chapterId":"cha-a","reason":"当前正确率 40%，多选题建议复习变量作用域。"}]}']
     )
 
     result = LLMAttribution(llm).attribute([point()])
 
-    assert result == {"cha-a": "当前正确率 40%，建议复习变量作用域。"}
+    assert result == {"cha-a": "当前正确率 40%，多选题建议复习变量作用域。"}
 
 
 def test_no_points_skips_llm() -> None:

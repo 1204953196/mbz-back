@@ -121,7 +121,7 @@ def make_app(engine) -> tuple[FastAPI, FakeLLMAdapter]:
     app.include_router(router, prefix="/api/v1/analytics")
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     llm = FakeLLMAdapter(
-        ['{"items":[{"chapterId":"chapter-e2e","reason":"先复习本章核心概念。"}]}']
+        ['{"items":[{"chapterId":"chapter-e2e","reason":"多选题先复习本章核心概念，再完成两道同类题。"}]}']
     )
 
     def db_dep():
@@ -160,7 +160,7 @@ def test_http_mysql_domain_and_fake_llm(engine) -> None:
             "accuracy": 0.0,
         }
     ]
-    assert data["weakPoints"][0]["reason"] == "先复习本章核心概念。"
+    assert data["weakPoints"][0]["reason"] == "多选题先复习本章核心概念，再完成两道同类题。"
     assert second.json()["data"] == data
     # 第一次调用 FakeLLM，第二次命中进程级 ReasonCache。
     assert llm.call_count == 1

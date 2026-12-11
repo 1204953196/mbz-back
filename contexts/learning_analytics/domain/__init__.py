@@ -8,6 +8,7 @@ from contexts.learning_analytics.domain.models import (
     LearningProfile,
     MasteryTrendPoint,
     StudentAnalyticsReport,
+    TypeStat,
     WeakPoint,
 )
 from contexts.learning_analytics.domain.statistics import (
@@ -27,6 +28,7 @@ __all__ = [
     "LearningProfile",
     "MasteryTrendPoint",
     "StudentAnalyticsReport",
+    "TypeStat",
     "WeakPoint",
     "accuracy",
     "fallback",

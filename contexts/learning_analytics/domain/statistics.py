@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 
 from contexts.learning_analytics.domain.constants import (
@@ -23,6 +23,7 @@ from contexts.learning_analytics.domain.models import (
     LearningProfile,
     MasteryTrendPoint,
     StudentAnalyticsReport,
+    TypeStat,
     WeakPoint,
 )
 
@@ -33,6 +34,25 @@ class _Bucket:
 
     right: int = 0
     total: int = 0
+
+
+@dataclass(slots=True)
+class _TypeTally:
+    """一个章节中某题型的累计统计。"""
+
+    right: int = 0
+    total: int = 0
+    score_sum: float = 0.0
+
+
+@dataclass(slots=True)
+class _ChapterTally:
+    """一个章节的统考累计和最近作答。"""
+
+    right: int = 0
+    total: int = 0
+    types: dict[str, _TypeTally] = field(default_factory=dict)
+    recent: list[tuple[datetime, bool]] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -48,7 +68,7 @@ class _Tally:
     sub_total: float = 0.0
     sub_count: int = 0
     last_answer: datetime | None = None
-    chapters: dict[str, _Bucket] = field(default_factory=dict)
+    chapters: dict[str, _ChapterTally] = field(default_factory=dict)
     titles: dict[str, str] = field(default_factory=dict)
     days: dict[tuple[str, str], _Bucket] = field(default_factory=dict)
 
@@ -86,9 +106,23 @@ def _scan(answers: Iterable[AnswerFact]) -> _Tally:
         title = answer.chapter_title or chapter_id
         tally.titles.setdefault(chapter_id, title)
 
-        chapter = tally.chapters.setdefault(chapter_id, _Bucket())
+        chapter = tally.chapters.setdefault(chapter_id, _ChapterTally())
         chapter.right += int(answer.is_correct)
         chapter.total += 1
+
+        kind = chapter.types.setdefault(
+            answer.question_type,
+            _TypeTally(),
+        )
+        kind.right += int(answer.is_correct)
+        kind.total += 1
+        kind.score_sum += float(answer.score)
+
+        # 只保留最近 5 条作答，用于判断最近走势；列表最多 6 项，空间固定。
+        chapter.recent.append((answer.answered_at, answer.is_correct))
+        if len(chapter.recent) > 5:
+            chapter.recent.sort(key=lambda item: item[0])
+            chapter.recent.pop(0)
 
         key = (chapter_id, day(answer.answered_at))
         trend = tally.days.setdefault(key, _Bucket())
@@ -245,6 +279,75 @@ def fallback(chapter_title: str, rate: float) -> str:
     )
 
 
+_TYPE_NAMES = {
+    "multi_choice": "多选题",
+    "short_answer": "论述题",
+    "scenario": "场景题",
+    "code_fill": "代码填空",
+}
+
+
+def _detail(stats: tuple[TypeStat, ...]) -> str:
+    """选择一个最有诊断价值的事实。
+
+    先找错误数量最多的题型；客观题输出答错数，主观题输出平均得分。
+    这样兜底建议也能说明具体问题，而不是只有“加强练习”。
+    """
+    if not stats:
+        return ""
+    ordered = sorted(
+        stats,
+        key=lambda item: (
+            item.right / item.total if item.total else 0.0,
+            -(item.total - item.right),
+            item.question_type,
+        ),
+    )
+    focus = ordered[0]
+    name = _TYPE_NAMES.get(focus.question_type, focus.question_type)
+    if focus.question_type in SUBJECTIVE_QUESTION_TYPES:
+        average = focus.score_sum / focus.total if focus.total else 0.0
+        return f"{name}平均得分 {average:g}"
+    return f"{name}答错 {focus.total - focus.right}/{focus.total}"
+
+
+def _plan(stats: tuple[TypeStat, ...]) -> str:
+    """按最薄弱题型生成有先后顺序的训练计划。"""
+    if not stats:
+        return "先回看对应视频，再完成同类练习"
+    focus = min(
+        stats,
+        key=lambda item: (
+            item.right / item.total if item.total else 0.0,
+            -(item.total - item.right),
+            item.question_type,
+        ),
+    )
+    plans = {
+        "multi_choice": "先梳理概念区别，再完成 2 道同类多选题",
+        "short_answer": "先复述核心知识点并写出 3 条要点，再完成 1 道论述题",
+        "scenario": "先按目标、约束、方案整理答题框架，再重做 1 道场景题",
+        "code_fill": "先逐步理解关键代码，再补全 2 道同类代码题",
+    }
+    return plans.get(focus.question_type, "先回看对应视频，再完成同类练习")
+
+
+def _rich_reason(point: WeakPoint) -> str:
+    """根据内部题型统计生成具体的一句话兜底建议。"""
+    detail = _detail(point.type_stats)
+    plan = _plan(point.type_stats)
+    middle = f"；{detail}" if detail else ""
+    recent = (
+        f"，最近 {point.recent_count} 题正确率 {pct(point.recent_accuracy)}"
+        if point.recent_accuracy is not None
+        else ""
+    )
+    return (
+        f"章节「{point.chapter_title}」共 {point.answer_count} 题、"
+        f"正确率 {pct(point.accuracy)}{recent}{middle}；建议{plan}。"
+    )
+
+
 def weak(answers: Iterable[AnswerFact]) -> tuple[WeakPoint, ...]:
     """筛选薄弱章节并返回最多三个。
 
@@ -268,15 +371,36 @@ def _weak(tally: _Tally) -> tuple[WeakPoint, ...]:
         )
         if accuracy < WEAK_POINT_THRESHOLD:
             title = tally.titles[chapter_id]
-            candidates.append(
-                WeakPoint(
-                    chapter_id=chapter_id,
-                    chapter_title=title,
-                    accuracy=accuracy,
-                    reason=fallback(title, accuracy),
-                    answer_count=bucket.total,
+            stats = tuple(
+                TypeStat(
+                    question_type=kind,
+                    right=value.right,
+                    total=value.total,
+                    score_sum=value.score_sum,
                 )
+                for kind, value in sorted(bucket.types.items())
             )
+            recent = sorted(bucket.recent, key=lambda item: item[0])
+            recent_count = len(recent)
+            recent_accuracy = (
+                round(
+                    sum(int(is_correct) for _, is_correct in recent) / recent_count,
+                    RATIO_DECIMALS,
+                )
+                if recent_count
+                else None
+            )
+            point = WeakPoint(
+                chapter_id=chapter_id,
+                chapter_title=title,
+                accuracy=accuracy,
+                reason="",
+                answer_count=bucket.total,
+                type_stats=stats,
+                recent_accuracy=recent_accuracy,
+                recent_count=recent_count,
+            )
+            candidates.append(replace(point, reason=_rich_reason(point)))
 
     # 负的答题数用于实现“作答数降序”：数量越大，排序值越小。
     candidates.sort(key=lambda point: (point.accuracy, -point.answer_count, point.chapter_id))

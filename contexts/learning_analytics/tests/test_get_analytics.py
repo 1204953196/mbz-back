@@ -116,7 +116,10 @@ def test_blank_reason_keeps_fallback() -> None:
 
     result = use_case.run("stu_weak")
 
-    assert result.weak_points[0].reason.startswith("章节「基础」正确率 0%")
+    reason = result.weak_points[0].reason
+    assert "章节「基础」共 1 题" in reason
+    assert "多选题答错 1/1" in reason
+    assert "先梳理概念区别" in reason
 
 
 def test_llm_failure_keeps_profile_and_trend() -> None:
@@ -139,7 +142,10 @@ def test_llm_failure_keeps_profile_and_trend() -> None:
     assert result.profile.overall_accuracy == 0.5
     assert len(result.trend) == 2
     assert len(result.weak_points) == 1
-    assert result.weak_points[0].reason.startswith("章节「并发」正确率 0%")
+    reason = result.weak_points[0].reason
+    assert "章节「并发」共 1 题" in reason
+    assert "多选题答错 1/1" in reason
+    assert "先梳理概念区别" in reason
 
 
 def test_success_writes_metrics_without_identity(monkeypatch) -> None:

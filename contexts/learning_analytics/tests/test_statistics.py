@@ -218,7 +218,8 @@ def test_weak_order_and_limit() -> None:
     assert [point.accuracy for point in weak_points] == [0.25, 0.5, 0.5]
     assert [point.answer_count for point in weak_points] == [4, 4, 2]
     assert all(point.accuracy < 0.6 for point in weak_points)
-    assert all("建议回看对应视频并加强练习" in point.reason for point in weak_points)
+    assert "多选题答错 3/4" in weak_points[0].reason
+    assert "先梳理概念区别" in weak_points[0].reason
 
 
 def test_weak_excludes_exact_60_percent() -> None:
@@ -261,6 +262,22 @@ def test_fallback_uses_percentage() -> None:
     assert fallback("并发编程", 0.45) == (
         "章节「并发编程」正确率 45%，建议回看对应视频并加强练习"
     )
+
+
+def test_weak_reason_contains_type_detail_and_ordered_plan() -> None:
+    """兜底建议应指出具体题型问题，并给出有顺序的两个动作。"""
+    facts = [
+        answer(question_type="multi_choice", correct=False),
+        answer(question_type="multi_choice", correct=False),
+        answer(question_type="short_answer", correct=False, score=0.5),
+    ]
+
+    point = weak(facts)[0]
+
+    assert "多选题答错 2/2" in point.reason
+    assert "先梳理概念区别" in point.reason
+    assert point.type_stats[0].question_type == "multi_choice"
+    assert point.recent_count == 3
 
 
 def test_report_contains_three_blocks() -> None:
