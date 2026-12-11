@@ -10,4 +10,8 @@ httpx>=0.27
 # MySQL 驱动：切库口径 DATABASE_URL=mysql+pymysql://... 时必需
 pymysql>=1.1
 
+# PDF 提取与本地向量检索（teaching_assistant）
+pymupdf>=1.24
+sentence-transformers>=3.0
+
 # 开发/测试依赖见 requirements-dev.txt（本文件只装运行依赖）

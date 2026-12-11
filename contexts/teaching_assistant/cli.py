@@ -1,8 +1,8 @@
 """teaching_assistant 命令行入口：一条命令看到答案、溯源与落库结果。
 
-当前 `api/routes/teaching.py` 仍是占位，这个 CLI 用于手工联调：
+默认使用 PDF 向量索引（`docs/vector_index`）；索引不存在时自动回退关键词检索：
 
-    python -m contexts.teaching_assistant.cli --question "goroutine 是什么？" --dry-run
+    python -m contexts.teaching_assistant.cli --question "什么是知识图谱？" --dry-run
 
 - `--dry-run`：不连 MySQL，只打印答疑结果；
 - 不加 `--dry-run`：写入 `teaching_messages`；
@@ -26,13 +26,17 @@ from contexts.teaching_assistant.domain.constants import (
     COLLECTION_NAME,
     DEFAULT_SCORE_THRESHOLD,
     DEFAULT_TOP_K,
+    VECTOR_COLLECTION_NAME,
+    VECTOR_SCORE_THRESHOLD,
 )
 from contexts.teaching_assistant.domain.models import (
     AnswerResult,
     ConversationMessage,
     ConversationSummary,
 )
+from contexts.teaching_assistant.infrastructure.pdf_ingest import DEFAULT_INDEX_DIR
 from contexts.teaching_assistant.infrastructure.repository import SqlAlchemyConversationRepository
+from contexts.teaching_assistant.infrastructure.vector_retrieval import get_vector_retrieval
 from shared.common.exception.base import AppException
 from shared.infrastructure.config import Settings, get_settings
 from shared.infrastructure.llm.fake import FakeLLMAdapter
@@ -63,6 +67,20 @@ class InMemoryConversationRepository:
             if message.conversation_id == conversation_id and message.user_id == student_id
         ]
         return rows[(page - 1) * page_size : page * page_size], len(rows)
+
+    def list_recent_messages(
+        self,
+        *,
+        conversation_id: str,
+        student_id: str,
+        limit: int = 6,
+    ) -> list[ConversationMessage]:
+        rows = [
+            message
+            for message in self.messages
+            if message.conversation_id == conversation_id and message.user_id == student_id
+        ]
+        return rows[-max(1, limit) :]
 
     def list_conversations(
         self,
@@ -117,14 +135,20 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--question", required=True, help="学员问题")
     parser.add_argument("--student-id", default="stu_demo", help="学员 ID")
     parser.add_argument("--conversation-id", default="conv_demo", help="会话 ID")
-    parser.add_argument("--chunks-file", default="data/chunks.jsonl", help="切块 JSONL")
-    parser.add_argument("--collection", default=COLLECTION_NAME, help="检索集合")
+    parser.add_argument("--chunks-file", default="data/chunks.jsonl", help="关键词切块 JSONL")
+    parser.add_argument(
+        "--retrieval",
+        choices=["vector", "local"],
+        default="vector",
+        help="检索方式：vector=PDF 向量索引，local=关键词检索",
+    )
+    parser.add_argument("--collection", default=None, help="检索集合；缺省按 retrieval 选择")
     parser.add_argument("--top-k", type=int, default=DEFAULT_TOP_K, help="召回条数")
     parser.add_argument(
         "--threshold",
         type=float,
-        default=DEFAULT_SCORE_THRESHOLD,
-        help="置信度阈值",
+        default=None,
+        help=f"置信度阈值；缺省 vector={VECTOR_SCORE_THRESHOLD} / local={DEFAULT_SCORE_THRESHOLD}",
     )
     parser.add_argument(
         "--provider",
@@ -142,6 +166,7 @@ def _print_human(
     *,
     question: str,
     provider_label: str,
+    retrieval_label: str,
     result: AnswerResult,
     conversation_id: str,
     student_id: str,
@@ -165,6 +190,7 @@ def _print_human(
     else:
         print("  （无）")
     print(f"LLM：{provider_label}")
+    print(f"检索：{retrieval_label}")
     print(f"会话：conversationId={conversation_id}, studentId={student_id}")
     print(f"落库：{'dry-run，未写 MySQL' if dry_run else f'{message_count} 条'}")
     print("=" * 72)
@@ -174,17 +200,33 @@ def main(argv: list[str] | None = None) -> int:
     """命令行入口。"""
     args = _build_parser().parse_args(argv)
     settings = get_settings()
-    if not Path(args.chunks_file).exists():
-        print(
-            f"[提示] 未找到 {args.chunks_file}，将回退到 data/docs/*.md；"
-            "可先运行 build_chunks 提高召回质量。",
-            file=sys.stderr,
-        )
+
+    if args.retrieval == "vector":
+        if not (DEFAULT_INDEX_DIR / "manifest.json").exists():
+            print(
+                f"[提示] 未找到向量索引 {DEFAULT_INDEX_DIR}：本次答疑会直接返回固定兜底话术"
+                "（不会改用其他课程的语料）；可先运行 pdf_ingest 构建索引。",
+                file=sys.stderr,
+            )
+        retrieval = get_vector_retrieval()
+        collection = args.collection or VECTOR_COLLECTION_NAME
+        threshold = args.threshold if args.threshold is not None else VECTOR_SCORE_THRESHOLD
+        retrieval_label = "vector（PDF 向量索引）"
+    else:
+        if not Path(args.chunks_file).exists():
+            print(
+                f"[提示] 未找到 {args.chunks_file}，将回退到 data/docs/*.md；"
+                "可先运行 build_chunks 提高召回质量。",
+                file=sys.stderr,
+            )
+        retrieval = LocalRetrievalImpl(chunks_file=args.chunks_file)
+        collection = args.collection or COLLECTION_NAME
+        threshold = args.threshold if args.threshold is not None else DEFAULT_SCORE_THRESHOLD
+        retrieval_label = "local（关键词检索）"
 
     session = None
     try:
         llm, provider_label = _resolve_llm(args, settings)
-        retrieval = LocalRetrievalImpl(chunks_file=args.chunks_file)
         if args.dry_run:
             repository: Any = InMemoryConversationRepository()
         else:
@@ -197,9 +239,9 @@ def main(argv: list[str] | None = None) -> int:
             llm=llm,
             retrieval=retrieval,
             repository=repository,
-            collection=args.collection,
+            collection=collection,
             top_k=args.top_k,
-            threshold=args.threshold,
+            threshold=threshold,
         )
         with contextlib.redirect_stdout(sys.stderr):
             result = use_case.execute(
@@ -215,6 +257,7 @@ def main(argv: list[str] | None = None) -> int:
             payload = {
                 "question": args.question,
                 "provider": provider_label,
+                "retrieval": retrieval_label,
                 "dryRun": args.dry_run,
                 "result": result.model_dump(),
                 "persistedMessageCount": total,
@@ -225,6 +268,7 @@ def main(argv: list[str] | None = None) -> int:
             _print_human(
                 question=args.question,
                 provider_label=provider_label,
+                retrieval_label=retrieval_label,
                 result=result,
                 conversation_id=args.conversation_id,
                 student_id=args.student_id,

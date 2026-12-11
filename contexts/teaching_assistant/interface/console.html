@@ -1,0 +1,526 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>课件答疑 · 调试台</title>
+<style>
+  :root {
+    --bg: #0f1216;
+    --panel: #171b21;
+    --panel-2: #1e242c;
+    --line: #2a323c;
+    --text: #e6e9ef;
+    --muted: #8f9aa8;
+    --accent: #3d8bfd;
+    --accent-soft: #1c3350;
+    --ok: #35c98a;
+    --warn: #f0ad4e;
+    --bad: #e5534b;
+    --radius: 10px;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.6 "Segoe UI", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    display: flex;
+    flex-direction: column;
+  }
+  header {
+    padding: 12px 18px;
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+    background: var(--panel);
+  }
+  h1 { font-size: 15px; margin: 0; font-weight: 600; letter-spacing: .3px; }
+  .sub { color: var(--muted); font-size: 12px; }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 3px 10px; border-radius: 999px;
+    background: var(--panel-2); border: 1px solid var(--line);
+    font-size: 12px; color: var(--muted);
+  }
+  .chip b { color: var(--text); font-weight: 600; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+  .dot.ok { background: var(--ok); }
+  .dot.warn { background: var(--warn); }
+  .dot.bad { background: var(--bad); }
+
+  main { flex: 1; display: flex; min-height: 0; }
+  #chat {
+    flex: 1; display: flex; flex-direction: column; min-width: 0;
+    padding: 18px; gap: 12px; overflow-y: auto;
+  }
+  aside {
+    width: 400px; border-left: 1px solid var(--line);
+    background: var(--panel); display: flex; flex-direction: column;
+    min-height: 0;
+  }
+  aside .head {
+    padding: 10px 14px; border-bottom: 1px solid var(--line);
+    font-size: 12px; color: var(--muted); display: flex; justify-content: space-between;
+  }
+  #sources { padding: 12px 14px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 10px; }
+
+  .msg { display: flex; flex-direction: column; max-width: 78%; }
+  .msg.user { align-self: flex-end; align-items: flex-end; }
+  .msg.bot { align-self: flex-start; }
+  .bubble {
+    padding: 10px 13px; border-radius: var(--radius); white-space: pre-wrap;
+    word-break: break-word; border: 1px solid var(--line); background: var(--panel-2);
+  }
+  .msg.user .bubble { background: var(--accent-soft); border-color: #27456d; }
+  .msg.bot.fallback .bubble { border-color: #5a4416; background: #241d10; }
+  .meta { font-size: 11px; color: var(--muted); margin-top: 5px; display: flex; gap: 10px; flex-wrap: wrap; }
+  .tag {
+    font-size: 11px; padding: 1px 7px; border-radius: 999px;
+    border: 1px solid var(--line); color: var(--muted);
+  }
+  .tag.ok { color: var(--ok); border-color: #235a44; }
+  .tag.warn { color: var(--warn); border-color: #5a4416; }
+  .tag.bad { color: var(--bad); border-color: #5a2420; }
+  details.raw { margin-top: 6px; font-size: 11px; color: var(--muted); }
+  details.raw pre {
+    max-height: 220px; overflow: auto; background: #0b0e12; padding: 8px 10px;
+    border-radius: 8px; border: 1px solid var(--line); color: #a9b6c6;
+  }
+
+  .src {
+    border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px;
+    background: var(--panel-2); cursor: pointer;
+  }
+  .src:hover { border-color: #3a4654; }
+  .src.active { border-color: var(--accent); }
+  .src .title { font-size: 12px; font-weight: 600; margin-bottom: 4px; }
+  .src .path { font-size: 11px; color: var(--muted); word-break: break-all; }
+  .bar { height: 4px; border-radius: 3px; background: #2a323c; margin-top: 7px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; background: linear-gradient(90deg, #3d8bfd, #35c98a); }
+  .src pre {
+    margin: 8px 0 0; white-space: pre-wrap; word-break: break-word;
+    font: 12px/1.65 "Consolas", monospace; color: #c6d2e1; max-height: 200px; overflow: auto;
+  }
+  .empty { color: var(--muted); font-size: 12px; line-height: 1.9; }
+
+  footer { border-top: 1px solid var(--line); background: var(--panel); padding: 12px 16px; }
+  .samples { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+  .samples button {
+    background: var(--panel-2); color: var(--muted); border: 1px solid var(--line);
+    padding: 4px 10px; border-radius: 999px; font-size: 12px; cursor: pointer;
+  }
+  .samples button:hover { color: var(--text); border-color: #3a4654; }
+  .composer { display: flex; gap: 10px; align-items: flex-end; }
+  textarea {
+    flex: 1; resize: none; min-height: 46px; max-height: 140px;
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
+    border-radius: var(--radius); padding: 11px 12px; font: inherit; outline: none;
+  }
+  textarea:focus { border-color: var(--accent); }
+  .btn {
+    background: var(--accent); color: #fff; border: 0; border-radius: var(--radius);
+    padding: 11px 18px; font-weight: 600; cursor: pointer;
+  }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+  .btn.ghost {
+    background: transparent; color: var(--muted);
+    border: 1px solid var(--line); font-weight: 500;
+  }
+  .btn.ghost:hover { color: var(--text); }
+  .row { display: flex; gap: 8px; align-items: center; }
+  input[type="text"] {
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
+    border-radius: 8px; padding: 6px 9px; font: 12px/1.4 inherit; outline: none;
+  }
+  input[type="text"]:focus { border-color: var(--accent); }
+  .settings { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 10px; font-size: 12px; color: var(--muted); }
+  .settings label { display: flex; align-items: center; gap: 6px; }
+  #banner { display: none; margin: 0 18px; padding: 9px 12px; border-radius: 8px;
+            border: 1px solid #5a2420; background: #241413; color: #f0a19b; font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>课件答疑 · 调试台</h1>
+    <div class="sub">POST /api/v1/teaching/ask · 检索 → LLM → teaching_messages</div>
+  </div>
+  <div class="chips">
+    <span class="chip"><span class="dot" id="dot-llm"></span>LLM <b id="chip-provider">-</b></span>
+    <span class="chip"><span class="dot" id="dot-idx"></span>索引 <b id="chip-index">-</b></span>
+    <span class="chip">阈值 <b id="chip-threshold">-</b></span>
+    <span class="chip">topK <b id="chip-topk">-</b></span>
+    <span class="chip">落库 <b id="chip-db">-</b></span>
+    <span class="chip"><span class="dot" id="dot-hist"></span>会话表 <b id="chip-hist">-</b></span>
+  </div>
+</header>
+
+<div id="banner"></div>
+
+<main>
+  <section id="chat">
+    <div class="empty">
+      左侧提问，右侧查看溯源。<br />
+      先点一次「预热索引」可避免首个请求等 8~10 秒（模型懒加载）。<br />
+      <code>answered=false</code> 表示没有检索到足够可信的课件片段，返回的是固定兜底话术。
+    </div>
+  </section>
+
+  <aside>
+    <div class="head">
+      <span>溯源面板</span>
+      <span id="src-count">未选择消息</span>
+    </div>
+    <div id="sources">
+      <div class="empty">发送问题后，这里会列出本次引用的课件片段（chapterId / headingPath / score / 原文）。</div>
+    </div>
+  </aside>
+</main>
+
+<footer>
+  <div class="samples" id="samples"></div>
+  <div class="settings">
+    <label>conversationId <input type="text" id="conv" size="22" /></label>
+    <label>studentId <input type="text" id="stu" size="16" /></label>
+    <label>阈值 <input type="number" id="thr" value="0.45" min="0" max="1" step="0.05" style="width:74px" /></label>
+    <label>topK <input type="number" id="topk" value="5" min="1" max="20" step="1" style="width:62px" /></label>
+    <button class="btn ghost" id="new-conv" type="button">新建会话</button>
+    <button class="btn ghost" id="warm" type="button">预热索引</button>
+    <button class="btn ghost" id="clear" type="button">清空面板</button>
+    <span id="probe" class="sub"></span>
+  </div>
+  <div class="composer">
+    <textarea id="input" placeholder="例如：什么是知识图谱？（Enter 发送，Shift+Enter 换行）"></textarea>
+    <button class="btn" id="send" type="button">发送</button>
+  </div>
+</footer>
+
+<script>
+(function () {
+  "use strict";
+
+  var API = location.pathname.replace(/\/console$/, "");
+  var state = { messages: [], selected: null, busy: false };
+  var samples = ["什么是知识图谱？", "MCP 是什么？", "LangGraph 是什么？", "什么是 MVC 架构？", "它有什么优点？"];
+
+  var $ = function (id) { return document.getElementById(id); };
+  var chat = $("chat");
+  var input = $("input");
+  var sendBtn = $("send");
+
+  function rid(prefix) {
+    var s = Math.random().toString(16).slice(2, 10);
+    return prefix + "_" + s;
+  }
+
+  function initIds() {
+    var conv = localStorage.getItem("ta_conv") || rid("conv");
+    var stu = localStorage.getItem("ta_stu") || rid("stu");
+    $("conv").value = conv;
+    $("stu").value = stu;
+    localStorage.setItem("ta_conv", conv);
+    localStorage.setItem("ta_stu", stu);
+  }
+
+  function persistIds() {
+    localStorage.setItem("ta_conv", $("conv").value.trim());
+    localStorage.setItem("ta_stu", $("stu").value.trim());
+  }
+
+  var warnings = {};
+
+  function setWarning(key, text) {
+    if (text) warnings[key] = text;
+    else delete warnings[key];
+    var keys = Object.keys(warnings);
+    var box = $("banner");
+    box.textContent = keys.map(function (k) { return warnings[k]; }).join("　｜　");
+    box.style.display = keys.length ? "block" : "none";
+  }
+
+  function el(tag, cls, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function emptyChat() {
+    var box = el("div", "empty", "左侧提问，右侧查看溯源。");
+    chat.innerHTML = "";
+    chat.appendChild(box);
+  }
+
+  function addMessage(role, text, meta) {
+    if (chat.querySelector(".empty")) chat.innerHTML = "";
+    var wrap = el("div", "msg " + role);
+    var bubble = el("div", "bubble", text);
+    wrap.appendChild(bubble);
+
+    if (meta) {
+      var m = el("div", "meta");
+      if (meta.answered === true) m.appendChild(el("span", "tag ok", "answered=true"));
+      if (meta.answered === false) m.appendChild(el("span", "tag warn", "answered=false · 兜底"));
+      if (typeof meta.elapsed === "number") m.appendChild(el("span", "", meta.elapsed + " ms"));
+      if (typeof meta.sourceCount === "number") m.appendChild(el("span", "", "sources " + meta.sourceCount));
+      if (typeof meta.threshold === "number") {
+        m.appendChild(el("span", "", "阈值 " + meta.threshold + " · topK " + meta.topK));
+      }
+      if (meta.traceId) m.appendChild(el("span", "", "traceId " + meta.traceId));
+      if (meta.code !== undefined && meta.code !== 0) m.appendChild(el("span", "tag bad", "code=" + meta.code));
+      wrap.appendChild(m);
+
+      if (meta.sources && meta.sources.length) {
+        var pick = el("button", "samples");
+        var link = el("button", "tag", "查看溯源（" + meta.sources.length + "）");
+        link.style.cursor = "pointer";
+        link.onclick = function () { renderSources(meta.sources, meta.index); };
+        var holder = el("div", "meta");
+        holder.appendChild(link);
+        wrap.appendChild(holder);
+      }
+
+      if (meta.raw) {
+        var d = el("details", "raw");
+        d.appendChild(el("summary", "", "原始响应 JSON"));
+        var pre = el("pre", "", JSON.stringify(meta.raw, null, 2));
+        d.appendChild(pre);
+        wrap.appendChild(d);
+      }
+    }
+    if (meta && meta.answered === false) wrap.classList.add("fallback");
+    chat.appendChild(wrap);
+    chat.scrollTop = chat.scrollHeight;
+    return wrap;
+  }
+
+  function renderSources(sources, index) {
+    state.selected = index;
+    var box = $("sources");
+    box.innerHTML = "";
+    $("src-count").textContent = "第 " + (index + 1) + " 条回答 · " + sources.length + " 个片段";
+    if (!sources.length) {
+      box.appendChild(el("div", "empty", "本次回答没有引用任何片段（answered=false 时正常）。"));
+      return;
+    }
+    sources.forEach(function (s, i) {
+      var card = el("div", "src");
+      card.appendChild(el("div", "title", "[" + (i + 1) + "] " + (s.title || "（无标题）")));
+      card.appendChild(el("div", "path", "chapterId: " + (s.chapterId || "-")));
+      card.appendChild(el("div", "path", "headingPath: " + (s.headingPath || "-")));
+      card.appendChild(el("div", "path", "score: " + s.score));
+      var bar = el("div", "bar");
+      var fill = el("i");
+      var pct = Math.max(0, Math.min(100, (Number(s.score) || 0) * 100));
+      fill.style.width = pct.toFixed(1) + "%";
+      bar.appendChild(fill);
+      card.appendChild(bar);
+      card.appendChild(el("pre", "", s.text || ""));
+      box.appendChild(card);
+    });
+  }
+
+  function setStatus(status) {
+    if (!status) return;
+    $("chip-provider").textContent = status.provider + (status.model ? " / " + status.model : "");
+    $("dot-llm").className = "dot " + (status.provider === "deepseek" ? "ok" : "warn");
+    $("chip-threshold").textContent = status.threshold;
+    $("chip-topk").textContent = status.topK;
+    if (document.activeElement !== $("thr")) $("thr").value = status.threshold;
+    if (document.activeElement !== $("topk")) $("topk").value = status.topK;
+    if (status.databaseUrl) {
+      var dbChip = $("chip-db");
+      var dbName = String(status.databaseUrl).split("?")[0].split("/").pop();
+      dbChip.textContent = dbName || "-";
+      dbChip.title = status.databaseUrl;
+    }
+
+    var idx = status.index || {};
+    var chip = $("chip-index");
+    var dot = $("dot-idx");
+    if (idx.manifestPresent) {
+      chip.textContent = idx.chunkCount + " 块 / " + idx.pageCount + " 页";
+      dot.className = "dot warn";
+    } else {
+      chip.textContent = "索引缺失";
+      dot.className = "dot bad";
+    }
+    var hist = $("chip-hist");
+    if (status.historyReady) {
+      hist.textContent = "可用";
+      $("dot-hist").className = "dot ok";
+      setWarning("db", "");
+    } else {
+      var dbNameShort = String(status.databaseUrl || "").split("?")[0].split("/").pop() || "-";
+      hist.textContent = "不可用";
+      $("dot-hist").className = "dot bad";
+      setWarning("db", "teaching_messages 不可用（当前库 " + dbNameShort +
+        "）：多轮记忆与落库都会失效。请先执行 alembic upgrade head 与 scripts.seed_data，" +
+        "或把 DATABASE_URL 指到已建表的库。");
+    }
+
+    setWarning("provider", status.provider === "fake"
+      ? "当前 LLM_PROVIDER=fake，回答是模板化的假数据（检索与落库是真的）。要看真实模型输出，设置 LLM_PROVIDER=deepseek 后重启服务。"
+      : "");
+  }
+
+  async function loadStatus() {
+    try {
+      var resp = await fetch(API + "/console/status");
+      var body = await resp.json();
+      if (body.code === 0) setStatus(body.data);
+    } catch (e) {
+      setWarning("status", "无法读取 /console/status：" + e.message);
+    }
+  }
+
+  async function probe() {
+    var btn = $("warm");
+    btn.disabled = true;
+    $("probe").textContent = "正在加载模型…（首次可能 8~10 秒）";
+    try {
+      var resp = await fetch(API + "/console/probe", { method: "POST" });
+      var body = await resp.json();
+      var d = body.data || {};
+      if (body.code !== 0) {
+        $("probe").textContent = "探测失败：" + (body.message || body.code);
+        $("dot-idx").className = "dot bad";
+      } else if (d.available) {
+        $("probe").textContent = "索引可用 · " + d.chunkCount + " 块 · 加载 " + d.elapsedMs + " ms";
+        $("dot-idx").className = "dot ok";
+      } else {
+        $("probe").textContent = "索引不可用（" + (d.reason || "-") + "）· 将返回固定兜底";
+        $("dot-idx").className = "dot bad";
+      }
+    } catch (e) {
+      $("probe").textContent = "探测异常：" + e.message;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function ask() {
+    if (state.busy) return;
+    var text = input.value.trim();
+    if (!text) return;
+    persistIds();
+    var conv = $("conv").value.trim();
+    var stu = $("stu").value.trim();
+    if (!conv || !stu) {
+      setWarning("last", "conversationId 与 studentId 不能为空（use case 会直接抛 40000）。");
+      return;
+    }
+    setWarning("last", "");
+    state.busy = true;
+    sendBtn.disabled = true;
+
+    addMessage("user", text);
+    input.value = "";
+    autoGrow();
+
+    var started = performance.now();
+    var thr = parseFloat($("thr").value);
+    var topk = parseInt($("topk").value, 10);
+    if (isNaN(thr)) thr = 0.45;
+    if (isNaN(topk)) topk = 5;
+    var url = API + "/console/ask?threshold=" + encodeURIComponent(thr) +
+      "&topK=" + encodeURIComponent(topk);
+    try {
+      var resp = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ conversationId: conv, studentId: stu, message: text })
+      });
+      var body = await resp.json();
+      var elapsed = Math.round(performance.now() - started);
+
+      if (body.code !== 0) {
+        addMessage("bot", body.message || "请求失败", { code: body.code, traceId: body.traceId, elapsed: elapsed, raw: body });
+        if (body.code === 50001) {
+          setWarning("last", "大模型调用失败（50001）：已自动重试 1 次仍失败，常见原因是网络抖动、限流或账户额度不足。" +
+            "服务端日志里有 event=llm_request_failed，看 status_code 与 upstream 字段即可定位。");
+        } else {
+          setWarning("last", "HTTP " + resp.status + " · code " + body.code + " · " + (body.message || ""));
+        }
+        return;
+      }
+
+      var data = body.data || {};
+      var sources = data.sources || [];
+      var idx = state.messages.length;
+      state.messages.push({ sources: sources });
+      addMessage("bot", data.answer || "（空回答）", {
+        answered: data.answered,
+        elapsed: elapsed,
+        sourceCount: sources.length,
+        threshold: thr,
+        topK: topk,
+        traceId: body.traceId,
+        sources: sources,
+        index: idx,
+        raw: body
+      });
+      renderSources(sources, idx);
+    } catch (e) {
+      addMessage("bot", "网络异常：" + e.message, { elapsed: Math.round(performance.now() - started) });
+      setWarning("last", "请求发不出去：确认 uvicorn 已启动，且本页与 API 同源。");
+    } finally {
+      state.busy = false;
+      sendBtn.disabled = false;
+      input.focus();
+    }
+  }
+
+  function autoGrow() {
+    input.style.height = "auto";
+    input.style.height = Math.min(input.scrollHeight, 140) + "px";
+  }
+
+  input.addEventListener("input", autoGrow);
+  input.addEventListener("keydown", function (e) {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      ask();
+    }
+  });
+  sendBtn.addEventListener("click", ask);
+  $("warm").addEventListener("click", probe);
+  $("new-conv").addEventListener("click", function () {
+    var conv = rid("conv");
+    $("conv").value = conv;
+    persistIds();
+    state.messages = [];
+    state.selected = null;
+    emptyChat();
+    $("sources").innerHTML = '<div class="empty">已新建会话，历史上下文重新开始。</div>';
+    $("src-count").textContent = "未选择消息";
+    setWarning("last", "");
+  });
+  $("clear").addEventListener("click", function () {
+    state.messages = [];
+    state.selected = null;
+    emptyChat();
+    $("sources").innerHTML = '<div class="empty">发送问题后，这里会列出本次引用的课件片段。</div>';
+    $("src-count").textContent = "未选择消息";
+    setWarning("last", "");
+  });
+
+  samples.forEach(function (q) {
+    var b = el("button", "", q);
+    b.type = "button";
+    b.onclick = function () { input.value = q; input.focus(); autoGrow(); };
+    $("samples").appendChild(b);
+  });
+
+  initIds();
+  autoGrow();
+  loadStatus();
+})();
+</script>
+</body>
+</html>

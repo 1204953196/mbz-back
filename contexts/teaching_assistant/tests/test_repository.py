@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+from unittest import mock
 from uuid import uuid4
 
+import pytest
+from sqlalchemy.exc import SQLAlchemyError
+
+from contexts.teaching_assistant.domain.errors import ConversationStoreException
 from contexts.teaching_assistant.domain.models import ConversationMessage
 from contexts.teaching_assistant.infrastructure.repository import SqlAlchemyConversationRepository
 
@@ -15,6 +21,7 @@ def _message(
     role: str,
     text: str,
     sources: list[dict] | None = None,
+    created_at: datetime | None = None,
 ) -> ConversationMessage:
     return ConversationMessage(
         message_id=f"msg_{uuid4().hex[:12]}",
@@ -23,6 +30,7 @@ def _message(
         role=role,
         message=text,
         sources=sources,
+        created_at=created_at,
     )
 
 
@@ -131,3 +139,74 @@ def test_list_messages_pagination_and_page_normalization(db_session):
     assert total == 3
     assert len(first_page) == 3
     assert len(second_page) == 1
+
+
+def test_list_recent_messages_returns_latest_in_ascending_order(db_session):
+    repository = SqlAlchemyConversationRepository(db_session)
+    student_id = f"stu_{uuid4().hex[:12]}"
+    conversation_id = f"conv_{uuid4().hex[:12]}"
+    base = datetime(2026, 1, 1, 10, 0, 0)
+    repository.save_messages(
+        [
+            _message(
+                conversation_id=conversation_id,
+                student_id=student_id,
+                role="user",
+                text=f"Q{index}",
+                created_at=base + timedelta(seconds=index),
+            )
+            for index in range(4)
+        ]
+    )
+    recent = repository.list_recent_messages(
+        conversation_id=conversation_id,
+        student_id=student_id,
+        limit=2,
+    )
+    assert [message.message for message in recent] == ["Q2", "Q3"]
+
+
+def test_list_recent_messages_filters_by_student(db_session):
+    repository = SqlAlchemyConversationRepository(db_session)
+    conversation_id = f"conv_{uuid4().hex[:12]}"
+    student_a = f"stu_{uuid4().hex[:12]}"
+    student_b = f"stu_{uuid4().hex[:12]}"
+    repository.save_messages(
+        [_message(conversation_id=conversation_id, student_id=student_a, role="user", text="A")]
+    )
+    repository.save_messages(
+        [_message(conversation_id=conversation_id, student_id=student_b, role="user", text="B")]
+    )
+    recent = repository.list_recent_messages(
+        conversation_id=conversation_id,
+        student_id=student_a,
+    )
+    assert [message.message for message in recent] == ["A"]
+
+
+def test_save_messages_wraps_db_error(db_session):
+    repository = SqlAlchemyConversationRepository(db_session)
+    message = _message(
+        conversation_id=f"conv_{uuid4().hex[:12]}",
+        student_id=f"stu_{uuid4().hex[:12]}",
+        role="user",
+        text="boom",
+    )
+    with (
+        mock.patch.object(db_session, "commit", side_effect=SQLAlchemyError("insert failed")),
+        pytest.raises(ConversationStoreException),
+    ):
+        repository.save_messages([message])
+
+
+def test_list_recent_messages_wraps_db_error(db_session):
+    repository = SqlAlchemyConversationRepository(db_session)
+    with (
+        mock.patch.object(db_session, "scalars", side_effect=SQLAlchemyError("select failed")),
+        pytest.raises(ConversationStoreException),
+    ):
+        repository.list_recent_messages(
+            conversation_id="conv_x",
+            student_id="stu_x",
+            limit=3,
+        )
