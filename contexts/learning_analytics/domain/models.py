@@ -56,6 +56,16 @@ class MasteryTrendPoint:
 
 
 @dataclass(frozen=True, slots=True)
+class TypeStat:
+    """一个章节中某题型的确定性统计，只供内部诊断和 LLM 提示使用。"""
+
+    question_type: str
+    right: int
+    total: int
+    score_sum: float
+
+
+@dataclass(frozen=True, slots=True)
 class WeakPoint:
     """薄弱点及其确定性兜底说明。"""
 
@@ -64,6 +74,9 @@ class WeakPoint:
     accuracy: float
     reason: str
     answer_count: int = 0
+    type_stats: tuple[TypeStat, ...] = field(default_factory=tuple)
+    recent_accuracy: float | None = None
+    recent_count: int = 0
 
 
 @dataclass(frozen=True, slots=True)
