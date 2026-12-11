@@ -6,6 +6,8 @@ from sqlalchemy import case, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from contexts.teaching_assistant.domain.constants import HISTORY_LIMIT
+from contexts.teaching_assistant.domain.errors import ConversationStoreException
 from contexts.teaching_assistant.domain.models import ConversationMessage, ConversationSummary
 from shared.infrastructure.db.models.teaching_messages import TeachingMessage
 
@@ -22,9 +24,9 @@ class SqlAlchemyConversationRepository:
         try:
             self._session.add_all(rows)
             self._session.commit()
-        except SQLAlchemyError:
+        except SQLAlchemyError as exc:
             self._session.rollback()
-            raise
+            raise ConversationStoreException("助教会话记录写入失败") from exc
 
     def list_messages(
         self,
@@ -36,13 +38,7 @@ class SqlAlchemyConversationRepository:
     ) -> tuple[list[ConversationMessage], int]:
         """按会话 ID + 学员 ID 分页拉取消息。"""
         page, page_size = _normalize_page(page, page_size)
-        conditions = [
-            TeachingMessage.conversation_id == conversation_id,
-            TeachingMessage.user_id == student_id,
-        ]
-        total = self._session.scalar(
-            select(func.count()).select_from(TeachingMessage).where(*conditions)
-        ) or 0
+        conditions = self._conversation_conditions(conversation_id, student_id)
         statement = (
             select(TeachingMessage)
             .where(*conditions)
@@ -54,8 +50,43 @@ class SqlAlchemyConversationRepository:
             .offset((page - 1) * page_size)
             .limit(page_size)
         )
-        rows = list(self._session.scalars(statement))
+        try:
+            total = self._session.scalar(
+                select(func.count()).select_from(TeachingMessage).where(*conditions)
+            ) or 0
+            rows = list(self._session.scalars(statement))
+        except SQLAlchemyError as exc:
+            raise ConversationStoreException("助教会话记录读取失败") from exc
         return [self._to_domain(row) for row in rows], int(total)
+
+    def list_recent_messages(
+        self,
+        *,
+        conversation_id: str,
+        student_id: str,
+        limit: int = HISTORY_LIMIT,
+    ) -> list[ConversationMessage]:
+        """拉取最近 N 条消息，按时间正序返回（供多轮上下文注入）。"""
+        limit = min(100, max(1, int(limit)))
+        statement = (
+            select(TeachingMessage)
+            .where(*self._conversation_conditions(conversation_id, student_id))
+            .order_by(TeachingMessage.created_at.desc(), TeachingMessage.id.desc())
+            .limit(limit)
+        )
+        try:
+            rows = list(self._session.scalars(statement))
+        except SQLAlchemyError as exc:
+            raise ConversationStoreException("助教会话记录读取失败") from exc
+        return [self._to_domain(row) for row in reversed(rows)]
+
+    @staticmethod
+    def _conversation_conditions(conversation_id: str, student_id: str) -> list:
+        """会话 + 学员过滤条件（列表查询与最近消息共用）。"""
+        return [
+            TeachingMessage.conversation_id == conversation_id,
+            TeachingMessage.user_id == student_id,
+        ]
 
     def list_conversations(
         self,
@@ -66,11 +97,6 @@ class SqlAlchemyConversationRepository:
     ) -> tuple[list[ConversationSummary], int]:
         """按学员 ID 分页拉取会话摘要。"""
         page, page_size = _normalize_page(page, page_size)
-        total = self._session.scalar(
-            select(func.count(func.distinct(TeachingMessage.conversation_id))).where(
-                TeachingMessage.user_id == student_id
-            )
-        ) or 0
         statement = (
             select(
                 TeachingMessage.conversation_id,
@@ -85,7 +111,15 @@ class SqlAlchemyConversationRepository:
             .offset((page - 1) * page_size)
             .limit(page_size)
         )
-        rows = self._session.execute(statement).all()
+        try:
+            total = self._session.scalar(
+                select(func.count(func.distinct(TeachingMessage.conversation_id))).where(
+                    TeachingMessage.user_id == student_id
+                )
+            ) or 0
+            rows = self._session.execute(statement).all()
+        except SQLAlchemyError as exc:
+            raise ConversationStoreException("助教会话记录读取失败") from exc
         summaries = [
             ConversationSummary(
                 conversation_id=row.conversation_id,

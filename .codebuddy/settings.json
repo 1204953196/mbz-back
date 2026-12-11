@@ -2,6 +2,7 @@
   "permissions": {
     "defaultMode": "dontAsk",
     "allow": [
+      "Edit(/api/routes/teaching.py**)",
       "Edit(/contexts/teaching_assistant/**)",
       "Write(/contexts/teaching_assistant/**)"
     ]

@@ -1,0 +1,93 @@
+{
+  "model": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+  "dim": 384,
+  "count": 221,
+  "max_chars": 800,
+  "overlap": 80,
+  "batch_size": 32,
+  "pdf_count": 7,
+  "page_count": 171,
+  "char_count": 101979,
+  "chunk_count": 221,
+  "total_extract_seconds": 0.455,
+  "total_chunk_seconds": 0.037,
+  "total_embed_seconds": 7.802,
+  "total_seconds": 18.539,
+  "embed_chunks_per_second": 28.3,
+  "avg_chunk_chars": 476.6,
+  "median_chunk_chars": 472,
+  "max_chunk_chars": 800,
+  "built_at": "2026-12-11T03:14:35.034910+00:00",
+  "pdfs": [
+    {
+      "name": "00_知识图谱.pdf",
+      "pages": 41,
+      "chars": 34219,
+      "chunks": 69,
+      "extract_seconds": 0.125,
+      "chunk_seconds": 0.012,
+      "avg_chars": 524.1,
+      "max_chars": 800
+    },
+    {
+      "name": "01_LangGraph.pdf",
+      "pages": 23,
+      "chars": 14383,
+      "chunks": 28,
+      "extract_seconds": 0.063,
+      "chunk_seconds": 0.005,
+      "avg_chars": 525.1,
+      "max_chars": 791
+    },
+    {
+      "name": "01_Multi-Agent多智能体系统.pdf",
+      "pages": 26,
+      "chars": 15186,
+      "chunks": 30,
+      "extract_seconds": 0.066,
+      "chunk_seconds": 0.005,
+      "avg_chars": 515.2,
+      "max_chars": 787
+    },
+    {
+      "name": "01_MVC架构.pdf",
+      "pages": 5,
+      "chars": 3119,
+      "chunks": 6,
+      "extract_seconds": 0.024,
+      "chunk_seconds": 0.001,
+      "avg_chars": 530.3,
+      "max_chars": 799
+    },
+    {
+      "name": "01_大模型Agent_Skills.pdf",
+      "pages": 22,
+      "chars": 11945,
+      "chunks": 26,
+      "extract_seconds": 0.053,
+      "chunk_seconds": 0.004,
+      "avg_chars": 469.8,
+      "max_chars": 800
+    },
+    {
+      "name": "02_MCP.pdf",
+      "pages": 19,
+      "chars": 12176,
+      "chunks": 26,
+      "extract_seconds": 0.051,
+      "chunk_seconds": 0.005,
+      "avg_chars": 492.4,
+      "max_chars": 793
+    },
+    {
+      "name": "Redis（第1部分）.pdf",
+      "pages": 35,
+      "chars": 10951,
+      "chunks": 36,
+      "extract_seconds": 0.073,
+      "chunk_seconds": 0.004,
+      "avg_chars": 300.1,
+      "max_chars": 739
+    }
+  ]
+}

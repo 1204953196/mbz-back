@@ -7,10 +7,14 @@ from contexts.teaching_assistant.domain.constants import (
     DEFAULT_SCORE_THRESHOLD,
     DEFAULT_TOP_K,
     FALLBACK_ANSWER,
+    HISTORY_LIMIT,
+    HISTORY_ROLES,
 )
+from contexts.teaching_assistant.domain.errors import ConversationStoreException
 from contexts.teaching_assistant.domain.models import AnswerResult, ConversationMessage, SourceRef
 from contexts.teaching_assistant.domain.ports import ConversationRepositoryPort
 from contexts.teaching_assistant.domain.prompts import build_answer_messages
+from contexts.teaching_assistant.domain.query import build_retrieval_query
 from shared.common.exception.base import BadRequestException
 from shared.common.util.id_util import new_message_id
 from shared.infrastructure.llm.port import LLMPort, request_json
@@ -52,7 +56,15 @@ class AnswerQuestionUseCase:
         if not question:
             raise BadRequestException("问题不能为空")
 
-        chunks = self._retrieve(question)
+        history = self._load_history(conversation_id, student_id)
+        retrieval_query = build_retrieval_query(question, history)
+        if retrieval_query != question:
+            logger.info(
+                "event=teaching_query_rewritten",
+                conversation_id=conversation_id,
+                student_id=student_id,
+            )
+        chunks = self._retrieve(retrieval_query)
         if not chunks:
             result = self._fallback()
             self._save_turn(conversation_id, student_id, question, result)
@@ -66,7 +78,7 @@ class AnswerQuestionUseCase:
 
         payload = request_json(
             self._llm,
-            build_answer_messages(question, chunks),
+            build_answer_messages(question, chunks, history),
             temperature=0.1,
             max_tokens=800,
             response_format="json_object",
@@ -93,6 +105,24 @@ class AnswerQuestionUseCase:
             )
         self._save_turn(conversation_id, student_id, question, result)
         return result
+
+    def _load_history(self, conversation_id: str, student_id: str) -> list[ConversationMessage]:
+        """读取最近对话；读失败时降级为单轮问答，不影响本次回答。"""
+        try:
+            messages = self._repository.list_recent_messages(
+                conversation_id=conversation_id,
+                student_id=student_id,
+                limit=HISTORY_LIMIT,
+            )
+        except ConversationStoreException as exc:
+            logger.error(
+                "event=teaching_history_failed",
+                conversation_id=conversation_id,
+                student_id=student_id,
+                error_type=type(exc).__name__,
+            )
+            return []
+        return [message for message in messages if message.role in HISTORY_ROLES]
 
     def _retrieve(self, question: str) -> list[SourceRef]:
         raw = self._retrieval.search(
@@ -166,7 +196,18 @@ class AnswerQuestionUseCase:
             message=result.answer,
             sources=[source.to_payload() for source in result.sources],
         )
-        self._repository.save_messages([user_message, assistant_message])
+        try:
+            self._repository.save_messages([user_message, assistant_message])
+        except ConversationStoreException as exc:
+            # 落库失败不能把已经花过 token 的答案丢掉：只记事件，答案照常返回
+            logger.error(
+                "event=teaching_persist_failed",
+                conversation_id=conversation_id,
+                student_id=student_id,
+                answered=result.answered,
+                source_count=len(result.sources),
+                error_type=type(exc).__name__,
+            )
 
 
 def _parse_citations(value: object, max_index: int) -> list[int]:
