@@ -36,6 +36,9 @@ modules =
     contexts.teaching_assistant
     contexts.learning_analytics
     contexts.self_practice
+ignore_imports =
+    contexts.sales_assistant.tests.test_chat_api -> api.main
+    contexts.sales_assistant.tests.test_sales_fixtures -> api.main
 
 [importlinter:contract:producers-one-way]
 name = producers-one-way

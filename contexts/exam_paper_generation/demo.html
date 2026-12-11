@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>练习闭环验收</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.6 system-ui, sans-serif; color: #17263a; background: #f0f5fa; }
+  main { width: min(860px, 94vw); margin: 3rem auto; }
+  section, article { background: white; padding: 1.2rem; border: 1px solid #d8e3ee; border-radius: .6rem; }
+  section, article { margin-block: 1rem; }
+  h1, h2, h3 { line-height: 1.25; }
+  h3 { font-size: 1.03rem; }
+  button, select, input, textarea { font: inherit; }
+  button, select { padding: .45rem .8rem; border-radius: .35rem; }
+  button { color: white; background: #185b82; border: 1px solid #185b82; cursor: pointer; }
+  button:disabled { opacity: .55; cursor: wait; }
+  textarea, input[type=text] { display: block; width: 100%; margin-block: .5rem; }
+  textarea { min-height: 6rem; }
+  article label { display: block; margin-block: .25rem; }
+  pre { overflow: auto; padding: .8rem; background: #eef3f7; }
+  #score { font-size: 1.5rem; font-weight: 700; }
+</style>
+</head>
+<body>
+<main>
+  <h1>练习闭环验收</h1>
+  <p id="mode-help">离线演示使用固定题面和示例评语。</p>
+  <section>
+    <label>模式
+      <select id="mode"><option value="practice">自主练习</option><option value="exam">课程考试</option></select>
+    </label>
+    <label>出题模型
+      <select id="provider">
+        <option value="fake">离线演示</option>
+        <option value="deepseek">真实 DeepSeek</option>
+      </select>
+    </label>
+    <label id="code-option"><input id="code" type="checkbox" checked> 包含 15 行代码素材</label>
+    <button id="start">生成题目</button>
+    <p id="status" role="status" aria-live="polite"></p>
+  </section>
+  <form id="paper">
+    <div id="questions"></div>
+    <button id="submit" hidden>提交作答</button>
+  </form>
+  <section id="result" hidden>
+    <h2>批改结果</h2>
+    <p id="score"></p>
+    <ol id="grades"></ol>
+  </section>
+</main>
+<script>
+  const get = id => document.getElementById(id);
+  let paper = [];
+  const labels = {multi_choice: "不定项选择", short_answer: "论述", scenario: "场景分析", code_fill: "代码填空"};
+
+  get("provider").onchange = () => {
+    const live = get("provider").value === "deepseek";
+    get("code-option").hidden = live;
+    get("mode-help").textContent = live
+      ? "使用本地 sourcedata.txt 的课程文本。生成和主观题批改会调用 DeepSeek，整卷可能需要一分钟以上。"
+      : "离线演示使用固定题面和示例评语。";
+  };
+
+  function element(tag, text) {
+    const node = document.createElement(tag);
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  async function post(path, body) {
+    const response = await fetch(path, {
+      method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "请求失败");
+    return data;
+  }
+
+  function renderQuestion(question, index) {
+    const card = element("article");
+    card.append(element("h3", `${index + 1}. ${labels[question.question_type]} · ${question.stem}`));
+    if (question.scenario) card.append(element("p", question.scenario));
+    if (question.code) card.append(element("pre", question.code));
+    if (question.question_type === "multi_choice") {
+      for (const [i, option] of question.options.entries()) {
+        const input = element("input");
+        input.type = "checkbox";
+        input.value = i;
+        const label = element("label");
+        label.append(input, ` ${option.label}. ${option.text}`);
+        card.append(label);
+      }
+    } else if (question.question_type === "code_fill") {
+      for (let i = 0; i < question.blank_count; i++) {
+        const input = element("input");
+        input.type = "text";
+        input.setAttribute("aria-label", `第 ${index + 1} 题第 ${i + 1} 空`);
+        card.append(input);
+      }
+    } else {
+      const input = element("textarea");
+      input.setAttribute("aria-label", `第 ${index + 1} 题作答`);
+      card.append(input);
+    }
+    return card;
+  }
+
+  get("start").onclick = async () => {
+    get("start").disabled = true;
+    get("submit").hidden = true;
+    get("result").hidden = true;
+    get("questions").replaceChildren();
+    get("status").textContent = "正在生成题目…";
+    try {
+      const data = await post("/demo/start", {
+        mode: get("mode").value, provider: get("provider").value, with_code: get("code").checked
+      });
+      paper = data.questions;
+      get("questions").replaceChildren(...paper.map(renderQuestion));
+      get("submit").hidden = paper.length === 0;
+      get("status").textContent = `${data.provider === "deepseek" ? "真实模型" : "离线演示"} · 实际生成 ${paper.length} 题`;
+    } catch (error) {
+      get("status").textContent = error.message;
+    } finally {
+      get("start").disabled = false;
+    }
+  };
+
+  get("paper").onsubmit = async event => {
+    event.preventDefault();
+    get("submit").disabled = true;
+    get("start").disabled = true;
+    try {
+      const answers = paper.map((question, index) => {
+        const card = get("questions").children[index];
+        let answer;
+        if (question.question_type === "multi_choice") {
+          answer = [...card.querySelectorAll("input:checked")].map(input => Number(input.value));
+        } else if (question.question_type === "code_fill") {
+          answer = [...card.querySelectorAll("input")].map(input => input.value);
+          if (answer.every(value => !value.trim())) answer = [];
+        } else {
+          answer = card.querySelector("textarea").value;
+        }
+        return {question_id: question.question_id, answer};
+      });
+      const result = await post("/demo/submit", {answers});
+      get("score").textContent = `${result.score} / 100`;
+      get("grades").replaceChildren(...result.grades.map(grade => element(
+        "li", `${grade.score} 分 · ${grade.feedback} · 参考：${grade.reference}`
+      )));
+      get("result").hidden = false;
+      get("result").scrollIntoView();
+    } catch (error) {
+      get("status").textContent = error.message;
+    } finally {
+      get("submit").disabled = false;
+      get("start").disabled = false;
+    }
+  };
+</script>
+</body>
+</html>
