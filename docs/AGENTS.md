@@ -66,8 +66,8 @@ AGENTS.md
 | 前端 `src/api/{sales,teaching,practice,analytics}.ts` | 各域接口封装 | 对应领域 owner |
 | 前端 `src/components/{ChatWindow,QuestionRenderer,ResultPanel}.vue` | 公共组件（props 契约由组长冻结） | 组长 |
 | 前端 `src/views/practice*`、`src/views/exam*` | 自主练习页、章节考试页 | 组员 1 |
-| 前端 `src/views/`（对话页 `/` 的营销标签） | 营销窗口 | 组员 2 |
-| 前端 `src/views/`（对话页 `/` 的答疑标签） | 答疑窗口 | 组员 3 |
+| 前端 `src/views/`（对话页 `/chat` 的营销标签） | 营销窗口 | 组员 2 |
+| 前端 `src/views/`（对话页 `/chat` 的答疑标签） | 答疑窗口 | 组员 3 |
 | 前端 `src/views/analytics*` | 学情看板页 | 组员 4 |
 | 前端 `src/stores/{sales,teaching,practice,analytics}.ts` | 各域 store | 对应领域 owner |
 | 前端 `src/stores/useSession.ts` | 跨域共享状态（如 studentId） | 组长 |
