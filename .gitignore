@@ -93,3 +93,6 @@ data/chunks.jsonl
 
 # ===== 工具缓存 =====
 .import_linter_cache/
+
+# 独立营销助手的私有 MySQL 数据和运行日志
+.sales-local/

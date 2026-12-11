@@ -25,7 +25,7 @@ def _entry(source: str, title: str) -> str | None:
 
 
 class _LocalFaqLookup:
-    """共享索引尚未生成时，支持游客直接点选 FAQ 标题。其余问题仍由共享检索器打分。"""
+    """共享索引尚未生成时，支持游客直接点选 FAQ 标题。其余问题由共享检索器打分。"""
 
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -53,7 +53,7 @@ class FaqAnswers:
 
     @classmethod
     def local(cls, llm: LLMPort, *, threshold: float | None = None) -> "FaqAnswers":
-        retrieval = LocalRetrievalImpl() if Path(get_settings().chunks_file).is_file() else _LocalFaqLookup(_FAQ_PATH)
+        retrieval = _LocalFaqLookup(_FAQ_PATH)
         return cls(llm, retrieval, threshold=threshold)
 
     def __call__(self, turn: SupportTurn, state: DirectionState) -> str:

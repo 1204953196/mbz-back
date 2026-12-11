@@ -13,56 +13,41 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError, OperationalError
 
+from contexts.sales_assistant.infrastructure.customer_questions import CustomerLanguage, load_questions
+from contexts.sales_assistant.infrastructure.lead_capture import contact_values
 from shared.infrastructure.llm.fake import FakeLLMAdapter
 from shared.infrastructure.llm.port import LLMResult
 
-DEMO_INTENTS = {
-    "我想了解 Go 后端": "course_intro",
-    "报名流程是怎样的？缴费后怎么安排？": "enrollment_faq",
-    "可以开发票吗？": "enrollment_faq",
-    "课程适合零基础吗？": "study_faq",
-    "想预约境外线下统考考位，具体怎么安排？": "enrollment_faq",
-}
-DEMO_PHONE = "12345678901"
-DEMO_WECHAT = "demo_contact_01"
-
 
 class DemoLLM(FakeLLMAdapter):
-    """只为文档中的演示输入提供可复现的模型结果。"""
+    """离线模式仅使用已查询的课程、经核验的 FAQ 和用户本轮填写的联系信息。"""
 
     def chat(
         self, messages: list[dict], *, temperature: float = 0.7,
         max_tokens: int | None = None, response_format: str | None = None,
     ) -> LLMResult:
         task, text = (item["content"] for item in messages)
-        result: dict[str, str | None] = {}
-        if task.startswith("识别本轮售前意图"):
-            message = json.loads(text)["message"]
-            intent = DEMO_INTENTS.get(message, "direction_guide")
-            if message.startswith("我同意老师联系我，"):
-                intent = "lead_capture"
-            result = {"intent": intent}
-        elif task.startswith("从本轮真实课程"):
-            result = {"reply": json.loads(text)[0]}
+        result = {}
+        if task.startswith("从本轮真实课程"):
+            result["reply"] = "".join(json.loads(text)[:2])
         elif task.startswith("从给定 FAQ"):
-            result = {"reply": text.partition("\n")[2]}
+            result["reply"] = text.partition("\n")[2]
         elif task.startswith("只抽取本轮用户"):
+            phones, wechats = contact_values(text)
+            direction = re.search(r"想学([^，。；]+)", text)
             result = {
-                "phone": DEMO_PHONE if f"手机号：{DEMO_PHONE}" in text else None,
-                "wechat": DEMO_WECHAT if f"微信号：{DEMO_WECHAT}" in text else None,
-                "intentSubject": "Go 后端" if "Go 后端" in text else None,
-                "intentPosition": None,
-                "remark": None,
+                "phone": next(iter(phones), None), "wechat": next(iter(wechats), None),
+                "intentSubject": direction[1] if direction else None, "intentPosition": None, "remark": None,
             }
-
-        self.set_responses([json.dumps(result, ensure_ascii=False)])
-        return super().chat(
-            messages, temperature=temperature, max_tokens=max_tokens, response_format=response_format,
-        )
+        return LLMResult(content=json.dumps(result, ensure_ascii=False), model="local-sales")
 
 
-def _demo_model() -> FakeLLMAdapter:
+def _demo_model() -> DemoLLM:
     return DemoLLM()
+
+
+def offline_language() -> CustomerLanguage:
+    return CustomerLanguage(_demo_model(), load_questions())
 
 
 def configure_demo(*, create_missing: bool = False) -> None:
@@ -128,6 +113,7 @@ def serve() -> None:
     from alembic import command
     from api.dependencies import get_llm
     from api.main import app
+    from contexts.sales_assistant.interface.dependencies import get_language
     from scripts.seed_data import seed
     from shared.infrastructure.db.session import get_session_factory
 
@@ -135,6 +121,7 @@ def serve() -> None:
     with get_session_factory()() as session:
         counts = seed(session)
     app.dependency_overrides[get_llm] = _demo_model
+    app.dependency_overrides[get_language] = offline_language
     print(f"MySQL: mbz_sales_demo | 种子课程: {counts['courses']} | 模型: 离线演示桩", flush=True)
     uvicorn.run(app, host="127.0.0.1", port=8000)
 

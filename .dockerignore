@@ -27,3 +27,4 @@ data/chunks.jsonl
 tests/
 contexts/*/tests/
 docs/
+.sales-local/

@@ -1,4 +1,5 @@
-export const CHAT_URL = 'http://127.0.0.1:8000/api/v1/sales/chat';
+export const CHAT_URL = globalThis.location?.pathname.startsWith('/assistant/')
+  ? '/api/v1/sales/chat' : 'http://127.0.0.1:8000/api/v1/sales/chat';
 
 export function createConversation() {
   return {

@@ -29,14 +29,19 @@ def get_courses(session: Annotated[Session, Depends(get_session)]) -> CourseApiP
     return _local_courses(session.get_bind().engine)
 
 
+def get_language(llm: Annotated[LLMPort, Depends(get_llm)]) -> SalesLanguage:
+    return SalesLanguage(llm)
+
+
 def get_sales_chat(
     session: Annotated[Session, Depends(get_session)],
     llm: Annotated[LLMPort, Depends(get_llm)],
     memory: Annotated[MemoryPort, Depends(get_memory)],
     courses: Annotated[CourseApiPort, Depends(get_courses)],
+    language: Annotated[SalesLanguage, Depends(get_language)],
 ) -> SalesChat:
     return SalesChat(
-        SalesLanguage(llm), courses, memory, faq=FaqAnswers.local(llm).resolve,
+        language, courses, memory, faq=FaqAnswers.local(llm).resolve,
         capture=LeadCapture(llm, LeadRepository(session.get_bind().engine), LocalVipReport()),
         save_turn=ConversationRepository(session).save_turn,
     )

@@ -38,6 +38,10 @@ _WECHAT = re.compile(
 )
 
 
+def contact_values(message: str) -> tuple[set[str], set[str]]:
+    return {phone_digits(value) for value in _PHONE.findall(message)}, set(_WECHAT.findall(message))
+
+
 def _unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
     result: dict[str, object] = {}
     for key, value in pairs:
@@ -77,8 +81,7 @@ class LeadCapture:
         message = turn.message
         if _UNCONFIRMED.search(message) or not _CONFIRM.search(message):
             return _ASK_CONSENT, None
-        phones = {phone_digits(value) for value in _PHONE.findall(message)}
-        wechats = set(_WECHAT.findall(message))
+        phones, wechats = contact_values(message)
         if not (phones or wechats) or len(phones) > 1 or len(wechats) > 1:
             return _ASK_CONTACT, None
         saved = self.repository.find_receipt(turn.conversation_id, phones, wechats)

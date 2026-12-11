@@ -7,9 +7,10 @@ const intentNames = {
   study_faq: '学习咨询',
   lead_capture: '访客留资',
 };
+const standalone = location.pathname.startsWith('/assistant/');
 const sample = new URLSearchParams(location.search).get('sample');
 const sampleNames = { loading: '加载中', empty: '课程为空', error: '接口错误' };
-const activeSample = Object.hasOwn(sampleNames, sample) ? sample : null;
+const activeSample = !standalone && Object.hasOwn(sampleNames, sample) ? sample : null;
 
 // 下拉选项来自本地种子，咨询后也接受接口返回的分类。
 const catalog = new Map([
@@ -50,7 +51,7 @@ function courseCard(course) {
   const placeholder = element('span', maskPhones(course.courseName));
   cover.append(placeholder);
 
-  if (/^https?:\/\//i.test(course.coverUrl ?? '')) {
+  if (course.coverUrl && !course.coverUrl.startsWith('https://example.com/') && /^https?:\/\//i.test(course.coverUrl ?? '')) {
     const image = element('img');
     image.alt = `${maskPhones(course.courseName)}封面`;
     image.referrerPolicy = 'no-referrer';
@@ -84,7 +85,7 @@ function renderMessage(message) {
   if (message.role === 'assistant') {
     const { data } = message;
     rememberDirection(data);
-    row.append(element('span', intentNames[data.intent] ?? data.intent, 'intent'));
+    if (!standalone) row.append(element('span', intentNames[data.intent] ?? data.intent, 'intent'));
     const source = data.reply.match(/(?:^|\n)(来源：FAQ《[^》]+》)\s*$/u);
     row.append(element('p', source ? data.reply.slice(0, source.index) : data.reply, 'reply'));
     if (source) row.append(element('p', source[1], 'faq-source'));
@@ -104,7 +105,7 @@ function renderMessage(message) {
   } else {
     row.append(element('p', message.text, 'reply'));
   }
-  if (message.traceId) row.append(element('small', `traceId ${message.traceId}`));
+  if (message.traceId && !standalone) row.append(element('small', `traceId ${message.traceId}`));
   return row;
 }
 
@@ -147,6 +148,10 @@ async function submit(message) {
   await turn;
   if (conversation === owner && !away) render();
 }
+
+byId('suggestions').addEventListener('click', (event) => {
+  if (event.target.tagName === 'BUTTON' && !conversation.pending) void submit(event.target.textContent);
+});
 
 switchButton.addEventListener('click', () => {
   away = !away;
