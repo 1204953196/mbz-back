@@ -19,6 +19,8 @@ class AnswerFact:
     answered_at: datetime
     chapter_id: str | None = None
     chapter_title: str | None = None
+    question_text: str | None = None
+    session_type: str = "practice"
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +45,20 @@ class LearningProfile:
     overall_accuracy: float | None
     subjective_avg_score: float | None
     last_active_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class AnalyticsSample:
+    """画板上方使用的答题样本概况。"""
+
+    total_answers: int = 0
+    correct_answers: int = 0
+    practice_answers: int = 0
+    practice_correct: int = 0
+    practice_accuracy: float | None = None
+    exam_answers: int = 0
+    exam_correct: int = 0
+    exam_accuracy: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,9 +90,11 @@ class WeakPoint:
     accuracy: float
     reason: str
     answer_count: int = 0
+    correct_count: int = 0
     type_stats: tuple[TypeStat, ...] = field(default_factory=tuple)
     recent_accuracy: float | None = None
     recent_count: int = 0
+    topics: tuple[str, ...] = field(default_factory=tuple)
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,5 +102,6 @@ class StudentAnalyticsReport:
     """学情看板的三块领域结果。"""
 
     profile: LearningProfile
+    sample: AnalyticsSample = field(default_factory=AnalyticsSample)
     trend: tuple[MasteryTrendPoint, ...] = field(default_factory=tuple)
     weak_points: tuple[WeakPoint, ...] = field(default_factory=tuple)

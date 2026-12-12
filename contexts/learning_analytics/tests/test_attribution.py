@@ -16,6 +16,7 @@ def point(chapter_id: str = "cha-a") -> WeakPoint:
         accuracy=0.4,
         reason="章节「Go 基础」正确率 40%，建议回看对应视频并加强练习",
         answer_count=5,
+        topics=("变量作用域", "函数返回值"),
     )
 
 
@@ -101,6 +102,20 @@ def test_matching_percentage_is_allowed() -> None:
     result = LLMAttribution(llm).attribute([point()])
 
     assert result == {"cha-a": "当前正确率 40%，多选题建议复习变量作用域。"}
+
+
+def test_prompt_contains_course_specific_topics() -> None:
+    """LLM 提示词必须包含错题主题，才能生成课程相关内容。"""
+    llm = FakeLLMAdapter(
+        ['{"items":[{"chapterId":"cha-a","reason":"多选题先复习变量作用域，再完成两道同类题。"}]}']
+    )
+
+    LLMAttribution(llm).attribute([point()])
+
+    assert llm.last_messages is not None
+    prompt = llm.last_messages[-1]["content"]
+    assert "变量作用域" in prompt
+    assert "函数返回值" in prompt
 
 
 def test_no_points_skips_llm() -> None:

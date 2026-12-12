@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contexts.learning_analytics.infrastructure.attribution import LLMAttribution
 from contexts.learning_analytics.infrastructure.cache import ReasonCache
+from contexts.learning_analytics.infrastructure.event_source import EventSource
 from contexts.learning_analytics.infrastructure.repository import AnalyticsRepo
 
-__all__ = ["AnalyticsRepo", "LLMAttribution", "ReasonCache"]
+__all__ = ["AnalyticsRepo", "EventSource", "LLMAttribution", "ReasonCache"]
