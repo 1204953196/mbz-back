@@ -197,6 +197,8 @@ class KnowledgeSearchPort(Protocol):
 
     def active_index_status(self, kb_type: str) -> dict[str, Any]: ...
 
+    def version_index_status(self, kb_type: str, version_no: int) -> dict[str, Any]: ...
+
 
 @runtime_checkable
 class BackgroundRunnerPort(Protocol):

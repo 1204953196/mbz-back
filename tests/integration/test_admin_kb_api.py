@@ -10,6 +10,8 @@
 
 from __future__ import annotations
 
+import json
+
 from fastapi.testclient import TestClient
 
 from api.main import app
@@ -207,7 +209,7 @@ def test_task_progress_is_scoped_to_the_library_permission():
                 session.commit()
 
 
-def test_activate_index_requires_the_library_permission():
+def test_activate_index_requires_the_library_permission(tmp_path):
     """持有 kb.sales 的人不能回滚助教库的索引版本。
 
     回归背景：激活接口曾用 ANY-of 权限（kb.sales 或 kb.teaching 任一即可），
@@ -223,6 +225,14 @@ def test_activate_index_requires_the_library_permission():
     _make_admin(sales_admin, "kb_act_sales", ["kb.sales"])
     _make_admin(teaching_admin, "kb_act_teaching", ["kb.teaching"])
     factory = get_session_factory()
+    # 索引数据必须在位：切换前会校验目标版本的物理索引还在不在，
+    # 没有数据的历史版本会被拒绝（见下一个用例）。
+    index_dir = tmp_path / "900"
+    index_dir.mkdir(parents=True, exist_ok=True)
+    (index_dir / "manifest.json").write_text(
+        json.dumps({"model": "fake-embedder", "dim": 8, "chunkCount": 1}),
+        encoding="utf-8",
+    )
     try:
         with factory() as session:
             session.add(
@@ -230,7 +240,7 @@ def test_activate_index_requires_the_library_permission():
                     id=version_id,
                     kb_type="teaching",
                     version_no=900,
-                    index_dir="data/kb/teaching/index/900",
+                    index_dir=str(index_dir),
                     model_name="fake-embedder",
                     dim=8,
                     chunk_count=0,
@@ -253,6 +263,62 @@ def test_activate_index_requires_the_library_permission():
         )
         assert allowed.status_code == 200, allowed.text
         assert allowed.json()["data"]["isActive"] is True
+    finally:
+        with factory() as session:
+            session.query(KbIndexVersion).filter(KbIndexVersion.id == version_id).delete()
+            session.commit()
+
+
+def test_activate_index_rejects_version_without_index_data(tmp_path):
+    """索引数据已经不在的历史版本：422 拒绝切换，生效版本保持不变。
+
+    底座切到向量库之后，老版本是本地 .npy 建的，向量库里没有对应集合；
+    这种版本切过去只会让检索变成空结果，用户看到的却是「切换成功」。
+    """
+    from shared.common.util.id_util import new_admin_id, new_kb_index_version_id
+    from shared.infrastructure.db.models.kb import KbIndexVersion
+    from shared.infrastructure.db.session import get_session_factory
+
+    teaching_admin = new_admin_id()
+    version_id = new_kb_index_version_id()
+    _make_admin(teaching_admin, "kb_act_missing", ["kb.teaching"])
+    factory = get_session_factory()
+    token = _login("kb_act_missing")
+    try:
+        with factory() as session:
+            session.add(
+                KbIndexVersion(
+                    id=version_id,
+                    kb_type="teaching",
+                    version_no=901,
+                    index_dir=str(tmp_path / "901"),
+                    model_name="fake-embedder",
+                    dim=8,
+                    chunk_count=0,
+                    doc_count=0,
+                    build_seconds=0.0,
+                    is_active=False,
+                )
+            )
+            session.commit()
+
+        before = client.get(
+            "/api/v1/admin/kb/indexes?kbType=teaching",
+            headers={"X-Admin-Token": token},
+        ).json()["data"]["activeVersionNo"]
+
+        rejected = client.post(
+            f"/api/v1/admin/kb/indexes/{version_id}/activate",
+            headers={"X-Admin-Token": token},
+        )
+        assert rejected.status_code == 422, rejected.text
+        assert "索引数据不可用" in rejected.json()["message"]
+
+        after = client.get(
+            "/api/v1/admin/kb/indexes?kbType=teaching",
+            headers={"X-Admin-Token": token},
+        ).json()["data"]["activeVersionNo"]
+        assert after == before
     finally:
         with factory() as session:
             session.query(KbIndexVersion).filter(KbIndexVersion.id == version_id).delete()

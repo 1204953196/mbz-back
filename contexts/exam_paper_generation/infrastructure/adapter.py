@@ -145,7 +145,10 @@ class QuestionGenerationAdapter:
                     break
                 # 补题前冻结已接受的题干，避免并发任务读取正在变动的状态。
                 exclusions = tuple(question.stem for question in accepted.values())
-                futures = [executor.submit(self._ask_batch, batch, exclusions, require_review) for batch in pending]
+                futures = [
+                    executor.submit(self._ask_batch, batch, exclusions, require_review)
+                    for batch in pending
+                ]
                 missing = []
                 for batch, future in zip(pending, futures, strict=True):
                     slots = iter(batch.slots)

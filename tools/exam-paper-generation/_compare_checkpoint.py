@@ -63,7 +63,11 @@ def run_mysql(factory, interrupt):
                 raise Interrupted
         except Interrupted:
             with factory.begin() as db:
-                db.execute(update(tasks).where(tasks.c.id == identifier).values(lease_until=datetime(2000, 1, 1)))
+                db.execute(
+                    update(tasks)
+                    .where(tasks.c.id == identifier)
+                    .values(lease_until=datetime(2000, 1, 1))
+                )
             task = queue.claim()
             assert task["id"] == identifier
             checkpoint = CheckpointModel(model, queue, task)
@@ -118,8 +122,15 @@ factory = get_session_factory(url)
 with TemporaryDirectory() as directory:
     path = Path(directory) / "graph.db"
     for interrupt in (False, True):
-        for name, run in (("python_mysql", lambda: run_mysql(factory, interrupt)),
-                          ("langgraph_sqlite", lambda: run_graph(path, interrupt))):
+        for name, run in (
+            ("python_mysql", lambda interrupt=interrupt: run_mysql(factory, interrupt)),
+            ("langgraph_sqlite", lambda interrupt=interrupt: run_graph(path, interrupt)),
+        ):
             calls, paper, milliseconds = run()
             assert paper == "q1,q3" and calls == ["generate", "review", "repair"]
-            print(json.dumps(dict(engine=name, interrupted=interrupt, calls=calls, ms=milliseconds)), flush=True)
+            print(
+                json.dumps(
+                    dict(engine=name, interrupted=interrupt, calls=calls, ms=milliseconds)
+                ),
+                flush=True,
+            )

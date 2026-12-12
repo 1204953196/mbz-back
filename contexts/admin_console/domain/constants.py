@@ -122,6 +122,17 @@ ACTION_INDEX_REBUILD = "index.rebuild"
 ACTION_INDEX_ACTIVATE = "index.activate"
 ACTION_SETTING_UPDATE = "setting.update"
 
+# --- 索引不可用原因 -> 给用户看的中文提示 ---
+#: 回滚到历史版本时索引数据已经不在，提示里要给出可执行的下一步。
+INDEX_UNAVAILABLE_REASON_TEXT: dict[str, str] = {
+    "version_not_found": "版本记录不存在",
+    "index_missing": "索引数据已丢失",
+    "index_empty": "索引里没有数据",
+    "index_unreadable": "索引文件已损坏",
+    "milvus_unavailable": "向量库暂时不可用",
+    "status_check_failed": "无法确认索引状态",
+}
+
 # --- 数值口径 ---
 #: 检索阈值 / topK 的默认值不在这里定义：它们是**每库**口径，
 #: 唯一来源在 shared/infrastructure/retrieval/kb_settings.py
