@@ -56,17 +56,23 @@ Get-Service MySQL80
 Start-Service MySQL80      # 未启动时执行
 #    首次部署还需开一次触发器开关（测试套件建触发器用，见部署手册 §3.1）：
 #    mysql --host=127.0.0.1 --port=3306 --user=root --password=root -e "SET GLOBAL log_bin_trust_function_creators = 1;"
+#    （这里的 root 口令按你本机 MySQL 实际设置填，不是固定 root）
 
-# 4) 建库 + 迁移（13 张表）
+# 4) 建库 + 建应用账号（**新机器必做**：MySQL 不会自动建库，
+#    少了这步 alembic 会报 Unknown database 'mbz'）
+mysql -uroot -p -e "CREATE DATABASE mbz DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci; CREATE USER IF NOT EXISTS 'mbz'@'%' IDENTIFIED BY 'mbzpass'; GRANT ALL PRIVILEGES ON mbz.* TO 'mbz'@'%'; FLUSH PRIVILEGES;"
+#    口令与 .env 的 MYSQL_USER / MYSQL_PASSWORD 保持一致（默认 mbz / mbzpass）
+
+# 5) 迁移（21 张业务表：13 业务表 + 6 后台表 + 2 练习任务表）
 .venv\Scripts\python.exe -m alembic upgrade head
 
-# 5) 种子数据（本地离线可跑通全链路）
+# 6) 种子数据（本地离线可跑通全链路）
 .venv\Scripts\python.exe -m scripts.seed_data
 
-# 6) 起服务
+# 7) 起服务
 .venv\Scripts\python.exe -m uvicorn api.main:app --reload
 
-# 7) 自检
+# 8) 自检
 Invoke-RestMethod http://127.0.0.1:8000/api/v1/health
 .venv\Scripts\python.exe -m pytest -q
 .venv\Scripts\lint-imports.exe
