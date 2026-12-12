@@ -95,11 +95,17 @@ def get_sales_llm() -> LLMPort:
     return get_llm(thinking=False)
 
 
+def get_sales_kb() -> KbAnswers:
+    threshold, top_k = kb_retrieval_settings("sales")
+    return KbAnswers(get_kb_retrieval(), threshold=threshold, top_k=top_k)
+
+
 def get_language(
     llm: Annotated[LLMPort, Depends(get_sales_llm)], courses: Annotated[CourseApiPort, Depends(get_courses)],
+    kb: Annotated[KbAnswers, Depends(get_sales_kb)],
 ) -> SalesLanguage:
     return CustomerLanguage(
-        llm, load_questions(), courses=courses, model_routing=get_settings().llm_provider == "deepseek"
+        llm, load_questions(), courses=courses, kb=kb, model_routing=get_settings().llm_provider == "deepseek"
     )
 
 
@@ -110,11 +116,9 @@ def get_sales_chat(
     courses: Annotated[CourseApiPort, Depends(get_courses)],
     language: Annotated[SalesLanguage, Depends(get_language)],
 ) -> SalesChat:
-    threshold, top_k = kb_retrieval_settings("sales")
     faq = FaqAnswers.local()
-    kb = KbAnswers(get_kb_retrieval(), threshold=threshold, top_k=top_k)
     return SalesChat(
-        language, courses, memory, faq=faq_then_kb(faq.resolve, kb.resolve),
+        language, courses, memory, faq=faq.resolve,
         capture=LeadCapture(llm, LeadRepository(session.get_bind().engine), LocalVipReport()),
         save_turn=ConversationRepository(session).save_turn,
     )

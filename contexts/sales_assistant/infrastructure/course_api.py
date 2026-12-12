@@ -1,8 +1,11 @@
 """课程系统适配器。只缓存分类树，课程列表按本轮两个分类 ID 实时查询。"""
 
+import json
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from copy import deepcopy
+from functools import lru_cache
+from pathlib import Path
 from threading import Lock
 from time import monotonic
 from typing import Literal
@@ -21,6 +24,24 @@ from shared.infrastructure.db.session import get_session_factory
 
 _COURSE_ERROR = "课程服务暂时不可用，请稍后重试。"
 _TREE_TTL = 300
+_DATA = Path(__file__).resolve().parents[3] / "data"
+
+
+@lru_cache(maxsize=1)
+def _reviewed_intros() -> dict[tuple[str, str, str], str]:
+    """仅在课程与审核时的快照一致时使用精简版，保留课程系统后续更新。"""
+    catalog = json.loads((_DATA / "sales_courses.json").read_text(encoding="utf-8"))
+    summaries = json.loads((_DATA / "sales_faq" / "course_intros.json").read_text(encoding="utf-8"))
+    return {
+        (row["id"], row["name"], row["intro"]): summaries[row["name"]]
+        for row in catalog if row["name"] in summaries
+    }
+
+
+def _consultation_intro(course_id: str, name: str, intro: str | None) -> str | None:
+    if not intro:
+        return intro
+    return _reviewed_intros().get((course_id, name, intro), intro)
 
 
 class _Payload(BaseModel):
@@ -111,7 +132,7 @@ class LocalCourseApiAdapter(_SubjectCache):
                 return [
                     {"courseId": row.id, "courseName": row.name,
                      "durationMinutes": row.duration_minutes or None,
-                     "coverUrl": row.cover_url, "intro": row.intro}
+                     "coverUrl": row.cover_url, "intro": _consultation_intro(row.id, row.name, row.intro)}
                     for row in session.scalars(query.order_by(Course.id))
                 ]
         except SQLAlchemyError as error:
@@ -141,7 +162,10 @@ class HttpCourseApiAdapter(_SubjectCache):
 
     def get_front_course_list(self, subject_id: str, sub_subject_id: str) -> list[dict]:
         params = {"subjectId": subject_id, "subSubjectId": sub_subject_id}
-        return self._get("getFrontCourseList", _COURSES, params)
+        courses = self._get("getFrontCourseList", _COURSES, params)
+        for course in courses:
+            course["intro"] = _consultation_intro(course["courseId"], course["courseName"], course["intro"])
+        return courses
 
 
 @contextmanager

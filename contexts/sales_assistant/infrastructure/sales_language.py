@@ -11,7 +11,9 @@ from shared.infrastructure.llm.port import LLMPort, request_json
 
 def undecided_direction(message: str) -> bool:
     return bool(re.search(
-        r"没想好|拿不定|还是不确定|(?:不知道|不确定|不清楚)(?:该|要|应该)?(?:学|选|选学)(?:哪个|什么|哪种)?",
+        r"没想好|拿不定|还是不确定|(?:不知道|不确定|不清楚)(?:该|要|应该)?(?:学|选|选学)(?:哪个|什么|哪种)?"
+        r"|(?:没|未)(?:有)?(?:决定|确定)(?:要|该)?(?:学|选|做|方向|岗位)"
+        r"|(?:不要|别|不用)(?:帮我|替我|给我)(?:选|定)(?:具体|目标)?(?:岗位|方向)",
         message,
     ))
 
@@ -55,6 +57,7 @@ class SalesLanguage:
         sentences = [build_recommendation_reply([course]) for course in courses]
         prompt = (
             "从本轮真实课程的候选介绍中选一至两条，可调整顺序，逐字拼成回复。"
+            "使用简明、专业的咨询用语，直接说明课程内容，不添加来源、引述或宣传语。"
             "只介绍课程名与核心内容，不报价格或课时、不假设学习路径、不承诺就业。"
             '只输出 JSON，格式为 {"reply":"候选介绍"}。'
         )

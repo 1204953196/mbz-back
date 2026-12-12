@@ -19,8 +19,8 @@ from shared.common.exception.base import LLMUnavailableException
 from shared.infrastructure.llm.port import LLMPort
 
 _KEYS = {"phone", "wechat", "intentSubject", "intentPosition", "remark"}
-_ASK_CONSENT = "如果希望老师跟进，请明确同意联系，并提供你本人的电话或微信。"
-_ASK_CONTACT = "还无法确认你的联系方式，请重新填写你本人的电话或微信并确认留资。"
+_ASK_CONSENT = "如需课程老师联系您，请提供本人的电话或微信，并明确同意工作人员通过该方式联系您。"
+_ASK_CONTACT = "暂时无法确认联系方式。请重新填写您本人的电话或微信，并确认同意联系。"
 _UNCONFIRMED = re.compile(
     r"如果|假如|假设|举例|示例|比如|能否|是否|[“「『\"]|(?:吗|么)[？?]"
     r"|不是(?:我(?:本人)?的|本人(?:的|使用))|(?:朋友|同学|同事|家人|别人|他|她)的"
@@ -71,10 +71,10 @@ class LeadCapture:
             if not saved:
                 fields = LeadFields(wechat=wechat_only)
                 saved = self.repository.capture(turn.conversation_id, turn.user_id, fields, self.vip)
-            acknowledgement = "已记下你的微信，工作人员可以通过微信跟你联系。"
+            acknowledgement = "已按您的要求仅登记微信，供工作人员通过微信与您联系。"
             return acknowledgement, saved.lead_id
         if declines_contact(message):
-            return "好的，这次咨询不会登记你的联系方式。你可以继续在这里了解课程。", None
+            return "本次咨询不会登记您的联系方式。您仍可继续咨询课程。", None
         if _UNCONFIRMED.search(message) or not has_capture_request(message):
             return _ASK_CONSENT, None
         phones, wechats = contact_values(message)
@@ -106,4 +106,4 @@ class LeadCapture:
     def _reply(receipt: LeadReceipt) -> tuple[str, str]:
         contact = f"（{receipt.masked_phone}）" if receipt.masked_phone else ""
         status = "VIP 报到已登记。" if receipt.vip_reported else "VIP 报到暂未完成。"
-        return f"已保存你的联系方式{contact}。{status}", receipt.lead_id
+        return f"已登记您的联系方式{contact}。{status}", receipt.lead_id

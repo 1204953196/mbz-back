@@ -11,6 +11,12 @@ from tests.conftest import engine as mysql_test_engine  # noqa: F401 (pytest fix
 from tests.conftest import team_app_factory as team_app_factory
 
 
+@pytest.fixture(autouse=True)
+def offline_faq_vectors(monkeypatch):
+    """测试不依赖本机模型权重，检索排序用例另行注入可重复的向量。"""
+    monkeypatch.setattr("contexts.sales_assistant.infrastructure.hybrid_search._index", lambda model: None)
+
+
 @pytest.fixture(params=["standalone", "team"])
 def app_factory(request, team_app_factory):
     return standalone_app if request.param == "standalone" else team_app_factory

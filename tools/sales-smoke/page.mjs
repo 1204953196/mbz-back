@@ -83,9 +83,7 @@ function renderMessage(message) {
     const { data } = message;
     rememberDirection(data);
     if (!standalone) row.append(element('span', intentNames[data.intent] ?? data.intent, 'intent'));
-    const source = data.reply.match(/(?:^|\n)(来源：FAQ《[^》]+》)\s*$/u);
-    row.append(element('p', source ? data.reply.slice(0, source.index) : data.reply, 'reply'));
-    if (source) row.append(element('p', source[1], 'faq-source'));
+    row.append(element('p', data.reply, 'reply'));
 
     if (data.courses.length) {
       const courses = element('div', '', 'courses');
@@ -95,7 +93,7 @@ function renderMessage(message) {
       row.append(element('p', '暂无课程卡片。', 'muted'));
     }
     if (data.leadCaptured && data.leadId) {
-      const receipt = element('p', '留资成功 · 线索 ID ', 'receipt');
+      const receipt = element('p', '联系方式已登记 · 登记编号 ', 'receipt');
       receipt.append(element('code', data.leadId));
       row.append(receipt);
     }

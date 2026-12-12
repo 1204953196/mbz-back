@@ -11,7 +11,7 @@
       "code": 0,
       "message": "ok",
       "data": {
-        "reply": "你已经选了后端开发。想了解 Go 后端，还是先看看其他后端方向？",
+        "reply": "您已选择后端开发。您想了解 Go 后端还是其他方向？",
         "intent": "direction_guide",
         "subject": {"subjectId": "sub_backend", "subjectName": "后端开发"},
         "subSubject": null,
@@ -74,7 +74,7 @@
       "code": 0,
       "message": "ok",
       "data": {
-        "reply": "可以，下单后联系客服登记开票信息。\n来源：FAQ《可以开发票吗？》",
+        "reply": "可以。请在下单后联系客服登记开票信息。",
         "intent": "enrollment_faq",
         "subject": null,
         "subSubject": null,
@@ -98,7 +98,7 @@
       "code": 0,
       "message": "ok",
       "data": {
-        "reply": "已登记你的联系意愿和 Go 后端学习方向，老师可以据此跟进。",
+        "reply": "已登记您的联系方式和 Go 后端学习方向，供课程老师跟进。",
         "intent": "lead_capture",
         "subject": null,
         "subSubject": null,
@@ -123,7 +123,7 @@
       "code": 0,
       "message": "ok",
       "data": {
-        "reply": "这个方向目前没有匹配的课程。如果你愿意，可以留下联系方式，让老师帮你进一步咨询。",
+        "reply": "该方向目前没有匹配的课程。如需进一步咨询，您可以留下联系方式，由课程老师跟进。",
         "intent": "course_intro",
         "subject": {"subjectId": "sub_backend", "subjectName": "后端开发"},
         "subSubject": {"subSubjectId": "sub_go", "subSubjectName": "Go 后端"},

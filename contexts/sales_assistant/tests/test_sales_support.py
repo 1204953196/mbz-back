@@ -26,7 +26,7 @@ FIELDS = dict(phone=PHONE, wechat=None, intentSubject="后端开发", intentPosi
 PHONE_TURN = f"我同意老师联系我，电话 {PHONE}，想了解后端开发。"
 
 
-def test_faq_filters_unverified_hits_and_appends_real_title(tmp_path):
+def test_faq_filters_unverified_hits_and_returns_only_the_answer(tmp_path):
     path = tmp_path / "faq.md"
     path.write_text(
         "## Q: 报名流程\nA: 请先填写报到信息。\n\n## Q: 课程回看\nA: 可以回看。\n",
@@ -43,7 +43,7 @@ def test_faq_filters_unverified_hits_and_appends_real_title(tmp_path):
     ]
     service = FaqAnswers(retrieval, path, threshold=0.5)
     reply = service.answer("报名怎么办？")
-    assert reply == "请先填写报到信息。\n来源：FAQ《报名流程》"
+    assert reply == "请先填写报到信息。"
     retrieval.search.assert_called_once_with("报名怎么办？", top_k=5, collection="sales_faq", threshold=0.5)
     retrieval.search.return_value = retrieval.search.return_value[:3]
     fallback = service.answer("报名怎么办？")
@@ -58,7 +58,8 @@ def test_local_faq_answers_in_frozen_response(title, intent):
     request = SalesChatRequest(conversation_id=CONV, message=title)
     result = support_response(request, DirectionState(intent=intent), faq=faq, capture=Mock())
     data = result.model_dump(by_alias=True)
-    assert data["reply"].endswith("来源：FAQ《" + title + "》")
+    assert data["reply"] == faq.answer(title)
+    assert "来源" not in data["reply"] and title not in data["reply"]
     assert "随意编造" not in data["reply"]
     assert data["intent"] == intent and data["sessionId"] == CONV and data["leadCaptured"] is False
 
@@ -218,17 +219,17 @@ def test_does_not_report_if_database_insert_fails(db):
 def test_faq_addresses_enrollment_employment_and_study(title, fact):
     faq = FaqAnswers.local()
     reply = faq.answer(title)
-    assert fact in reply and reply.endswith(f"来源：FAQ《{title}》")
+    assert fact in reply and "来源" not in reply and title not in reply
 
 
 def test_faq_preserves_class_and_holiday_conditions():
     answer = FaqAnswers.local().answer("老师几点在线？辅导时间是几点到几点？")
-    assert "每周六天。节假日及本人班型的当期排班需另外核对。" in answer
+    assert "每周六天" in answer and "节假日" in answer and "核实您所在班级的当期排班" in answer
 
 
 def test_faq_without_evidence_declines_without_a_source():
     reply = FaqAnswers.local().answer("宿舍床位如何分配？")
-    assert "还确认不了" in reply and "联系方式" in reply and "来源" not in reply
+    assert "请联系工作人员核实" in reply and "联系方式" in reply and "来源" not in reply
 
 
 def test_both_contacts_and_all_intent_fields_saved_and_retry_via_wechat(db, capsys, caplog):

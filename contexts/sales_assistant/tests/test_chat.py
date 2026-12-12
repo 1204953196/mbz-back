@@ -189,8 +189,8 @@ def test_student_faq_routes_with_a_real_source_after_course_selection(rig, case)
     memory.set(KEY, INTENTS["ask_about_selected_course"]["previousState"], 1800)
     result = chat.chat(ChatTurn(CONV, case["message"]))
     assert (result.intent, result.faq_title) == (case["expectedIntent"], case["sourceTitle"])
-    body, source = result.reply.rsplit("\n", 1)
-    assert case["expectedFact"] in body and source == f"来源：FAQ《{case['sourceTitle']}》"
+    assert case["expectedFact"] in result.reply and "来源" not in result.reply
+    save.assert_called_once_with(ChatTurn(CONV, case["message"]), result.reply, case["sourceTitle"])
     assert result.state.sub_subject_id == "sub_go"
     faq.assert_called_once()
     capture.assert_not_called()
@@ -205,7 +205,7 @@ def test_comparing_career_directions_after_recommendation_is_not_a_new_selection
         CONV, "前端和后端是什么？我应该选哪个岗位？",
         subject_id="sub_backend", sub_subject_id="sub_go",
     )
-    faq.return_value = FaqAnswer(f"前端展示商品，后端处理订单。\n来源：FAQ《{turn.message}》", turn.message)
+    faq.return_value = FaqAnswer("前端展示商品，后端处理订单。", turn.message)
     result = chat.chat(turn)
     assert result.intent == "direction_guide" and result.courses == []
     assert "前端开发" in result.reply and "后端开发" in result.reply

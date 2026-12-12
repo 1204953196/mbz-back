@@ -176,7 +176,7 @@ def test_faq_and_lead_use_real_handlers_and_same_conversation(rig):
         assert question.sources is None
         assert answer.sources == [{"sourceType": "faq", "title": "可以开发票吗？"}]
     assert faq.status_code == 200
-    assert faq.json()["data"]["reply"].endswith("来源：FAQ《可以开发票吗？》")
+    assert faq.json()["data"]["reply"] == "可以。请在下单后联系客服登记开票信息。"
     response = client.post(
         PATH, json={"conversationId": FIRST, "message": "我同意老师联系我，微信 fixture_chat。"}
     )
