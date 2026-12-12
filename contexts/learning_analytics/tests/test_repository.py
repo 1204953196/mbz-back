@@ -12,8 +12,6 @@ from contexts.learning_analytics.domain.events import (
     AnswerGraded,
     CourseEnrolled,
     StudentSeen,
-    TutoringAnswered,
-    TutoringAsked,
     VideoAvailable,
     VideoCompleted,
 )
@@ -26,7 +24,6 @@ from shared.infrastructure.db.models.practice_sessions import PracticeSession
 from shared.infrastructure.db.models.student_courses import StudentCourse
 from shared.infrastructure.db.models.student_video_progress import StudentVideoProgress
 from shared.infrastructure.db.models.students import Student
-from shared.infrastructure.db.models.teaching_messages import TeachingMessage
 from shared.infrastructure.db.models.videos import Video
 
 
@@ -145,22 +142,6 @@ def seed(db: Session) -> None:
                 score=Decimal("1"),
                 answered_at=datetime(2026, 12, 10, 12, 10),
             ),
-            TeachingMessage(
-                id="msg_ask",
-                conversation_id="conv_test",
-                user_id="stu_lgs",
-                role="user",
-                message="这一章怎么理解？",
-                created_at=datetime(2026, 12, 10, 13, 0),
-            ),
-            TeachingMessage(
-                id="msg_answer",
-                conversation_id="conv_test",
-                user_id="stu_lgs",
-                role="assistant",
-                message="可以先从概念开始。",
-                created_at=datetime(2026, 12, 10, 13, 1),
-            ),
         ]
     )
     db.flush()
@@ -237,7 +218,7 @@ def test_load_uses_at_most_five_selects(db_session: Session) -> None:
 
 
 def test_source_emits_domain_events_without_context_models(db_session: Session) -> None:
-    """事件源必须把练习、批改和答疑事实转换成学情自己的事件类型。"""
+    """事件源必须把练习、批改和视频事实转换成学情自己的事件类型。"""
     seed(db_session)
 
     events = tuple(EventSource(db_session).subscribe("stu_lgs"))
@@ -249,8 +230,6 @@ def test_source_emits_domain_events_without_context_models(db_session: Session) 
         VideoAvailable,
         VideoCompleted,
         AnswerGraded,
-        TutoringAsked,
-        TutoringAnswered,
     } <= kinds
     answers = [item for item in events if isinstance(item, AnswerGraded)]
     assert [item.question_type for item in answers] == ["multi_choice", "short_answer"]
