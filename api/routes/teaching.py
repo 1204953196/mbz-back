@@ -118,6 +118,7 @@ def _run_ask(
     session: Session,
     llm: LLMPort,
     retrieval: RetrievalPort,
+    settings: Settings,
     threshold: float | None = None,
     top_k: int | None = None,
     fallback_threshold: float | None = FALLBACK_SCORE_THRESHOLD,
@@ -151,6 +152,7 @@ def ask(
     session: Session = Depends(get_session),
     llm: LLMPort = Depends(get_llm),
     retrieval: RetrievalPort = Depends(get_retrieval_dep),
+    settings: Settings = Depends(get_settings_dep),
 ) -> dict:
     """基于 PDF 课件切片的 RAG 答疑（阈值固定 max(RETRIEVAL_THRESHOLD, 0.45)）。"""
     payload, _ = _run_ask(
@@ -158,6 +160,7 @@ def ask(
         session=session,
         llm=llm,
         retrieval=retrieval,
+        settings=settings,
     )
     return payload
 
@@ -185,6 +188,7 @@ def console_ask(
         session=session,
         llm=llm,
         retrieval=retrieval,
+        settings=settings,
         threshold=threshold,
         top_k=top_k,
         fallback_threshold=fallback_threshold,
