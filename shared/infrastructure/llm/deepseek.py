@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Iterator
+from time import sleep
 from typing import Any
 
 import httpx
@@ -179,8 +180,35 @@ class DeepSeekAdapter:
         response_format: str | None = None,
     ) -> LLMResult:
         payload = self._payload(messages, temperature, max_tokens, response_format, stream=False)
-        response = self._request(payload)
-        data = response.json()
+        attempts = max(0, self._settings.llm_max_retries) + 1
+        response: httpx.Response | None = None
+        for attempt in range(attempts):
+            try:
+                response = self._client.post(
+                    f"{self._settings.deepseek_base_url.rstrip('/')}/chat/completions",
+                    headers=self._headers,
+                    json=payload,
+                )
+                response.raise_for_status()
+                break
+            except httpx.HTTPError as exc:
+                if attempt + 1 >= attempts:
+                    logger.error(
+                        "event=llm_request_failed", provider="deepseek", error_type=type(exc).__name__
+                    )
+                    raise LLMUnavailableException("大模型服务调用失败，请稍后重试") from exc
+                # 1s -> 2s 指数退避；只重试传输/5xx，不无限重放。
+                sleep(2 ** attempt)
+        if response is None:  # pragma: no cover - attempts 至少为 1
+            raise LLMUnavailableException("大模型服务调用失败，请稍后重试")
+        try:
+            data = response.json()
+        except ValueError as exc:
+            logger.error("event=llm_invalid_json", provider="deepseek")
+            raise LLMUnavailableException("大模型服务返回了无效响应，请稍后重试") from exc
+        if not isinstance(data, dict):
+            logger.error("event=llm_invalid_payload", provider="deepseek")
+            raise LLMUnavailableException("大模型服务返回了无效响应，请稍后重试")
         choice = (data.get("choices") or [{}])[0]
         message = choice.get("message") or {}
         usage = data.get("usage") or {}

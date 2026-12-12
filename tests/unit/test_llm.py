@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
-from shared.common.exception.base import LLMInvalidOutputException
+import httpx
+import pytest
+
+from shared.common.exception.base import LLMInvalidOutputException, LLMUnavailableException
 from shared.infrastructure.config import Settings
+from shared.infrastructure.llm.deepseek import DeepSeekAdapter
 from shared.infrastructure.llm.factory import get_llm
 from shared.infrastructure.llm.fake import FakeLLMAdapter
 from shared.infrastructure.llm.port import LLMResult, parse_json_or_raise, request_json
@@ -80,4 +84,47 @@ def test_factory_dispatches_by_provider():
         get_llm(Settings(llm_provider="unknown-provider"))
 
 
-import pytest  # noqa: E402  —— 置于文件末尾以避免与上方 import 顺序冲突
+def _deepseek_settings() -> Settings:
+    return Settings(llm_provider="deepseek", deepseek_api_key="test-key", llm_max_retries=1)
+
+
+def test_deepseek_retries_transport_error_then_succeeds(monkeypatch):
+    calls = []
+
+    def send(request):
+        calls.append(request)
+        if len(calls) == 1:
+            raise httpx.ConnectError("boom")
+        return httpx.Response(200, json={"model": "m", "choices": [{"message": {"content": "ok"}}]})
+
+    monkeypatch.setattr("shared.infrastructure.llm.deepseek.sleep", lambda _: None)
+    with httpx.Client(transport=httpx.MockTransport(send)) as client:
+        assert DeepSeekAdapter(_deepseek_settings(), client=client).chat([]).content == "ok"
+    assert len(calls) == 2
+
+
+def test_deepseek_retry_exhausted_maps_to_unavailable(monkeypatch):
+    calls = []
+
+    def send(request):
+        calls.append(request)
+        raise httpx.ConnectError("boom")
+
+    monkeypatch.setattr("shared.infrastructure.llm.deepseek.sleep", lambda _: None)
+    with (
+        httpx.Client(transport=httpx.MockTransport(send)) as client,
+        pytest.raises(LLMUnavailableException),
+    ):
+        DeepSeekAdapter(_deepseek_settings(), client=client).chat([])
+    assert len(calls) == 2
+
+
+def test_deepseek_invalid_json_maps_to_unavailable():
+    def send(request):
+        return httpx.Response(200, text="not json")
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(send)) as client,
+        pytest.raises(LLMUnavailableException),
+    ):
+        DeepSeekAdapter(_deepseek_settings(), client=client).chat([])
