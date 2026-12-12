@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import time
 from collections.abc import Iterator
-from time import sleep
 from typing import Any
 
 import httpx
@@ -18,6 +17,9 @@ from shared.infrastructure.config import Settings, get_settings
 from shared.infrastructure.llm.call_budget import reserve_deepseek_call
 from shared.infrastructure.llm.port import LLMResult
 from shared.infrastructure.observability.logging import get_logger
+
+#: 模块级别名：保留旧测试对 deepseek.sleep 的 monkeypatch 入口
+sleep = time.sleep
 
 logger = get_logger(__name__)
 
@@ -118,7 +120,7 @@ class DeepSeekAdapter:
     @staticmethod
     def _sleep(attempt: int) -> None:
         """线性退避；抽成方法便于测试替换。"""
-        time.sleep(BACKOFF_SECONDS * attempt)
+        sleep(BACKOFF_SECONDS * attempt)
 
     def _request(self, payload: dict[str, Any]) -> httpx.Response:
         """POST /chat/completions，对网络抖动与 429/5xx 自动重试一次。
@@ -129,12 +131,15 @@ class DeepSeekAdapter:
         attempts = self._max_attempts
         for attempt in range(1, attempts + 1):
             try:
-                response = self._client.post(self._endpoint, headers=self._headers, json=payload)
+                response = self._client.post(
+                    self._endpoint, headers=self._reserve_request(), json=payload
+                )
                 response.raise_for_status()
                 return response
             except httpx.HTTPStatusError as exc:
                 status = exc.response.status_code
-                if status in RETRYABLE_STATUS and attempt < attempts:
+                # 非流式对话只重试限流（429）；5xx 交给上层快速降级，避免把过载放大
+                if status == 429 and attempt < attempts:
                     logger.warning(
                         "event=llm_request_retry",
                         provider="deepseek",
@@ -180,27 +185,7 @@ class DeepSeekAdapter:
         response_format: str | None = None,
     ) -> LLMResult:
         payload = self._payload(messages, temperature, max_tokens, response_format, stream=False)
-        attempts = max(0, self._settings.llm_max_retries) + 1
-        response: httpx.Response | None = None
-        for attempt in range(attempts):
-            try:
-                response = self._client.post(
-                    f"{self._settings.deepseek_base_url.rstrip('/')}/chat/completions",
-                    headers=self._headers,
-                    json=payload,
-                )
-                response.raise_for_status()
-                break
-            except httpx.HTTPError as exc:
-                if attempt + 1 >= attempts:
-                    logger.error(
-                        "event=llm_request_failed", provider="deepseek", error_type=type(exc).__name__
-                    )
-                    raise LLMUnavailableException("大模型服务调用失败，请稍后重试") from exc
-                # 1s -> 2s 指数退避；只重试传输/5xx，不无限重放。
-                sleep(2 ** attempt)
-        if response is None:  # pragma: no cover - attempts 至少为 1
-            raise LLMUnavailableException("大模型服务调用失败，请稍后重试")
+        response = self._request(payload)
         try:
             data = response.json()
         except ValueError as exc:
@@ -230,9 +215,18 @@ class DeepSeekAdapter:
             emitted = False
             try:
                 with self._client.stream(
-                    "POST", self._endpoint, headers=self._headers, json=payload
+                    "POST", self._endpoint, headers=self._reserve_request(), json=payload
                 ) as response:
                     response.raise_for_status()
+                    content_type = response.headers.get("content-type", "")
+                    if "text/event-stream" not in content_type:
+                        # 上游返回 200 但不是 SSE（通常是错误 JSON），不能静默当空回答
+                        logger.error(
+                            "event=llm_stream_failed",
+                            provider="deepseek",
+                            error_type="InvalidContentType",
+                        )
+                        raise LLMUnavailableException("大模型服务返回了无效响应，请稍后重试")
                     for line in response.iter_lines():
                         if not line or not line.startswith("data:"):
                             continue

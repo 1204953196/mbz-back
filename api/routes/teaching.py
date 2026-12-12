@@ -19,12 +19,7 @@ from sqlalchemy.orm import Session
 from api.contracts.teaching import TeachingAskRequest
 from api.dependencies import get_llm, get_session, get_settings_dep
 from contexts.teaching_assistant.application.ask import AnswerQuestionUseCase
-from contexts.teaching_assistant.domain.constants import (
-    DEFAULT_TOP_K,
-    FALLBACK_SCORE_THRESHOLD,
-    VECTOR_COLLECTION_NAME,
-    VECTOR_SCORE_THRESHOLD,
-)
+from contexts.teaching_assistant.domain.constants import FALLBACK_SCORE_THRESHOLD
 from contexts.teaching_assistant.infrastructure.pdf_ingest import DEFAULT_INDEX_DIR
 from contexts.teaching_assistant.infrastructure.repository import SqlAlchemyConversationRepository
 from contexts.teaching_assistant.infrastructure.vector_retrieval import (
@@ -129,12 +124,8 @@ def _run_ask(
         retrieval=retrieval,
         repository=SqlAlchemyConversationRepository(session),
         collection=COLLECTION,
-        top_k=top_k or DEFAULT_TOP_K,
-        threshold=(
-            threshold
-            if threshold is not None
-            else max(settings.retrieval_threshold, VECTOR_SCORE_THRESHOLD)
-        ),
+        top_k=top_k or effective_top_k,
+        threshold=threshold if threshold is not None else effective_threshold,
         fallback_threshold=fallback_threshold,
     )
     result = use_case.execute(
@@ -152,7 +143,7 @@ def ask(
     llm: LLMPort = Depends(get_llm),
     retrieval: RetrievalPort = Depends(get_retrieval_dep),
 ) -> dict:
-    """基于 PDF 课件切片的 RAG 答疑（阈值固定 max(RETRIEVAL_THRESHOLD, 0.45)）。"""
+    """基于课件知识库的 RAG 答疑（阈值 / topK 取资料库配置，缺配置用各库默认）。"""
     payload, _ = _run_ask(
         request,
         session=session,
@@ -180,6 +171,7 @@ def console_ask(
 ) -> dict:
     """调试台口径的答疑：可临时覆盖阈值、topK 与二级阈值，并返回兜底原因。"""
     _ensure_console_enabled(settings)
+    effective_threshold, effective_top_k = _effective_config()
     payload, use_case = _run_ask(
         request,
         session=session,
@@ -194,11 +186,9 @@ def console_ask(
         "retrievalPass": use_case.last_retrieval_pass,
         "retrievalQuery": use_case.last_retrieval_query,
         "historyCount": use_case.last_history_count,
-        "threshold": (
-            threshold if threshold is not None else max(settings.retrieval_threshold, VECTOR_SCORE_THRESHOLD)
-        ),
+        "threshold": threshold if threshold is not None else effective_threshold,
         "fallbackThreshold": fallback_threshold,
-        "topK": top_k or DEFAULT_TOP_K,
+        "topK": top_k or effective_top_k,
     }
     return payload
 
