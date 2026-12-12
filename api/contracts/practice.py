@@ -76,14 +76,25 @@ class PracticeAnswerDTO(GradeResultDTO):
     answer: object = None
 
 
+class PracticeQuestionDTO(QuestionDTO):
+    """练习题面附带核题降级提示，其他领域题目契约沿用原结构。"""
+
+    review_degraded: bool = False
+
+
 class PracticeStartResponse(ContractModel):
-    """发起练习/考试响应。"""
+    """发起练习/考试响应。
+
+    代码契约：发卷时 questions[].referenceAnswer 为空对象、explanation 为空字符串、
+    blanks 为 null；完整答案与解析在交卷后由 GET /practice/{practiceId} 返回。
+    该行为以当前代码为准，docs/02 尚未同步（02 归组长维护）。
+    """
 
     practice_id: str
     session_type: str
     total_score: float | None = None
     full_score: float = 100
-    questions: list[QuestionDTO] = []
+    questions: list[PracticeQuestionDTO] = []
 
 
 class PracticeAnswerInput(ContractModel):
@@ -148,5 +159,5 @@ class PracticeDetailResponse(ContractModel):
     status: str
     total_score: float | None = None
     full_score: float = 100
-    questions: list[QuestionDTO] = []
+    questions: list[PracticeQuestionDTO] = []
     answers: list[PracticeAnswerDTO] = []

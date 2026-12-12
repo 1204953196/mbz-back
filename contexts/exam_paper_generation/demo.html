@@ -149,9 +149,20 @@
       });
       const result = await post("/demo/submit", {answers});
       get("score").textContent = `${result.score} / 100`;
-      get("grades").replaceChildren(...result.grades.map(grade => element(
-        "li", `${grade.score} 分 · ${grade.feedback} · 参考：${grade.reference}`
-      )));
+      get("grades").replaceChildren(...result.grades.map(grade => {
+        const row = element("li");
+        const question = paper.find(item => item.question_id === grade.question_id);
+        if (question) row.append(element("h3", question.stem));
+        row.append(element("p", `${grade.score} 分 · ${grade.feedback}`));
+        if (grade.reference_items?.length) {
+          row.append(element("strong", "参考答案"));
+          const references = element("ul");
+          references.append(...grade.reference_items.map(item => element("li", item)));
+          row.append(references);
+        }
+        if (grade.explanation) row.append(element("p", `解析：${grade.explanation}`));
+        return row;
+      }));
       get("result").hidden = false;
       get("result").scrollIntoView();
     } catch (error) {

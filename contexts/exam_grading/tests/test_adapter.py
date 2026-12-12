@@ -4,6 +4,7 @@ import pytest
 
 from contexts.exam_grading.domain.scoring import grade_choice, grade_code
 from contexts.exam_grading.infrastructure.adapter import GradingAdapter
+from contexts.self_practice.domain.ports import TaskLeaseLost
 from shared.infrastructure.llm.fake import FakeLLMAdapter
 
 
@@ -29,7 +30,7 @@ def test_mixed_grading_preserves_order_and_isolates_a_bad_model_result():
     assert [grade.question_id for grade in grades] == [question["questionId"] for question in questions]
     assert [grade.score for grade in grades] == [1, 0, 1, 0.5, 0]
     assert grades[1].error_code == "50003"
-    assert grades[1].feedback.startswith("[GRADING_DEGRADED]")
+    assert grades[1].feedback == "批改异常，已转人工"
     assert grades[2].error_code is None
     assert grades[4].error_code is None
     assert llm.call_count == 3
@@ -57,3 +58,16 @@ def test_choice_requires_exact_option_set(answer, correct):
 def test_code_fill_keeps_case_and_position(answer, correct):
     """空白可以归一化，空位数量、顺序和大小写必须匹配。"""
     assert grade_code(answer, ["item + index", "Count"]) is correct
+
+
+def test_grading_lease_loss_is_not_degraded():
+    class LeaseLostModel(FakeLLMAdapter):
+        def chat(self, *args, **kwargs):
+            raise TaskLeaseLost()
+
+    adapter = GradingAdapter(LeaseLostModel())
+    questions = [
+        {"questionId": "essay", "questionType": "short_answer", "referenceAnswer": {"points": ["point"]}}
+    ]
+    with pytest.raises(TaskLeaseLost):
+        adapter.grade(questions, [{"questionId": "essay", "answer": "answer"}])

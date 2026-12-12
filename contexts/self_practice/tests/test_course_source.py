@@ -5,7 +5,12 @@ import json
 import httpx
 import pytest
 
-from contexts.self_practice.infrastructure.course_source import DEFAULT_BASE_URL, CourseSource, MaterialCache
+from contexts.self_practice.infrastructure.course_source import (
+    DEFAULT_BASE_URL,
+    CourseSource,
+    IdentityCache,
+    MaterialCache,
+)
 from shared.common.exception.base import InternalErrorException, UnauthorizedException
 
 
@@ -67,7 +72,8 @@ def test_purchased_courses_uses_expected_request():
 
 
 @pytest.mark.parametrize(
-    ("status", "expected"), [(401, UnauthorizedException), (503, InternalErrorException)]
+    ("status", "expected"),
+    [(401, UnauthorizedException), (403, UnauthorizedException), (503, InternalErrorException)],
 )
 def test_failure_does_not_retry_or_attempt_login(status, expected):
     paths = []
@@ -124,4 +130,70 @@ def test_cached_text_requires_valid_student_on_every_read():
         with pytest.raises(UnauthorizedException, match="不一致"):
             CourseSource(client, "other-token", cache).materials_for("88", "123")
     assert paths.count("/educenter/member/getMemberInfo") == 3
+    assert paths.count("/eduvod/video/getFrontVideoList/123/1/15") == 1
+
+
+def test_member_info_maps_auth_and_upstream_failures():
+    def unauthorized(request):
+        return httpx.Response(401)
+
+    def unavailable(request):
+        return httpx.Response(500)
+
+    def invalid_payload(request):
+        return httpx.Response(200, json={"success": True, "code": 20000, "data": {}})
+
+    with (
+        httpx.Client(base_url=DEFAULT_BASE_URL, transport=httpx.MockTransport(unauthorized)) as client,
+        pytest.raises(UnauthorizedException),
+    ):
+        CourseSource(client, "token").member_id()
+    with (
+        httpx.Client(base_url=DEFAULT_BASE_URL, transport=httpx.MockTransport(unavailable)) as client,
+        pytest.raises(InternalErrorException),
+    ):
+        CourseSource(client, "token").member_id()
+    with (
+        httpx.Client(base_url=DEFAULT_BASE_URL, transport=httpx.MockTransport(invalid_payload)) as client,
+        pytest.raises(InternalErrorException),
+    ):
+        CourseSource(client, "token").member_id()
+
+
+def test_identity_cache_expires_and_does_not_store_raw_token(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr("contexts.self_practice.infrastructure.course_source.monotonic", lambda: now[0])
+    cache = IdentityCache(ttl_seconds=10)
+    cache.put("secret-token", "88")
+    assert cache.get("secret-token") == "88"
+    assert all(key != "secret-token" for key in cache._rows)
+    now[0] = 11
+    assert cache.get("secret-token") is None
+
+
+def test_verified_student_skips_repeated_member_lookup():
+    paths = []
+
+    def send(request):
+        paths.append(request.url.path)
+        if request.url.path == "/educenter/member/getMemberInfo":
+            return httpx.Response(
+                200,
+                json={"success": True, "code": 20000, "data": {"userInfo": {"id": "88"}}},
+            )
+        return httpx.Response(
+            200,
+            json={
+                "success": True,
+                "code": 20000,
+                "data": {"items": [{"id": "456", "courseId": "123", "chapterId": "25", "duration": 18.25}]},
+            },
+        )
+
+    with httpx.Client(base_url=DEFAULT_BASE_URL, transport=httpx.MockTransport(send)) as client:
+        source = CourseSource(client, "owner-token", student_id="88")
+        source.materials_for("88", "123")
+        with pytest.raises(UnauthorizedException, match="不一致"):
+            source.materials_for("99", "123")
+    assert paths.count("/educenter/member/getMemberInfo") == 0
     assert paths.count("/eduvod/video/getFrontVideoList/123/1/15") == 1

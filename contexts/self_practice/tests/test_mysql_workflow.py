@@ -1,4 +1,12 @@
-"""在模块的独立 MySQL 库验证练习事务和并发配额。"""
+"""在隔离 MySQL 库验证练习事务、配额与任务租约。
+
+可用 ``mbz_test``（标准 pytest 夹具）或 ``mbz_practice_test``（独立隔离库）。
+每个用例开始前会清空任务表，避免共享库里的历史任务被 ``claim`` 误取。
+
+在仓库根目录运行（独立隔离库，关闭根 conftest）：
+
+    python -m pytest --noconftest -q contexts/self_practice/tests/test_mysql_workflow.py
+"""
 
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -10,18 +18,24 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, delete, func, select
+from sqlalchemy import create_engine, delete, func, inspect, select, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
 from api.dependencies import get_llm, get_session
 from api.handlers import register_exception_handlers
+from api.practice_worker import execute
 from api.routes import practice as practice_routes
 from contexts.exam_paper_generation.sample_model import SampleBatchModel
 from contexts.self_practice.application.service import PracticeService
 from contexts.self_practice.domain.ports import GradeResult, Question, QuestionPlan
+from contexts.self_practice.infrastructure.checkpoint_model import CheckpointModel
 from contexts.self_practice.infrastructure.course_source import CourseSource
 from contexts.self_practice.infrastructure.repository import PracticeRepository
+from contexts.self_practice.infrastructure.task_schema import checkpoints as checkpoint_table
+from contexts.self_practice.infrastructure.task_schema import metadata as task_metadata
+from contexts.self_practice.infrastructure.task_schema import tasks as task_table
+from contexts.self_practice.infrastructure.task_store import PracticeTasks, TaskLeaseLost
 from shared.common.exception.base import ConflictException, DailyQuotaExceededException
 from shared.infrastructure.db.models.courses import Course
 from shared.infrastructure.db.models.practice_answers import PracticeAnswer
@@ -31,6 +45,7 @@ from shared.infrastructure.db.models.student_courses import StudentCourse
 from shared.infrastructure.db.models.student_video_progress import StudentVideoProgress
 from shared.infrastructure.db.models.students import Student
 from shared.infrastructure.db.models.videos import Video
+from shared.infrastructure.llm.fake import FakeLLMAdapter
 
 
 class StubGeneration:
@@ -65,14 +80,21 @@ class StubGrading:
 
 @pytest.fixture
 def mysql_case():
-    url = os.getenv("TEST_DATABASE_URL")
+    url = os.getenv("TEST_DATABASE_URL") or os.getenv("DATABASE_URL")
     if not url:
         pytest.skip("请设置独立的 TEST_DATABASE_URL")
     parsed = make_url(url)
-    if parsed.get_backend_name() != "mysql" or parsed.database != "mbz_practice_test":
-        pytest.skip("仅在 mbz_practice_test 隔离库运行")
+    if parsed.get_backend_name() != "mysql" or parsed.database not in {"mbz_test", "mbz_practice_test"}:
+        pytest.skip("仅在 mbz_test / mbz_practice_test 隔离库运行")
     engine = create_engine(parsed, pool_pre_ping=True)
+    if not inspect(engine).has_table("practice_sessions"):
+        engine.dispose()
+        pytest.skip("测试库尚未应用业务表迁移")
+    task_metadata.create_all(engine)
     session_factory = sessionmaker(engine, expire_on_commit=False)
+    with session_factory.begin() as session:
+        session.execute(delete(checkpoint_table))
+        session.execute(delete(task_table))
     prefix = uuid4().hex[:12]
     # 使用整数范围外的十进制标识，覆盖真实课程接口的路径和 ID 精度约束。
     suffix = str(int(prefix, 16)).zfill(15)
@@ -121,6 +143,21 @@ def mysql_case():
 def test_real_mysql_quota_submit_and_review(mysql_case):
     factory, student, course, video, chapter = mysql_case
     start_together = Barrier(3, timeout=5)
+    abandoned_id = "pr_" + uuid4().hex
+    with factory.begin() as db:
+        db.add(
+            PracticeSession(
+                id=abandoned_id,
+                student_id=student,
+                course_id=course,
+                chapter_id=chapter,
+                session_type="practice",
+                status="in_progress",
+                question_count=0,
+                video_ids=[video],
+                started_at=datetime(2000, 1, 1),
+            )
+        )
 
     def start_practice():
         with factory() as db:
@@ -138,6 +175,7 @@ def test_real_mysql_quota_submit_and_review(mysql_case):
     practice_id = started[0]["practice_id"]
     question_id = started[0]["questions"][0]["question_id"]
     with factory() as db:
+        assert db.get(PracticeSession, abandoned_id) is None
         service = PracticeService(PracticeRepository(db), StubGeneration(), StubGrading(), str.strip)
         exam = service.exam(student, course, chapter, [])
         assert exam["session_type"] == "chapter_exam"
@@ -211,12 +249,14 @@ def test_http_course_to_practice_and_exam_with_real_mysql(mysql_case, monkeypatc
     ):
         # 仅替换外部传输层，路线、会话绑定、出题端口及 MySQL 均走实际实现。
         monkeypatch.setattr(
-            practice_routes, "CourseSource", lambda _, token, cache: CourseSource(source_client, token, cache)
+            practice_routes,
+            "CourseSource",
+            lambda _, token, cache, **kwargs: CourseSource(source_client, token, cache, **kwargs),
         )
         forbidden = client.get(
             f"{base}/available-videos", params=identity, headers={"token": "another-session"}
         )
-        assert forbidden.status_code == 401
+        assert forbidden.status_code == 403
         listing = client.get(f"{base}/available-videos", params=identity, headers=headers)
         assert listing.status_code == 200
         assert listing.json()["data"]["videos"][0]["durationSeconds"] == 2710.125
@@ -253,6 +293,112 @@ def test_http_course_to_practice_and_exam_with_real_mysql(mysql_case, monkeypatc
             assert review["status"] == "submitted"
             assert review["answers"][0]["answer"] == [0]
         for mode in ("practice", "chapter_exam"):
-            history = client.get(f"{base}/history", params={"studentId": student, "sessionType": mode})
+            history = client.get(
+                f"{base}/history", headers=headers, params={"studentId": student, "sessionType": mode}
+            )
             assert history.json()["data"]["total"] == 1
     assert upstream_paths.count(f"/eduvod/video/getFrontVideoList/{course}/1/15") == 1
+
+
+def test_worker_takeover_reuses_checkpoint_and_finishes_original_paper(mysql_case, monkeypatch):
+    factory, student, course, video, chapter = mysql_case
+    queue = PracticeTasks(factory)
+    task_id, submit_id = str(uuid4()), str(uuid4())
+    base = "/api/v1/practice/jobs"
+    app = FastAPI()
+    register_exception_handlers(app)
+    app.include_router(practice_routes.router, prefix="/api/v1/practice")
+    model = SampleBatchModel(
+        lambda slot: {
+            "stem": f"题干 {slot}",
+            "explanation": "解析",
+            "options": [{"label": label, "text": label} for label in "ABCD"],
+            "indexes": [0],
+            "points": ["第一点", "第二点", "第三点"],
+            "scenario": "场景",
+        }
+    )
+
+    def use_session():
+        with factory() as session:
+            yield session
+
+    app.dependency_overrides[get_session] = use_session
+    app.dependency_overrides[get_llm] = lambda: model
+    app.dependency_overrides[practice_routes.get_practice_identity] = lambda: (
+        practice_routes.PracticeIdentity(student)
+    )
+    app.dependency_overrides[practice_routes.get_practice_tasks] = lambda: queue
+    payload = {"studentId": student, "courseId": course, "chapterId": chapter}
+    try:
+        with TestClient(app) as client:
+            for _ in range(2):
+                response = client.post(
+                    f"{base}/chapter-exam", headers={"Idempotency-Key": task_id}, json=payload
+                )
+                assert response.status_code == 202
+                assert response.json()["data"]["taskId"] == task_id
+            task = queue.claim()
+            assert task["id"] == task_id
+
+            def duplicate(_):
+                return client.post(
+                    f"{base}/chapter-exam", headers={"Idempotency-Key": str(uuid4())}, json=payload
+                )
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                for response in pool.map(duplicate, range(2)):
+                    assert response.status_code == 202
+                    assert response.json()["data"]["taskId"] == task_id
+            current = client.get(f"{base}/current", params={"sessionType": "chapter_exam"})
+            assert current.json()["data"]["taskId"] == task_id
+            old_model = FakeLLMAdapter(["checkpoint"])
+            messages = [{"role": "user", "content": "测试检查点"}]
+            assert CheckpointModel(old_model, queue, task).chat(messages).content == "checkpoint"
+            with factory.begin() as db:
+                db.execute(
+                    update(task_table)
+                    .where(task_table.c.id == task_id)
+                    .values(lease_until=datetime(2000, 1, 1))
+                )
+            replacement = queue.claim()
+            assert replacement["id"] == task_id and replacement["claims"] == 2
+            with pytest.raises(TaskLeaseLost):
+                queue.finish(task, error={"code": 50000, "message": "旧进程"})
+            new_model = FakeLLMAdapter()
+            assert CheckpointModel(new_model, queue, replacement).chat(messages).content == "checkpoint"
+            assert new_model.call_count == 0
+            execute(queue, replacement, model, review=False)
+            result = client.get(f"{base}/{task_id}").json()["data"]
+            assert result["status"] == "succeeded"
+            paper = result["result"]
+            assert len(paper["questions"]) == 26
+            assert all(question["referenceAnswer"] == {} for question in paper["questions"])
+            queued = client.post(
+                f"{base}/submit",
+                headers={"Idempotency-Key": submit_id},
+                json={
+                    "practiceId": paper["practiceId"],
+                    "answers": [{"questionId": paper["questions"][0]["questionId"], "answer": [0]}],
+                },
+            )
+            assert queued.status_code == 202
+            grading_task = queue.claim()
+            with monkeypatch.context() as patch:
+                def crash_before_finish(*args, **kwargs):
+                    raise RuntimeError("simulated process exit after score commit")
+
+                patch.setattr(queue, "finish", crash_before_finish)
+                with pytest.raises(RuntimeError, match="after score commit"):
+                    execute(queue, grading_task, model, review=False)
+            with factory.begin() as db:
+                db.execute(update(task_table).where(task_table.c.id == submit_id).values(
+                    lease_until=datetime(2000, 1, 1)
+                ))
+            execute(queue, queue.claim(), model, review=False)
+            submission = client.get(f"{base}/{submit_id}").json()["data"]
+            assert submission["status"] == "succeeded"
+            assert submission["result"]["correctCount"] == 1
+    finally:
+        with factory.begin() as db:
+            db.execute(delete(task_table).where(task_table.c.id.in_([task_id, submit_id])))

@@ -14,6 +14,7 @@ from contexts.self_practice.domain.rules import percentage
 from shared.common.exception.base import (
     BadRequestException,
     ConflictException,
+    GradingDegradedException,
     ContentMissingException,
     DailyQuotaExceededException,
     InternalErrorException,
@@ -30,6 +31,7 @@ class MemoryRepository:
         self.sessions = {}
         self.papers = {}
         self.submissions = []
+        self.current_session = None
         self.sources = [
             SimpleNamespace(
                 id="2038618714734256130",
@@ -52,6 +54,12 @@ class MemoryRepository:
     @staticmethod
     def course(student_id, course_id):
         return SimpleNamespace(name="示例课程")
+
+    def current(self, student_id, mode):
+        return self.current_session
+
+    def check_quota(self, student_id, mode):
+        return None
 
     def videos(self, course_id, *, completed_by=None):
         return self.sources
@@ -128,6 +136,10 @@ def test_practice_submit_and_review(practice_setup):
     start = service.start("student", "course", source_ids, "第一段教材\n第二段教材")
     practice_id = start["practice_id"]
     first, second = [question["question_id"] for question in start["questions"]]
+    assert all(
+        question["reference_answer"] == {} and question["explanation"] == "" and question["blanks"] is None
+        for question in start["questions"]
+    )
     assert service.detail("student", practice_id)["questions"][0]["reference_answer"] == {}
     assert generation.generate.call_args.args[2][1]["videoId"] == source_ids[1]
     grading.grade.return_value = [
@@ -191,15 +203,65 @@ def test_external_course_document_and_summary_flow_to_the_right_use_case(practic
         CourseMaterial("not-completed", "chapter", "未学完", 15.0, "其他教材", ""),
     ]
     listing = service.available("student", "course")["videos"]
-    assert [(row["video_id"], row["duration_seconds"]) for row in listing] == [(video_id, 45.125)]
-    service.start("student", "course", [video_id], None)
-    assert generation.generate.call_args.args[0] == "上游课件"
+    assert [(row["video_id"], row["duration_seconds"]) for row in listing] == [
+        (video_id, 45.125), ("not-completed", 15.0)
+    ]
+    service.start("student", "course", [video_id, "not-completed"], None)
+    assert generation.generate.call_args.args[0] == "上游课件\n其他教材"
     service.exam("student", "course", "chapter", [])
     generation.generate_chapter_exam.assert_called_once_with(
         [
             {"videoId": video_id, "title": "上游标题", "summary": "上游摘要"},
         ]
     )
+
+
+def test_grading_failure_keeps_paper_open_until_retry_succeeds(practice_setup):
+    repo, service, _, grading = practice_setup
+    paper = service.start("student", "course", [repo.sources[0].id], None)
+    first, second = [question["question_id"] for question in paper["questions"]]
+    answers = [{"question_id": first, "answer": [0]}]
+    grading.grade.return_value = [
+        GradeResult(
+            question_id=first,
+            is_correct=False,
+            score=0,
+            feedback="批改异常，已转人工",
+            error_code="50003",
+        ),
+        GradeResult(question_id=second, is_correct=True, score=1),
+    ]
+    with pytest.raises(GradingDegradedException):
+        service.submit("student", paper["practice_id"], answers)
+    assert not repo.submissions
+    detail = service.detail("student", paper["practice_id"])
+    assert detail["status"] == "in_progress"
+    assert detail["total_score"] is None
+    assert not detail["answers"]
+    grading.grade.return_value = [
+        GradeResult(question_id=first, is_correct=True, score=1),
+        GradeResult(question_id=second, is_correct=False, score=0),
+    ]
+    result = service.submit("student", paper["practice_id"], answers)
+    assert result["total_score"] == 50
+    assert result["correct_count"] == 1
+    assert len(repo.submissions) == 2
+    with pytest.raises(ConflictException):
+        service.submit("student", paper["practice_id"], answers)
+
+
+def test_rejects_gaps_and_cross_chapter_selection_before_generation(practice_setup):
+    _, service, generation, _ = practice_setup
+    service.materials = Mock()
+    service.materials.materials_for.return_value = [
+        CourseMaterial(video_id, chapter, video_id, 1000.0, "正文", "")
+        for video_id, chapter in [("1", "a"), ("2", "a"), ("3", "a"), ("4", "b")]
+    ]
+    with pytest.raises(BadRequestException, match="连续"):
+        service.start("student", "course", ["1", "3"], None)
+    with pytest.raises(BadRequestException, match="同一章节"):
+        service.start("student", "course", ["3", "4"], None)
+    generation.generate.assert_not_called()
 
 
 def test_source_network_failure_falls_back_but_invalid_token_does_not(practice_setup):
@@ -210,3 +272,99 @@ def test_source_network_failure_falls_back_but_invalid_token_does_not(practice_s
     service.materials.materials_for.side_effect = UnauthorizedException("登录已失效")
     with pytest.raises(UnauthorizedException):
         service.available("student", "course")
+
+
+def test_start_resumes_existing_in_progress_paper_without_generating(practice_setup):
+    repo, service, generation, _ = practice_setup
+    existing = repo.new_session(
+        id="pr_resume",
+        student_id="student",
+        course_id="course",
+        course_title="示例课程",
+        chapter_id="chapter",
+        session_type="practice",
+        video_ids=[repo.sources[0].id],
+        status="in_progress",
+        question_count=1,
+    )
+    repo.sessions[existing.id] = existing
+    repo.current_session = existing
+    repo.papers[existing.id] = [
+        SimpleNamespace(
+            id="q_existing",
+            question_type="multi_choice",
+            video_id=repo.sources[0].id,
+            content={"stem": "已有题目", "options": []},
+            reference_answer={"indexes": [0]},
+            explanation="解析",
+        )
+    ]
+    defer = Mock()
+    result = service.start("student", "course", [repo.sources[0].id], None, defer=defer)
+    assert result["practice_id"] == "pr_resume"
+    assert result["questions"][0]["reference_answer"] == {}
+    generation.generate.assert_not_called()
+    defer.assert_not_called()
+
+
+def test_jobs_path_checks_quota_before_enqueue(practice_setup):
+    repo, service, generation, _ = practice_setup
+    repo.check_quota = Mock(side_effect=DailyQuotaExceededException())
+    defer = Mock()
+    with pytest.raises(DailyQuotaExceededException):
+        service.start("student", "course", [repo.sources[0].id], None, defer=defer)
+    defer.assert_not_called()
+    generation.generate.assert_not_called()
+
+
+def test_current_rejects_invalid_session_type_and_returns_in_progress(practice_setup):
+    repo, service, _, _ = practice_setup
+    existing = repo.new_session(
+        id="pr_current",
+        student_id="student",
+        course_id="course",
+        course_title="示例课程",
+        chapter_id="chapter",
+        session_type="practice",
+        video_ids=[],
+        status="in_progress",
+        question_count=1,
+    )
+    repo.sessions[existing.id] = existing
+    repo.current_session = existing
+    repo.papers[existing.id] = []
+    assert service.current("student", "practice")["practice_id"] == "pr_current"
+    with pytest.raises(BadRequestException):
+        service.current("student", "invalid")
+
+
+def test_exam_aggregates_summaries_across_chapters(practice_setup):
+    repo, service, generation, _ = practice_setup
+    repo.sources[0].chapter_id = "chapter-a"
+    repo.sources[1].chapter_id = "chapter-b"
+    repo.sources[1].summary = "第二段摘要"
+    generation.generate_chapter_exam.return_value = [
+        Question(
+            question_type="multi_choice",
+            video_id=repo.sources[0].id,
+            stem="跨章题目",
+            options=[],
+            blanks=[],
+            reference_answer={"indexes": [0]},
+        )
+    ]
+    service.exam("student", "course", "chapter-a", [])
+    generation.generate_chapter_exam.assert_called_once_with(
+        [
+            {"videoId": repo.sources[0].id, "title": "第一段", "summary": "第一段摘要"},
+            {"videoId": repo.sources[1].id, "title": "第二段", "summary": "第二段摘要"},
+        ]
+    )
+
+
+def test_exam_reports_content_missing_for_empty_course(practice_setup):
+    repo, service, generation, _ = practice_setup
+    repo.sources = []
+    with pytest.raises(ContentMissingException):
+        service.exam("student", "course", "chapter", [])
+    generation.generate_chapter_exam.assert_not_called()

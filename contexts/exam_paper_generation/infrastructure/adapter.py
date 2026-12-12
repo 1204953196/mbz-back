@@ -8,7 +8,9 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 
 from contexts.exam_paper_generation.domain.material import FENCE, clean, code_blank
-from contexts.self_practice.domain.ports import Question, QuestionPlan
+from contexts.exam_paper_generation.infrastructure.reviewer import REPAIR_HINTS, QuestionReviewer
+from contexts.self_practice.domain.ports import Question, QuestionPlan, TaskLeaseLost
+from shared.common.exception.base import LLMInvalidOutputException, LLMUnavailableException
 from shared.common.util.json_util import try_parse_json
 from shared.infrastructure.llm.port import LLMPort
 from shared.infrastructure.observability.logging import get_logger
@@ -17,11 +19,15 @@ logger = get_logger(__name__)
 # 每种题型各自约束模型输出，程序在接收后检查关键字段。
 RULES = {
     "multi_choice": "四个 options（label/text），干扰项基于常见误区，indexes 为正确选项下标数组",
-    "short_answer": "points 为 3 至 5 条参考要点",
+    "short_answer": (
+        "points 为 3 至 5 条非空参考要点字符串。"
+        '完整响应示例：{"questions":[{"stem":"为什么？","explanation":"原因",'
+        '"points":["要点一","要点二","要点三"]}]}'
+    ),
     "scenario": (
         "scenario 必须是包含角色、目标和约束的字符串，points 必须是参考解法字符串数组。"
-        'JSON 示例：{"stem":"如何处理？","scenario":"角色、目标、约束",'
-        '"points":["第一步","第二步"],"explanation":"理由"}'
+        '完整响应示例：{"questions":[{"stem":"如何处理？","scenario":"角色、目标、约束",'
+        '"points":["第一步","第二步"],"explanation":"理由"}]}'
     ),
     "code_fill": "依据给定挖空代码出题，考查代码逻辑",
 }
@@ -38,6 +44,7 @@ class QuestionBatch:
     body: str
     slots: tuple[int, ...]
     blank: tuple[str, str] | None = None
+    repair_reasons: tuple[str, ...] = ()
 
 
 def nonempty(value: object) -> bool:
@@ -48,9 +55,10 @@ def nonempty(value: object) -> bool:
 class QuestionGenerationAdapter:
     """实现冻结出题端口，接收调用方提供的文本和来源 ID。"""
 
-    def __init__(self, llm: LLMPort):
+    def __init__(self, llm: LLMPort, *, reviewer: QuestionReviewer | None = None):
         """注入共享模型，使真实联调与离线测试共用同一生成流程。"""
         self.llm = llm
+        self.reviewer = reviewer
 
     @staticmethod
     def plan_counts(content_length: int) -> QuestionPlan:
@@ -80,10 +88,13 @@ class QuestionGenerationAdapter:
             if summary:
                 material.append((video.get("videoId"), clean(video.get("title") or "") + "\n" + summary))
         return self._generate(
-            material, QuestionPlan(multi_choice=20, short_answer=5, code_fill=1, scenario=1)
+            material, QuestionPlan(multi_choice=20, short_answer=5, code_fill=1, scenario=1),
+            require_complete=True,
         )
 
-    def _generate(self, material: list[tuple], plan: QuestionPlan) -> list[Question]:
+    def _generate(
+        self, material: list[tuple], plan: QuestionPlan, *, require_complete: bool = False
+    ) -> list[Question]:
         """轮转分派题目来源，概念类题目只使用围栏之外的文字。"""
         eligible = []
         for video_id, body in material:
@@ -114,31 +125,42 @@ class QuestionGenerationAdapter:
                     batches.append(QuestionBatch("code_fill", video_id, blank[0], (expected_count,), blank))
                     expected_count += 1
                     break
-        questions = self._collect(batches)
+        questions = self._collect(batches, require_review=require_complete)
         if len(questions) < expected_count:
             logger.warning("question_shortfall", planned=expected_count, actual=len(questions))
+            # 题位按题型预先分配。完整时才能保证考试满足固定题型组成。
+            if require_complete:
+                raise LLMInvalidOutputException("本次考试未生成完整试卷，未占用次数，请重试")
         return questions
 
-    def _collect(self, batches: list[QuestionBatch]) -> list[Question]:
+    def _collect(self, batches: list[QuestionBatch], *, require_review: bool) -> list[Question]:
         """分两轮收集题目。第二轮仅补缺额，合卷顺序与模型完成顺序无关。"""
         accepted: dict[int, Question] = {}
         seen: set[str] = set()
         pending = batches
+        model_unavailable = False
         with ThreadPoolExecutor(max_workers=MAX_CONCURRENT_BATCHES) as executor:
             for _ in range(2):
                 if not pending:
                     break
                 # 补题前冻结已接受的题干，避免并发任务读取正在变动的状态。
                 exclusions = tuple(question.stem for question in accepted.values())
-                futures = [executor.submit(self._ask_batch, batch, exclusions) for batch in pending]
+                futures = [executor.submit(self._ask_batch, batch, exclusions, require_review) for batch in pending]
                 missing = []
                 for batch, future in zip(pending, futures, strict=True):
                     slots = iter(batch.slots)
                     filled = set()
-                    for question in future.result():
+                    try:
+                        questions, reasons = future.result()
+                    except LLMUnavailableException:
+                        model_unavailable = True
+                        questions = []
+                        reasons = {"model_unavailable"}
+                    for question in questions:
                         key = re.sub(r"\s+", "", unicodedata.normalize("NFKC", question.stem)).casefold()
                         key = key.rstrip("。？！.!?")
                         if key in seen:
+                            reasons.add("duplicate")
                             continue
                         slot = next(slots, None)
                         if slot is None:
@@ -148,7 +170,7 @@ class QuestionGenerationAdapter:
                         filled.add(slot)
                     remaining = tuple(slot for slot in batch.slots if slot not in filled)
                     if remaining:
-                        missing.append(replace(batch, slots=remaining))
+                        missing.append(replace(batch, slots=remaining, repair_reasons=tuple(sorted(reasons))))
                 pending = missing
         for batch in pending:
             logger.warning(
@@ -156,10 +178,15 @@ class QuestionGenerationAdapter:
                 question_type=batch.kind,
                 video_id=batch.video_id,
                 missing=len(batch.slots),
+                reasons=batch.repair_reasons,
             )
+        if not accepted and model_unavailable:
+            raise LLMUnavailableException("模型暂不可用，未占用出题次数，请稍后重试")
         return [accepted[index] for index in sorted(accepted)]
 
-    def _ask_batch(self, batch: QuestionBatch, exclusions: tuple[str, ...]) -> list[Question]:
+    def _ask_batch(
+        self, batch: QuestionBatch, exclusions: tuple[str, ...], require_review: bool
+    ) -> tuple[list[Question], set[str]]:
         """请求同一素材的一批题，逐条校验并保留合法结果。"""
         messages = [
             {
@@ -178,6 +205,7 @@ class QuestionGenerationAdapter:
                         "count": len(batch.slots),
                         "slots": batch.slots,
                         "avoid": exclusions,
+                        "repair": [REPAIR_HINTS[reason] for reason in batch.repair_reasons],
                     },
                     ensure_ascii=False,
                 ),
@@ -186,18 +214,68 @@ class QuestionGenerationAdapter:
         try:
             result = self.llm.chat(messages, temperature=0.4, response_format="json_object")
             data = try_parse_json(result.content)
+        except TaskLeaseLost:
+            # 租约丢失必须中止整个任务，不能被当成普通无效输出吞掉。
+            raise
+        except LLMUnavailableException:
+            # 汇总层保留其他批次的有效题，同时区分模型不可用和素材缺失。
+            raise
         except Exception as error:
             logger.warning("video_failed", video_id=batch.video_id, error_type=type(error).__name__)
-            return []
-        if not isinstance(data, dict) or not isinstance(data.get("questions"), list):
-            return []
+            return [], {"invalid_output"}
+        if not isinstance(data, dict):
+            return [], {"invalid_output"}
+        items = data.get("questions")
+        # 单题任务偶尔直接返回题目对象，仅在单题时兼容，并继续执行全部字段校验。
+        if "questions" not in data and len(batch.slots) == 1:
+            items = [data]
+        if not isinstance(items, list):
+            logger.info(
+                "question_output_rejected",
+                question_type=batch.kind,
+                reason="invalid_questions_array",
+            )
+            return [], {"invalid_output"}
         valid = []
-        for item in data["questions"]:
+        for item in items[:len(batch.slots)]:
             try:
                 valid.append(self._validate(batch.kind, batch.video_id, item, batch.blank))
-            except (TypeError, ValueError, KeyError):
+            except (TypeError, ValueError, KeyError) as error:
+                # 记录固定校验原因，不打印模型原始响应和课件内容。
+                reason = str(error) if type(error) in (ValueError, KeyError) else type(error).__name__
+                logger.info("question_output_rejected", question_type=batch.kind, reason=reason)
                 continue
-        return valid
+        reasons = {"invalid_output"} if len(valid) < len(batch.slots) else set()
+        if self.reviewer:
+            try:
+                valid, rejected = self.reviewer.review(batch.body, valid)
+            except TaskLeaseLost:
+                raise
+            except LLMUnavailableException:
+                logger.warning(
+                    "question_review_unavailable",
+                    question_type=batch.kind,
+                    video_id=batch.video_id,
+                )
+                if require_review:
+                    return [], {"model_unavailable"}
+                valid = [question.model_copy(update={"review_degraded": True}) for question in valid]
+                rejected = set()
+            except Exception as error:
+                logger.warning(
+                    "question_review_failed",
+                    question_type=batch.kind,
+                    video_id=batch.video_id,
+                    error_type=type(error).__name__,
+                )
+                if require_review:
+                    return [], {"invalid_review"}
+                valid = [question.model_copy(update={"review_degraded": True}) for question in valid]
+                rejected = set()
+            reasons.update(rejected)
+            if rejected:
+                logger.info("question_review_rejected", question_type=batch.kind, reasons=sorted(rejected))
+        return valid, reasons
 
     @staticmethod
     def _validate(kind: str, video_id: str, data: object, blank: tuple[str, str] | None) -> Question:

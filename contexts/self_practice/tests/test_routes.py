@@ -1,12 +1,20 @@
 """在独立 FastAPI 应用中验证练习路由的冻结 HTTP 契约。"""
 
 from unittest.mock import Mock
+from uuid import uuid4
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.handlers import register_exception_handlers
-from api.routes.practice import get_practice_service, router
+from api.routes.practice import (
+    PracticeIdentity,
+    get_practice_identity,
+    get_practice_service,
+    get_practice_tasks,
+    router,
+)
+from shared.common.exception.base import NotFoundException
 
 
 def test_practice_routes_use_frozen_paths_and_fields():
@@ -26,6 +34,7 @@ def test_practice_routes_use_frozen_paths_and_fields():
     register_exception_handlers(app)
     app.include_router(router, prefix="/api/v1/practice")
     app.dependency_overrides[get_practice_service] = lambda: service
+    app.dependency_overrides[get_practice_identity] = lambda: PracticeIdentity("stu")
     base = "/api/v1/practice"
     with TestClient(app) as client:
         videos = client.get(f"{base}/available-videos", params={"studentId": "stu", "courseId": "course"})
@@ -51,12 +60,13 @@ def test_practice_routes_use_frozen_paths_and_fields():
             },
         )
         assert exam.json()["data"]["sessionType"] == "chapter_exam"
-        missing_header = client.post(f"{base}/submit", json={"practiceId": "pr_test"})
-        assert missing_header.status_code == 400
+        mismatched_header = client.post(
+            f"{base}/submit", headers={"X-Student-Id": "other"}, json={"practiceId": "pr_test"}
+        )
+        assert mismatched_header.status_code == 403
         service.submit.assert_not_called()
         submitted = client.post(
             f"{base}/submit",
-            headers={"X-Student-Id": "stu"},
             json={
                 "practiceId": "pr_test",
                 "answers": [{"questionId": "q_test", "answer": [0]}],
@@ -66,5 +76,86 @@ def test_practice_routes_use_frozen_paths_and_fields():
         service.submit.assert_called_once_with("stu", "pr_test", [{"question_id": "q_test", "answer": [0]}])
         history = client.get(f"{base}/history", params={"studentId": "stu", "page": 2, "pageSize": 5})
         assert history.json()["data"]["pageSize"] == 5
-        detail = client.get(f"{base}/pr_test", headers={"X-Student-Id": "stu"})
+        detail = client.get(f"{base}/pr_test")
         assert detail.json()["data"]["studentId"] == "stu"
+
+
+def test_current_returns_resumable_paper_and_null_when_absent():
+    service = Mock()
+    service.current.return_value = {
+        "practice_id": "pr_resume",
+        "student_id": "stu",
+        "session_type": "practice",
+        "status": "in_progress",
+    }
+    app = FastAPI()
+    register_exception_handlers(app)
+    app.include_router(router, prefix="/api/v1/practice")
+    app.dependency_overrides[get_practice_service] = lambda: service
+    app.dependency_overrides[get_practice_identity] = lambda: PracticeIdentity("stu")
+    base = "/api/v1/practice"
+    with TestClient(app) as client:
+        response = client.get(f"{base}/current", params={"studentId": "stu", "sessionType": "practice"})
+        assert response.status_code == 200
+        assert response.json()["data"]["practiceId"] == "pr_resume"
+        service.current.assert_called_once_with("stu", "practice")
+        service.current.return_value = None
+        empty = client.get(f"{base}/current", params={"studentId": "stu", "sessionType": "practice"})
+        assert empty.status_code == 200
+        assert empty.json()["data"] is None
+
+
+def test_enqueue_start_returns_resumed_paper_without_creating_task():
+    service = Mock()
+    service.start.return_value = {
+        "practice_id": "pr_resume",
+        "session_type": "practice",
+        "questions": [],
+    }
+    tasks = Mock()
+    tasks.read.side_effect = NotFoundException()
+    app = FastAPI()
+    register_exception_handlers(app)
+    app.include_router(router, prefix="/api/v1/practice")
+    app.dependency_overrides[get_practice_identity] = lambda: PracticeIdentity("stu")
+    app.dependency_overrides[get_practice_service] = lambda: service
+    app.dependency_overrides[get_practice_tasks] = lambda: tasks
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/v1/practice/jobs/start",
+            headers={"Idempotency-Key": str(uuid4())},
+            json={"studentId": "stu", "courseId": "course"},
+        )
+        assert response.status_code == 202
+        data = response.json()["data"]
+        assert data["status"] == "succeeded"
+        assert data["result"]["practiceId"] == "pr_resume"
+    tasks.enqueue.assert_not_called()
+
+
+def test_client_student_id_cannot_replace_authentication(monkeypatch):
+    monkeypatch.delenv("MBZ_LOCAL_PRACTICE_STUDENT", raising=False)
+    app = FastAPI()
+    register_exception_handlers(app)
+    app.include_router(router, prefix="/api/v1/practice")
+    service = Mock()
+    app.dependency_overrides[get_practice_service] = lambda: service
+    base = "/api/v1/practice"
+    headers = {"X-Student-Id": "stu"}
+    with TestClient(app) as client:
+        assert (
+            client.get(f"{base}/available-videos?studentId=stu&courseId=course", headers=headers).status_code
+            == 401
+        )
+        assert client.get(f"{base}/history?studentId=stu", headers=headers).status_code == 401
+        assert client.get(f"{base}/pr_test", headers=headers).status_code == 401
+        assert (
+            client.post(f"{base}/submit", headers=headers, json={"practiceId": "pr_test"}).status_code == 401
+        )
+        for path in ("start", "chapter-exam"):
+            response = client.post(
+                f"{base}/{path}", headers=headers,
+                json={"studentId": "stu", "courseId": "course", "chapterId": "chapter"},
+            )
+            assert response.status_code == 401
+    assert not service.mock_calls

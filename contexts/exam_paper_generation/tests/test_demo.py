@@ -40,6 +40,12 @@ def test_demo_can_start_and_grade_an_exam():
         result = response.json()
         grades = {grade["question_id"]: grade for grade in result["grades"]}
         assert [grades[q["question_id"]]["score"] for q in selected] == [1, 1, 0.5]
+        assert [grades[q["question_id"]]["reference_items"][0] for q in selected] == [
+            "A. 0",
+            "第 1 空：count_positive",
+            "尚未开始计数",
+        ]
+        assert all(grades[q["question_id"]]["explanation"] for q in selected)
         assert result["score"] == 9.3
         assert len(grades) == 27
 
@@ -90,7 +96,9 @@ def test_live_mode_loads_course_text_and_starts_each_generation_again(monkeypatc
         assert command[-2:] == ["--env-file", str(demo_server.MODEL_ENV)]
         payload = json.loads(kwargs["input"])
         assert payload["answers"][0]["answer"] == [0]
-        return CompletedProcess(command, 0, stdout='模型日志\nGRADE_RESULT [{"score":1}]', stderr="")
+        return CompletedProcess(
+            command, 0, stdout='模型日志\nGRADE_RESULT [{"question_id":"1","score":1}]', stderr=""
+        )
 
     monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
     monkeypatch.setattr(demo_server, "get_llm", model_factory)

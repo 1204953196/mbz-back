@@ -2,6 +2,7 @@
 
 from collections import OrderedDict
 from collections.abc import Iterator
+from hashlib import sha256
 from threading import Lock
 from time import monotonic
 
@@ -58,18 +59,62 @@ def _text(value: object) -> str:
     return value
 
 
+class IdentityCache:
+    """短期缓存 token 对应的学员 ID，避免轮询接口反复调用上游鉴权。"""
+
+    def __init__(self, ttl_seconds: float = 60, capacity: int = 256) -> None:
+        self.ttl_seconds = ttl_seconds
+        self.capacity = capacity
+        self._lock = Lock()
+        self._rows: OrderedDict[str, tuple[float, str]] = OrderedDict()
+
+    @staticmethod
+    def _key(token: str) -> str:
+        # 只保留 token 的摘要，内存中不出现原始会话。
+        return sha256(token.encode()).hexdigest()
+
+    def get(self, token: str) -> str | None:
+        key = self._key(token)
+        with self._lock:
+            entry = self._rows.get(key)
+            if entry is None:
+                return None
+            expires_at, student_id = entry
+            if monotonic() >= expires_at:
+                del self._rows[key]
+                return None
+            self._rows.move_to_end(key)
+            return student_id
+
+    def put(self, token: str, student_id: str) -> None:
+        with self._lock:
+            self._rows[self._key(token)] = (monotonic() + self.ttl_seconds, student_id)
+            self._rows.move_to_end(self._key(token))
+            while len(self._rows) > self.capacity:
+                self._rows.popitem(last=False)
+
+
 class CourseSource:
     """复用传入的 token。查询失败由调用方处理，适配器不会重新登录。"""
 
-    def __init__(self, client: httpx.Client, token: str, cache: MaterialCache | None = None) -> None:
+    def __init__(
+        self,
+        client: httpx.Client,
+        token: str,
+        cache: MaterialCache | None = None,
+        *,
+        student_id: str | None = None,
+    ) -> None:
         if not token.strip():
             raise UnauthorizedException("课程平台登录状态无效")
         self.client = client
         self.token = token
         self.cache = cache
+        # 路由层已完成身份核验或命中短期缓存时，素材读取不再重复调用 memberInfo。
+        self.student_id = student_id
 
-    def materials_for(self, student_id: str, course_id: str) -> list[CourseMaterial]:
-        """先校验平台账号与练习学生一致，再读取课程文本。"""
+    def member_id(self) -> str:
+        """向课程平台校验当前会话，返回真实学员 ID。"""
         try:
             response = self.client.get(
                 "/educenter/member/getMemberInfo",
@@ -86,10 +131,23 @@ class CourseSource:
                 or payload.get("code") != 20000
             ):
                 raise UnauthorizedException("课程平台登录已失效")
-            actual = _external_id(payload["data"]["userInfo"]["id"])
-        except (httpx.HTTPError, ValueError, TypeError, KeyError):
-            raise UnauthorizedException("无法核实课程平台账号") from None
-        if actual != student_id:
+            return _external_id(payload["data"]["userInfo"]["id"])
+        except UnauthorizedException:
+            raise
+        except httpx.HTTPStatusError as error:
+            # 上游 5xx/限流不是登录失效，不能误导用户重新登录。
+            raise InternalErrorException("课程平台暂时不可用，请稍后重试") from error
+        except httpx.HTTPError as error:
+            raise InternalErrorException("无法连接课程平台，请稍后重试") from error
+        except (ValueError, TypeError, KeyError):
+            raise InternalErrorException("课程平台返回了无效的账号信息") from None
+
+    def materials_for(self, student_id: str, course_id: str) -> list[CourseMaterial]:
+        """先校验平台账号与练习学生一致，再读取课程文本。"""
+        if self.student_id is not None:
+            if self.student_id != student_id:
+                raise UnauthorizedException("课程平台账号与当前学生不一致")
+        elif self.member_id() != student_id:
             raise UnauthorizedException("课程平台账号与当前学生不一致")
         key = (student_id, course_id)
         if self.cache is not None:
@@ -110,12 +168,13 @@ class CourseSource:
         if not course_id.isascii() or not course_id.isdecimal():
             raise BadRequestException("课程 ID 格式无效")
         path = f"/eduvod/video/getFrontVideoList/{course_id}/{{page}}/{{size}}"
-        materials = []
+        ordered = []
         for record in self._pages(path, page_size):
             try:
                 if _external_id(record["courseId"]) != course_id:
                     raise ValueError("mismatched source course")
-                materials.append(
+                ordered.append((
+                    int(record.get("sort") or 0),
                     CourseMaterial(
                         video_id=_external_id(record["id"]),
                         chapter_id=_external_id(record["chapterId"]),
@@ -123,11 +182,12 @@ class CourseSource:
                         duration_seconds=float(record["duration"]),
                         course_document=_text(record.get("courseDocument")),
                         summary=_text(record.get("summary")),
-                    )
-                )
+                    ),
+                ))
             except (TypeError, ValueError, KeyError):
                 raise InternalErrorException("课程平台返回了无效的素材字段") from None
-        return materials
+        # 用课件排序字段和 ID 稳定排序，前后端采用同一个章节区间。
+        return [item for _, item in sorted(ordered, key=lambda pair: (pair[0], pair[1].video_id))]
 
     def _pages(self, template: str, page_size: int, body: dict | None = None) -> Iterator[dict]:
         """沿用接口分页，检查页码和有下一页的空页，避免循环拉取。"""
@@ -141,7 +201,7 @@ class CourseSource:
                     json=body,
                     follow_redirects=False,
                 )
-                if response.status_code == 401:
+                if response.status_code in (401, 403):
                     raise UnauthorizedException("课程平台登录已失效")
                 response.raise_for_status()
                 payload = response.json()

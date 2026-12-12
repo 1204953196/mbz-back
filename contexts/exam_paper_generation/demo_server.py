@@ -127,6 +127,17 @@ class SubmitRequest(BaseModel):
     answers: list[dict]
 
 
+def reference_items(question: dict) -> list[str]:
+    """从服务器保存的原题还原适合学生阅读的参考内容。"""
+    reference = question["reference_answer"]
+    if question["question_type"] == "multi_choice":
+        options = question["options"]
+        return [f"{options[index]['label']}. {options[index]['text']}" for index in reference["indexes"]]
+    if question["question_type"] == "code_fill":
+        return [f"第 {index} 空：{value}" for index, value in enumerate(reference["values"], 1)]
+    return reference["points"]
+
+
 def create_demo() -> FastAPI:
     """创建单会话验收应用，重启即可重置所有演示数据。"""
     app = FastAPI(title="练习闭环验收")
@@ -235,7 +246,12 @@ def create_demo() -> FastAPI:
         ]
         try:
             grades = json.loads(frames[-1])
-        except (IndexError, ValueError):
+            by_id = {question["question_id"]: question for question in questions}
+            for grade in grades:
+                question = by_id[grade["question_id"]]
+                grade["reference_items"] = reference_items(question)
+                grade["explanation"] = question["explanation"]
+        except (IndexError, KeyError, TypeError, ValueError):
             raise HTTPException(502, "批改进程未返回有效结果") from None
         return {
             "score": round(sum(item["score"] for item in grades) * 100 / len(questions), 1),

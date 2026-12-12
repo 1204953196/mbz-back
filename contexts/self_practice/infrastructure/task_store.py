@@ -1,0 +1,217 @@
+"""MySQL 任务队列和检查点。业务写入与任务租约使用同一数据库。"""
+
+import hashlib
+import json
+from datetime import timedelta
+from uuid import uuid4
+
+from sqlalchemy import and_, delete, insert, or_, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from contexts.self_practice.domain.ports import TaskLeaseLost
+from contexts.self_practice.infrastructure.task_schema import checkpoints, tasks
+from shared.common.exception.base import ConflictException, NotFoundException
+from shared.common.util.date_util import utcnow
+from shared.infrastructure.db.models.students import Student
+
+
+def digest(value: object) -> str:
+    encoded = json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode()).hexdigest()
+
+
+class PracticeTasks:
+    RESERVATION_STEP = "practice_reservation"
+
+    def bind_reservation(self, session: Session, task: dict, practice_id: str) -> None:
+        """占位及任务归属在同一事务提交；卷号冲突会一起回滚。"""
+        key = (checkpoints.c.task_id == task["id"], checkpoints.c.step_key == self.RESERVATION_STEP)
+        existing = session.scalar(select(checkpoints.c.value).where(*key))
+        if existing is None:
+            session.execute(insert(checkpoints).values(
+                task_id=task["id"], step_key=self.RESERVATION_STEP, value={"practice_id": practice_id}
+            ))
+        elif existing["practice_id"] != practice_id:
+            raise ConflictException("出题任务已绑定其他卷号")
+
+    @staticmethod
+    def _active_generation(session: Session, student_id: str, mode: str):
+        return session.execute(select(tasks).where(
+            tasks.c.student_id == student_id,
+            tasks.c.operation == "generate",
+            tasks.c.status.in_(("queued", "running")),
+            tasks.c.payload["mode"].as_string() == mode,
+        ).order_by(tasks.c.created_at, tasks.c.id).limit(1)).mappings().first()
+
+    def current_generation(self, student_id: str, mode: str) -> dict | None:
+        with self.factory() as session:
+            row = self._active_generation(session, student_id, mode)
+            return dict(row) if row else None
+
+    def __init__(self, factory, *, lease_seconds: int = 120):
+        self.factory = factory
+        self.lease_duration = timedelta(seconds=lease_seconds)
+
+    def read(self, task_id: str, student_id: str) -> dict:
+        with self.factory() as session:
+            row = (
+                session.execute(
+                    select(
+                        tasks.c.id, tasks.c.operation, tasks.c.status,
+                        tasks.c.request_digest, tasks.c.result, tasks.c.error,
+                    ).where(tasks.c.id == task_id, tasks.c.student_id == student_id)
+                )
+                .mappings()
+                .one_or_none()
+            )
+        if row is None:
+            raise NotFoundException("练习任务不存在")
+        return dict(row)
+
+    def enqueue(
+        self, task_id: str, student_id: str, operation: str, request_data: dict, payload: dict
+    ) -> dict:
+        request_digest = digest(request_data)
+        try:
+            with self.factory.begin() as session:
+                if operation == "generate":
+                    # 同学员的发起操作串行检查，跨标签页的不同任务键也复用在途任务。
+                    student = session.scalar(
+                        select(Student.id).where(Student.id == student_id).with_for_update()
+                    )
+                    if student is None:
+                        raise NotFoundException("学生不存在")
+                    existing = session.execute(select(tasks).where(tasks.c.id == task_id)).mappings().first()
+                    if existing is not None:
+                        if existing["student_id"] != student_id:
+                            raise NotFoundException("练习任务不存在")
+                        if existing["request_digest"] != request_digest or existing["operation"] != operation:
+                            raise ConflictException("该任务标识已用于另一份请求")
+                        return dict(existing)
+                    active = self._active_generation(session, student_id, payload["mode"])
+                    if active is not None:
+                        if active["payload"]["course_id"] != payload["course_id"]:
+                            raise ConflictException("已有其他课程的试卷正在生成")
+                        return dict(active)
+                session.execute(
+                    insert(tasks).values(
+                        id=task_id,
+                        student_id=student_id,
+                        operation=operation,
+                        status="queued",
+                        payload=payload,
+                        request_digest=request_digest,
+                        created_at=utcnow(),
+                        claims=0,
+                    )
+                )
+        except IntegrityError:
+            # 客户端可用同一键重送。键被其他账号或不同输入使用时，不透露旧任务内容。
+            row = self.read(task_id, student_id)
+            if row["operation"] != operation or row["request_digest"] != request_digest:
+                raise ConflictException("该任务标识已用于另一份请求") from None
+            return row
+        return self.read(task_id, student_id)
+
+    def claim(self) -> dict | None:
+        now = utcnow()
+        with self.factory.begin() as session:
+            row = (
+                session.execute(
+                    select(tasks)
+                    .where(
+                        or_(
+                            tasks.c.status == "queued",
+                            and_(tasks.c.status == "running", tasks.c.lease_until <= now),
+                        )
+                    )
+                    .order_by(tasks.c.created_at, tasks.c.id)
+                    .limit(1)
+                    .with_for_update(skip_locked=True)
+                )
+                .mappings()
+                .first()
+            )
+            if row is None:
+                return None
+            values = dict(
+                status="running",
+                lease_token=uuid4().hex,
+                lease_until=now + self.lease_duration,
+                claims=row["claims"] + 1,
+            )
+            session.execute(update(tasks).where(tasks.c.id == row["id"]).values(**values))
+            return dict(row) | values
+
+    def guard(self, session: Session, task: dict) -> None:
+        """持任务行锁执行写入，过期工作进程不得覆盖新进程的结果。"""
+        token = session.scalar(
+            select(tasks.c.lease_token)
+            .where(
+                tasks.c.id == task["id"],
+                tasks.c.status == "running",
+                tasks.c.lease_until > utcnow(),
+            )
+            .with_for_update()
+        )
+        if token != task["lease_token"]:
+            raise TaskLeaseLost()
+
+    def checkpoint(self, task: dict, step: str, value: dict | None = None) -> dict | None:
+        key = (checkpoints.c.task_id == task["id"], checkpoints.c.step_key == step)
+        try:
+            with self.factory.begin() as session:
+                self.guard(session, task)
+                session.execute(
+                    update(tasks)
+                    .where(tasks.c.id == task["id"])
+                    .values(lease_until=utcnow() + self.lease_duration)
+                )
+                cached = session.scalar(select(checkpoints.c.value).where(*key))
+                if cached is None and value is not None:
+                    session.execute(
+                        insert(checkpoints).values(task_id=task["id"], step_key=step, value=value)
+                    )
+                return cached
+        except IntegrityError:
+            # 并发批次可能同时写入同一步骤；保留先写入的值即可。
+            with self.factory() as session:
+                return session.scalar(select(checkpoints.c.value).where(*key))
+
+    def finish(self, task: dict, *, result: dict | None = None, error: dict | None = None) -> None:
+        with self.factory.begin() as session:
+            self.guard(session, task)
+            if error and task["operation"] == "generate":
+                from shared.infrastructure.db.models.practice_sessions import PracticeSession
+
+                binding = session.scalar(select(checkpoints.c.value).where(
+                    checkpoints.c.task_id == task["id"], checkpoints.c.step_key == self.RESERVATION_STEP
+                ))
+                if binding:
+                    session.execute(
+                        delete(PracticeSession).where(
+                            PracticeSession.id == binding["practice_id"],
+                            PracticeSession.student_id == task["student_id"],
+                            PracticeSession.status == "in_progress",
+                            PracticeSession.question_count == 0,
+                        )
+                    )
+            session.execute(
+                update(tasks)
+                .where(tasks.c.id == task["id"])
+                .values(
+                    status="failed" if error is not None else "succeeded",
+                    result=result,
+                    error=error,
+                    payload={},
+                    lease_token=None,
+                    lease_until=None,
+                )
+            )
+            session.execute(delete(checkpoints).where(checkpoints.c.task_id == task["id"]))
+
+    @staticmethod
+    def practice_id(task: dict) -> str:
+        # 前 12 位十六进制满足冻结的 pr_ ID 形状；完整熵仍保留在任务行中。
+        return "pr_" + task["id"].replace("-", "")[:12]

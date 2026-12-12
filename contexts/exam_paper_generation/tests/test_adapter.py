@@ -8,8 +8,10 @@ import pytest
 from structlog.testing import capture_logs
 
 from contexts.exam_paper_generation.infrastructure.adapter import QuestionGenerationAdapter
+from contexts.exam_paper_generation.infrastructure.reviewer import QuestionReviewer
 from contexts.exam_paper_generation.sample_model import SampleBatchModel
-from contexts.self_practice.domain.ports import QuestionPlan
+from contexts.self_practice.domain.ports import QuestionPlan, TaskLeaseLost
+from shared.common.exception.base import LLMInvalidOutputException, LLMUnavailableException
 from shared.infrastructure.llm.fake import FakeLLMAdapter
 
 TEXT = {"stem": "Question", "explanation": "Explanation"}
@@ -22,6 +24,36 @@ CHOICE = json.dumps(
 )
 SHORT = json.dumps({**TEXT, "points": ["First", "Second", "Third"]})
 SCENARIO = json.dumps({**TEXT, "scenario": "A role with a goal and constraints", "points": ["Solution"]})
+
+
+def test_single_scenario_object_is_validated_and_kept():
+    llm = FakeLLMAdapter([SCENARIO])
+    questions = QuestionGenerationAdapter(llm).generate(
+        "场景素材", QuestionPlan(scenario=1), [{"videoId": "source", "courseDocument": "场景素材"}]
+    )
+    assert len(questions) == llm.call_count == 1
+    assert questions[0].reference_answer == {"points": ["Solution"]}
+
+
+def test_review_blindly_checks_choice_and_retries_only_the_rejected_slot():
+    correct = json.loads(CHOICE)
+    correct["indexes"] = [0]
+    generation = SampleBatchModel(lambda slot: {**correct, "stem": f"题目 {slot}"})
+    reviewer_model = FakeLLMAdapter([
+        '{"reviews":[{"id":0,"ok":true,"indexes":[0]},{"id":1,"ok":true,"indexes":[1]}]}',
+        '{"reviews":[{"id":0,"ok":true,"indexes":[0]}]}',
+    ])
+    adapter = QuestionGenerationAdapter(generation, reviewer=QuestionReviewer(reviewer_model))
+    result = adapter.generate("课件正文", QuestionPlan(multi_choice=2), [
+        {"videoId": "source", "courseDocument": "课件正文"}
+    ])
+    assert len(result) == 2
+    first_review = json.loads(reviewer_model.calls[0]["messages"][-1]["content"])
+    assert all("reference_answer" not in item and "explanation" not in item for item in first_review["items"])
+    repair = json.loads(generation.calls[1]["messages"][-1]["content"])
+    assert repair["slots"] == [1]
+    assert repair["avoid"] == ["题目 0"]
+    assert repair["repair"]
 
 
 @pytest.mark.parametrize(
@@ -59,7 +91,9 @@ def test_bad_question_is_retried_and_does_not_break_the_next_source():
     assert [question.video_id for question in questions] == ["2038618714734256131"]
     assert llm.call_count == 3
     assert all(call["response_format"] == "json_object" for call in llm.calls)
-    assert [entry["event"] for entry in logs] == ["llm_parse_failed", "question_shortfall"]
+    assert [entry["event"] for entry in logs if entry["log_level"] == "warning"] == [
+        "llm_parse_failed", "question_shortfall"
+    ]
     assert (logs[-1]["planned"], logs[-1]["actual"]) == (2, 1)
 
 
@@ -91,6 +125,14 @@ def test_exam_count_and_code_reconstruction(lines):
         assert question.code.replace("___(1)___", question.reference_answer["values"][0]) == original
 
 
+def test_exam_never_returns_a_partial_paper():
+    model = SampleBatchModel(lambda slot: {**json.loads(CHOICE), "stem": str(slot)})
+    with pytest.raises(LLMInvalidOutputException, match="未生成完整试卷"):
+        QuestionGenerationAdapter(model).generate_chapter_exam(
+            [{"videoId": "source", "title": "课件", "summary": "摘要"}]
+        )
+
+
 def test_batch_deduplicates_and_requests_only_missing_slot():
     """同批重复题只保留首题，其余题位在第二轮补齐。"""
 
@@ -117,6 +159,41 @@ def test_batch_deduplicates_and_requests_only_missing_slot():
         ([0, 1], []),
         ([1], ["题目 0"]),
     ]
+
+
+def test_reviewer_outage_accepts_generated_questions():
+    class UnavailableReviewer:
+        @staticmethod
+        def review(material, questions):
+            raise LLMUnavailableException()
+
+    generation = SampleBatchModel(lambda slot: {**json.loads(CHOICE), "stem": f"题目 {slot}"})
+    adapter = QuestionGenerationAdapter(generation, reviewer=UnavailableReviewer())
+    result = adapter.generate(
+        "素材",
+        QuestionPlan(multi_choice=1),
+        [{"videoId": "source", "courseDocument": "素材"}],
+    )
+    assert len(result) == 1
+    assert result[0].review_degraded is True
+    with pytest.raises(LLMInvalidOutputException, match="未生成完整试卷"):
+        adapter.generate_chapter_exam([{"videoId": "source", "title": "课件", "summary": "素材"}])
+
+
+def test_lease_loss_is_not_swallowed_as_invalid_output():
+    class LeaseLostModel(SampleBatchModel):
+        def __init__(self):
+            super().__init__(lambda slot: {})
+
+        def chat(self, messages, **kwargs):
+            raise TaskLeaseLost()
+
+    with pytest.raises(TaskLeaseLost):
+        QuestionGenerationAdapter(LeaseLostModel()).generate(
+            "素材",
+            QuestionPlan(multi_choice=1),
+            [{"videoId": "source", "courseDocument": "素材"}],
+        )
 
 
 def test_first_three_batches_run_concurrently_and_preserve_order():

@@ -1,9 +1,16 @@
 """清洗出题素材，并保留围栏内的原始代码。"""
 
+import keyword
 import re
 
 # 要求首尾围栏使用相同的标记，避免把普通正文当作代码。
 FENCE = re.compile(r"(?ms)^ {0,3}(`{3,}|~{3,})[^\n]*\n(.*?)^ {0,3}\1[ \t]*$")
+
+# 关键字和常见内置函数不适合作为挖空答案，避免出现 "___(1)___ (x):" 这类题目。
+_IGNORED_TOKENS = set(keyword.kwlist) | {
+    "print", "len", "range", "str", "int", "float", "list", "dict", "set", "tuple",
+    "bool", "open", "input", "sum", "min", "max", "sorted", "enumerate", "zip",
+}
 
 
 def clean(text: str) -> str:
@@ -28,9 +35,10 @@ def code_blank(text: str) -> tuple[str, str] | None:
         code = match[2].rstrip("\n")
         if len(code.splitlines()) < 15 or "___(1)___" in code:
             continue
-        # 按源码顺序选取标识符，参考答案直接取被替换的字符。
-        token = re.search(r"(?m)^[ \t]*(?:def |class )?([A-Za-z_]\w*)\s*(?=[(=])", code)
-        if token:
+        # 按源码顺序选取标识符，参考答案直接取被替换的字符；跳过关键字/内置函数。
+        for token in re.finditer(r"(?m)^[ \t]*(?:def |class )?([A-Za-z_]\w*)\s*(?=[(=])", code):
+            if token[1] in _IGNORED_TOKENS:
+                continue
             start, end = token.span(1)
             return code[:start] + "___(1)___" + code[end:], token[1]
     return None

@@ -11,6 +11,7 @@ from sqlalchemy import engine_from_config, pool
 
 import shared.infrastructure.db.models  # noqa: F401  —— 注册全部 13 张表到 metadata
 from alembic import context
+from contexts.self_practice.infrastructure.task_schema import metadata as practice_task_metadata
 from shared.infrastructure.config import get_settings
 from shared.infrastructure.db.base import Base
 
@@ -22,7 +23,7 @@ settings = get_settings()
 # ConfigParser 把 % 当成插值语法：库密码含 % 时必须转义，否则迁移直接报错
 config.set_main_option("sqlalchemy.url", settings.database_url.replace("%", "%%"))
 
-target_metadata = Base.metadata
+target_metadata = [Base.metadata, practice_task_metadata]
 
 
 def run_migrations_offline() -> None:
