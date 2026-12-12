@@ -24,6 +24,11 @@ logger = get_logger(__name__)
 #: 值得重试的上游状态码（限流 / 网关抖动）
 RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504})
 
+#: 非流式 chat() 允许重试的状态码：**只有限流**。
+#: 与流式口径不同是刻意的：chat() 的 5xx 直接如实失败（业务域据此回"连接失败"，
+#: 不吞错也不替用户编答案）；流式因为已吐出的内容不能重放，才允许 5xx 重试。
+CHAT_RETRY_STATUS = frozenset({429})
+
 #: 每次重试的基础退避秒数（第 n 次等待 n * 该值）
 BACKOFF_SECONDS = 0.4
 
@@ -129,7 +134,9 @@ class DeepSeekAdapter:
         attempts = self._max_attempts
         for attempt in range(1, attempts + 1):
             try:
-                response = self._client.post(self._endpoint, headers=self._headers, json=payload)
+                response = self._client.post(
+                    self._endpoint, headers=self._reserve_request(), json=payload
+                )
                 response.raise_for_status()
                 return response
             except httpx.HTTPStatusError as exc:
@@ -186,19 +193,49 @@ class DeepSeekAdapter:
             try:
                 response = self._client.post(
                     f"{self._settings.deepseek_base_url.rstrip('/')}/chat/completions",
-                    headers=self._headers,
+                    headers=self._reserve_request(),
                     json=payload,
                 )
                 response.raise_for_status()
                 break
-            except httpx.HTTPError as exc:
-                if attempt + 1 >= attempts:
-                    logger.error(
-                        "event=llm_request_failed", provider="deepseek", error_type=type(exc).__name__
+            except httpx.HTTPStatusError as exc:
+                status = exc.response.status_code
+                if status in CHAT_RETRY_STATUS and attempt + 1 < attempts:
+                    logger.warning(
+                        "event=llm_request_retry",
+                        provider="deepseek",
+                        status_code=status,
+                        attempt=attempt + 1,
                     )
-                    raise LLMUnavailableException("大模型服务调用失败，请稍后重试") from exc
-                # 1s -> 2s 指数退避；只重试传输/5xx，不无限重放。
-                sleep(2 ** attempt)
+                    # 1s -> 2s 指数退避；只重试限流，5xx 直接如实失败。
+                    sleep(2 ** attempt)
+                    continue
+                logger.error(
+                    "event=llm_request_failed",
+                    provider="deepseek",
+                    status_code=status,
+                    attempt=attempt + 1,
+                    upstream=_upstream_error(exc.response),
+                )
+                raise LLMUnavailableException(_message_for_status(status)) from exc
+            except httpx.TransportError as exc:
+                if attempt + 1 < attempts:
+                    logger.warning(
+                        "event=llm_request_retry",
+                        provider="deepseek",
+                        error_type=type(exc).__name__,
+                        attempt=attempt + 1,
+                    )
+                    # 1s -> 2s 指数退避
+                    sleep(2 ** attempt)
+                    continue
+                logger.error(
+                    "event=llm_request_failed",
+                    provider="deepseek",
+                    error_type=type(exc).__name__,
+                    attempt=attempt + 1,
+                )
+                raise LLMUnavailableException("大模型服务连接失败，请稍后重试") from exc
         if response is None:  # pragma: no cover - attempts 至少为 1
             raise LLMUnavailableException("大模型服务调用失败，请稍后重试")
         try:
@@ -230,7 +267,7 @@ class DeepSeekAdapter:
             emitted = False
             try:
                 with self._client.stream(
-                    "POST", self._endpoint, headers=self._headers, json=payload
+                    "POST", self._endpoint, headers=self._reserve_request(), json=payload
                 ) as response:
                     response.raise_for_status()
                     for line in response.iter_lines():
@@ -253,6 +290,10 @@ class DeepSeekAdapter:
                         if piece:
                             emitted = True
                             yield piece
+                    if not emitted:
+                        # 上游连上了却一个字都没吐：当作无效响应，
+                        # 不能把空结果当成正常回答交出去。
+                        raise LLMUnavailableException("大模型服务返回了无效响应，请稍后重试")
                 return
             except httpx.HTTPStatusError as exc:
                 status = exc.response.status_code
