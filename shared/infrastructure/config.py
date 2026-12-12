@@ -12,6 +12,8 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from pathlib import Path
+from typing import Literal
 from urllib.parse import quote_plus, urlsplit, urlunsplit
 
 from pydantic import Field, model_validator
@@ -19,6 +21,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 #: MySQL 连接串必须带的字符集参数，漏了中文会二次编码变乱码
 MYSQL_CHARSET = "utf8mb4"
+MAX_DEEPSEEK_CALLS = 2_000_000
 
 
 class Settings(BaseSettings):
@@ -57,11 +60,16 @@ class Settings(BaseSettings):
 
     # --- LLM ---
     llm_provider: str = "fake"
-    llm_model: str = "deepseek-chat"
+    llm_model: str = "deepseek-flash"
     llm_timeout: float = 60.0
     llm_max_retries: int = 1
     deepseek_base_url: str = "https://api.deepseek.com"
     deepseek_api_key: str | None = Field(default=None, repr=False)
+    deepseek_call_limit: int = Field(default=MAX_DEEPSEEK_CALLS, ge=0, le=MAX_DEEPSEEK_CALLS)
+    deepseek_usage_file: Path = Path(__file__).resolve().parents[2] / ".deepseek-usage" / "calls"
+
+    course_api_mode: Literal["local", "http"] = "local"
+    course_api_base_url: str | None = None
 
     # --- 检索 ---
     retrieval_collection: str = "courseware"

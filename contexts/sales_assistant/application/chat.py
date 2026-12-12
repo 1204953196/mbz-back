@@ -6,6 +6,8 @@ from dataclasses import dataclass, field, replace
 from typing import Protocol
 
 from contexts.sales_assistant.application.support_turn import FaqAnswer
+from contexts.sales_assistant.domain.contacts import redact_contacts
+from contexts.sales_assistant.domain.course_details import course_detail_question, course_name_key
 from contexts.sales_assistant.domain.direction import (
     DirectionState,
     GuideAction,
@@ -16,7 +18,12 @@ from contexts.sales_assistant.domain.direction import (
 )
 from contexts.sales_assistant.domain.intents import SalesIntent
 from contexts.sales_assistant.domain.ports import CourseApiPort
-from contexts.sales_assistant.domain.recommendation import CourseSummary, build_recommendation_reply
+from contexts.sales_assistant.domain.recommendation import (
+    CourseSummary,
+    build_recommendation_reply,
+    has_safe_course_name,
+    sanitize_course_intro,
+)
 from shared.common.exception.base import InternalErrorException
 from shared.infrastructure.memory.port import MemoryPort
 
@@ -37,6 +44,14 @@ class Interpretation:
     intent: SalesIntent
     uncertain: bool = False
     compare_directions: bool = False
+    faq_title: str | None = None
+    notice: str | None = None
+    list_catalog: bool = False
+    course_topics: tuple[str, ...] = ()
+    additional_faq_titles: tuple[str, ...] = ()
+    needs_confirmation: bool = False
+    repeat_previous: bool = False
+    requested_direction: str | None = None
 
 
 class ChatLanguagePort(Protocol):
@@ -53,6 +68,7 @@ class ChatReply:
     courses: list[dict] = field(default_factory=list)
     lead_id: str | None = None
     faq_title: str | None = None
+    additional_faq_titles: tuple[str, ...] = ()
 
     @property
     def intent(self) -> SalesIntent:
@@ -131,7 +147,7 @@ class SalesChat:
         self, language: ChatLanguagePort, courses: CourseApiPort, memory: MemoryPort, *,
         faq: Callable[[ChatTurn, DirectionState], FaqAnswer],
         capture: Callable[[ChatTurn, DirectionState], tuple[str, str | None]],
-        save_turn: Callable[[ChatTurn, str, str | None], None],
+        save_turn: Callable[[ChatTurn, str, str | tuple[str, ...] | None], None],
     ) -> None:
         self._language = language
         self._courses = courses
@@ -142,12 +158,29 @@ class SalesChat:
 
     def chat(self, turn: ChatTurn) -> ChatReply:
         key = f"sales:{turn.conversation_id}"
-        previous = _restore(self._memory.get(key))
-        decision = self._language.classify(turn.message, _payload(previous))
+        saved = self._memory.get(key)
+        previous = _restore(saved)
+        context = _payload(previous)
+        last_faq = {}
+        if isinstance(saved, dict) and saved.get("lastFaqTitle"):
+            for name in ("lastFaqTitle", "lastFaqTitles", "lastFaqQuestion", "lastFaqNeedsConfirmation"):
+                if name in saved:
+                    last_faq[name] = saved[name]
+        context.update(last_faq)
+        if isinstance(saved, dict) and isinstance(saved.get("lastReply"), str):
+            context["lastReply"] = saved["lastReply"]
+        last_course = saved.get("lastCourseName") if isinstance(saved, dict) else None
+        detail = course_detail_question(turn.message, last_course)
+        course_answer = self._course_detail(turn, previous, detail) if detail else None
+        decision = (Interpretation(SalesIntent.COURSE_INTRO) if course_answer
+                    else self._language.classify(turn.message, context))
         state = replace(previous, intent=decision.intent)
-        if decision.intent in (SalesIntent.ENROLLMENT_FAQ, SalesIntent.STUDY_FAQ):
-            answer = self._faq(turn, state)
-            result = ChatReply(turn.conversation_id, answer.reply, state, faq_title=answer.title)
+        if course_answer:
+            result = course_answer
+        elif decision.notice:
+            result = ChatReply(turn.conversation_id, decision.notice, state)
+        elif decision.intent in (SalesIntent.ENROLLMENT_FAQ, SalesIntent.STUDY_FAQ):
+            result = self._answer_faq(turn, state, decision)
         elif decision.intent == SalesIntent.LEAD_CAPTURE:
             text, lead_id = self._capture(turn, state)
             if lead_id:
@@ -155,9 +188,84 @@ class SalesChat:
             result = ChatReply(turn.conversation_id, text, state, lead_id=lead_id)
         else:
             result = self._guide(turn, previous, decision)
-        self._save_turn(turn, result.reply, result.faq_title)
-        self._memory.set(key, _payload(result.state), ttl_seconds=_MEMORY_TTL_SECONDS)
+        snapshot = _payload(result.state)
+        if len(result.courses) == 1:
+            snapshot["lastCourseName"] = result.courses[0]["courseName"]
+        sources: str | tuple[str, ...] | None = result.faq_title
+        if result.faq_title:
+            titles = (result.faq_title, *result.additional_faq_titles)
+            snapshot["lastFaqTitle"] = result.faq_title
+            snapshot["lastFaqTitles"] = list(titles)
+            question = last_faq.get("lastFaqQuestion") if decision.repeat_previous else None
+            snapshot["lastFaqQuestion"] = question or redact_contacts(turn.message)[:500]
+            snapshot["lastFaqNeedsConfirmation"] = decision.needs_confirmation
+            if result.additional_faq_titles:
+                sources = titles
+        else:
+            snapshot["lastReply"] = redact_contacts(result.reply)
+        self._save_turn(turn, result.reply, sources)
+        self._memory.set(key, snapshot, ttl_seconds=_MEMORY_TTL_SECONDS)
         return result
+
+    def _course_detail(
+        self, turn: ChatTurn, previous: DirectionState, query: tuple[str, str, bool],
+    ) -> ChatReply | None:
+        name, field, explicit = query
+        target = course_name_key(name)
+        matches = []
+        try:
+            for subject in self._courses.get_all_subject():
+                for child in subject["children"]:
+                    cards = self._courses.get_front_course_list(subject["subjectId"], child["subSubjectId"])
+                    for card in cards:
+                        key = course_name_key(card["courseName"])
+                        matches_title = key == target or (len(target) >= 4 and target in key)
+                        if matches_title and has_safe_course_name(card["courseName"]):
+                            matches.append((key == target, subject, child, card))
+        except InternalErrorException:
+            if explicit:
+                return ChatReply(turn.conversation_id, "课程目录暂时查询失败，请稍后重试。", previous)
+            return None
+        exact = [item for item in matches if item[0]]
+        matches = exact or matches
+        if not matches:
+            if explicit:
+                reply = f"当前目录没有找到《{name}》，可以核对一下课程全名。"
+                return ChatReply(turn.conversation_id, reply, previous)
+            return None
+        if len(matches) > 1:
+            names = "、".join(
+                f"《{card['courseName']}》（{parent['subjectName']} / {child['subSubjectName']}）"
+                for _, parent, child, card in matches
+            )
+            reply = f"有多门课程符合这个名称，请确认想查哪一门：{names}。"
+            return ChatReply(turn.conversation_id, reply, previous)
+        _, parent, child, card = matches[0]
+        card = {**card, "intro": sanitize_course_intro(card.get("intro"))}
+        duration = card.get("durationMinutes")
+        if field == "duration":
+            fact = f"目录记录的课程时长为 {duration} 分钟。" if duration else "时长待确认，目录尚未公布。"
+        else:
+            fact = card["intro"] or "目录尚未提供课程简介。"
+        state = DirectionState(parent["subjectId"], parent["subjectName"], child["subSubjectId"],
+                               child["subSubjectName"], SalesIntent.COURSE_INTRO, GuideStage.RECOMMENDED)
+        return ChatReply(turn.conversation_id, f"《{card['courseName']}》{fact}", state, [card])
+
+    def _answer_faq(self, turn: ChatTurn, state: DirectionState, decision: Interpretation) -> ChatReply:
+        queries = (decision.faq_title or turn.message, *decision.additional_faq_titles)
+        answers = [self._faq(replace(turn, message=query), state) for query in queries]
+        titles = [answer.title for answer in answers if answer.title]
+        sections = list(dict.fromkeys(answer.reply for answer in answers))
+        # 单个条目已给出具体核对办法时，保留该办法并省去重复的通用提醒。
+        has_verification_step = len(sections) == 1 and re.search(
+            r"(?:请(?:向|按|老师|联系).{0,25}(?:索取|核对)|要核对老师的在线时段)", sections[0],
+        )
+        if decision.needs_confirmation and not has_verification_step:
+            sections.append("具体到你的情况，还得请老师帮你核实一下。")
+        return ChatReply(
+            turn.conversation_id, "\n\n".join(sections), state,
+            faq_title=titles[0] if titles else None, additional_faq_titles=tuple(titles[1:]),
+        )
 
     def _guide(self, turn: ChatTurn, previous: DirectionState, decision: Interpretation) -> ChatReply:
         try:
@@ -169,13 +277,19 @@ class SalesChat:
             ]
         except InternalErrorException:
             return ChatReply(turn.conversation_id, "课程分类暂时查询失败，请稍后重试。", previous)
+        if decision.requested_direction:
+            turn = replace(turn, message=decision.requested_direction, subject_id=None, sub_subject_id=None)
+        primary, secondary, ambiguous = _mentions(turn, tree, previous)
+        if decision.list_catalog and not secondary and not ambiguous:
+            names = [f"{item.name}（{'、'.join(child.name for child in item.children)}）" for item in tree]
+            reply = "当前目录可选：" + "；".join(names) + "。" if names else "当前目录暂无可选方向。"
+            return ChatReply(turn.conversation_id, reply, replace(previous, intent=decision.intent))
         if decision.intent == SalesIntent.DIRECTION_GUIDE and decision.compare_directions:
             state = replace(previous, intent=SalesIntent.DIRECTION_GUIDE)
             explanation = self._faq(turn, state)
             names = "、".join(subject.name for subject in tree)
             reply = f"当前目录有{names}。\n{explanation.reply}" if names else explanation.reply
             return ChatReply(turn.conversation_id, reply, state, faq_title=explanation.title)
-        primary, secondary, ambiguous = _mentions(turn, tree, previous)
         if ambiguous or decision.uncertain:
             state = replace(previous, intent=SalesIntent.DIRECTION_GUIDE, stage=GuideStage.CLASSIFYING)
             if previous.intent == SalesIntent.DIRECTION_GUIDE:
@@ -190,8 +304,18 @@ class SalesChat:
             cards = self._courses.get_front_course_list(state.subject_id, state.sub_subject_id)
         except InternalErrorException:
             return ChatReply(turn.conversation_id, "课程列表暂时查询失败，请稍后重试。", state)
+        cards = [
+            {**card, "intro": sanitize_course_intro(card.get("intro"))}
+            for card in cards if has_safe_course_name(card["courseName"])
+        ]
         if not cards:
             return ChatReply(turn.conversation_id, build_recommendation_reply([]), state)
+        if decision.course_topics:
+            cards = [card for card in cards if any(
+                word in (card["courseName"] + (card.get("intro") or "")) for word in decision.course_topics
+            )]
+            if not cards:
+                return ChatReply(turn.conversation_id, "当前方向的课程简介没有说明这一项。", state)
         summaries = [CourseSummary(card["courseName"], card.get("intro") or "") for card in cards]
         return ChatReply(
             turn.conversation_id, self._language.recommend(summaries),

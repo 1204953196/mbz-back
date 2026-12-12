@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>营销客服联调</title>
+  <title>码帮智 · 课程咨询</title>
   <link rel="stylesheet" href="./style.css">
   <script type="module" src="./page.mjs"></script>
 </head>
@@ -11,8 +11,8 @@
   <main>
     <header class="page-header">
       <div>
-        <h1>营销客服联调</h1>
-        <p id="mode" class="mode">真实接口</p>
+        <h1>码帮智 · 课程咨询</h1>
+        <p id="mode" class="mode">营销助手</p>
       </div>
       <div class="actions">
         <button id="switch" type="button" aria-controls="chat">临时切出</button>
@@ -27,6 +27,7 @@
 
       <fieldset id="directions">
         <legend>学习方向</legend>
+        <span id="catalog-status" role="status"></span>
         <div class="fields">
           <label>一级分类
             <select id="subject"></select>
@@ -38,7 +39,14 @@
       </fieldset>
 
       <div id="messages" role="log" aria-label="对话消息" tabindex="0"></div>
-      <p id="empty">暂无消息。可以直接提问，也可以先选择课程方向。</p>
+      <div id="empty">
+        <p>想了解课程、学费或上课方式？可以直接问，也可以从下面选一个问题。</p>
+        <div class="actions" id="suggestions">
+          <button type="button">有哪些课程？</button>
+          <button type="button">零基础能学吗？</button>
+          <button type="button">怎么收费？</button>
+        </div>
+      </div>
       <p id="loading" role="status" hidden>正在等待客服回复…</p>
 
       <form id="message-form">

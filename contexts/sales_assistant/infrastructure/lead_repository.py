@@ -1,6 +1,5 @@
 """在同一数据库连接上串行完成联系方式去重、建档和记录桩回执。"""
 
-import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -10,6 +9,7 @@ from sqlalchemy import Engine, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from contexts.sales_assistant.domain.contacts import phone_digits
 from contexts.sales_assistant.domain.lead_ports import VipReportPort
 from contexts.sales_assistant.domain.leads import LeadFields
 from shared.common.exception.base import InternalErrorException
@@ -29,10 +29,6 @@ class LocalVipReport:
     def report(self, lead_id: str) -> bool:
         """本期仅确认收到线索 ID。"""
         return bool(lead_id)
-
-
-def phone_digits(phone: str | None) -> str:
-    return re.sub(r"[^0-9]", "", phone or "")
 
 
 class LeadRepository:

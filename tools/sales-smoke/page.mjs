@@ -7,14 +7,12 @@ const intentNames = {
   study_faq: '学习咨询',
   lead_capture: '访客留资',
 };
+const standalone = location.pathname.startsWith('/assistant/');
 const sample = new URLSearchParams(location.search).get('sample');
 const sampleNames = { loading: '加载中', empty: '课程为空', error: '接口错误' };
-const activeSample = Object.hasOwn(sampleNames, sample) ? sample : null;
+const activeSample = !standalone && Object.hasOwn(sampleNames, sample) ? sample : null;
 
-// 下拉选项来自本地种子，咨询后也接受接口返回的分类。
-const catalog = new Map([
-  ['sub_backend', { name: '后端开发', children: new Map([['sub_go', 'Go 后端']]) }],
-]);
+const catalog = new Map();
 
 const byId = (id) => document.getElementById(id);
 const chat = byId('chat');
@@ -50,7 +48,7 @@ function courseCard(course) {
   const placeholder = element('span', maskPhones(course.courseName));
   cover.append(placeholder);
 
-  if (/^https?:\/\//i.test(course.coverUrl ?? '')) {
+  if (course.coverUrl && !course.coverUrl.startsWith('https://example.com/') && /^https?:\/\//i.test(course.coverUrl ?? '')) {
     const image = element('img');
     image.alt = `${maskPhones(course.courseName)}封面`;
     image.referrerPolicy = 'no-referrer';
@@ -84,7 +82,7 @@ function renderMessage(message) {
   if (message.role === 'assistant') {
     const { data } = message;
     rememberDirection(data);
-    row.append(element('span', intentNames[data.intent] ?? data.intent, 'intent'));
+    if (!standalone) row.append(element('span', intentNames[data.intent] ?? data.intent, 'intent'));
     const source = data.reply.match(/(?:^|\n)(来源：FAQ《[^》]+》)\s*$/u);
     row.append(element('p', source ? data.reply.slice(0, source.index) : data.reply, 'reply'));
     if (source) row.append(element('p', source[1], 'faq-source'));
@@ -104,13 +102,32 @@ function renderMessage(message) {
   } else {
     row.append(element('p', message.text, 'reply'));
   }
-  if (message.traceId) row.append(element('small', `traceId ${message.traceId}`));
+  if (message.traceId && !standalone) row.append(element('small', `traceId ${message.traceId}`));
   return row;
 }
 
 function updateOptions(select, entries, selected, prompt) {
   select.replaceChildren(new Option(prompt, ''), ...Array.from(entries, ([id, name]) => new Option(name, id)));
   select.value = selected ?? '';
+}
+
+async function loadCatalog() {
+  if (activeSample) return;
+  const url = standalone ? '/assistant/catalog' : 'http://127.0.0.1:8000/assistant/catalog';
+  try {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error();
+    const subjects = await response.json();
+    for (const { subjectId, subjectName, children } of subjects) {
+      catalog.set(subjectId, {
+        name: subjectName,
+        children: new Map(children.map(child => [child.subSubjectId, child.subSubjectName])),
+      });
+    }
+    renderDirections();
+  } catch {
+    byId('catalog-status').textContent = '目录暂时无法加载，可以在咨询框输入想了解的方向。';
+  }
 }
 
 function renderDirections() {
@@ -147,6 +164,10 @@ async function submit(message) {
   await turn;
   if (conversation === owner && !away) render();
 }
+
+byId('suggestions').addEventListener('click', (event) => {
+  if (event.target.tagName === 'BUTTON' && !conversation.pending) void submit(event.target.textContent);
+});
 
 switchButton.addEventListener('click', () => {
   away = !away;
@@ -216,3 +237,4 @@ leadForm.addEventListener('submit', (event) => {
 });
 
 render();
+void loadCatalog();

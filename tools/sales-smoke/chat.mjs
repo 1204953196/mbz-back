@@ -1,4 +1,5 @@
-export const CHAT_URL = 'http://127.0.0.1:8000/api/v1/sales/chat';
+export const CHAT_URL = globalThis.location?.pathname.startsWith('/assistant/')
+  ? '/api/v1/sales/chat' : 'http://127.0.0.1:8000/api/v1/sales/chat';
 
 export function createConversation() {
   return {
@@ -10,11 +11,18 @@ export function createConversation() {
 }
 
 export function maskPhones(text) {
-  return text.replace(/\+?\(?\d(?:[ \t()-]*\d){6,}\)?/g, (match) => {
+  const numbers = /(未列名(?:分类|方向)[ \t]+\d{18,20}(?![\w-]))|\+?\(?\d(?:[ \t()-]*\d){6,}\)?/g;
+  return text.replace(numbers, (match, catalogLabel) => {
+    if (catalogLabel) return catalogLabel;
     const digits = match.replace(/\D/g, '');
     const tail = digits.length > 7 ? 4 : 2;
     return `${digits.slice(0, 3)}****${digits.slice(-tail)}`;
   });
+}
+
+function maskContacts(text) {
+  const wechat = /((?:微信(?:号|账号)?|wechat|\bwx)(?:是|为|叫)?[\s:：=]*)([a-z0-9_-]+)/gi;
+  return maskPhones(text.replace(wechat, '$1****'));
 }
 
 function sampleResponse(payload, sample) {
@@ -83,7 +91,7 @@ export async function sendTurn(conversation, message, request) {
     message,
     context: { ...conversation.context },
   };
-  conversation.messages.push({ role: 'user', text: maskPhones(message) });
+  conversation.messages.push({ role: 'user', text: maskContacts(message) });
   conversation.pending = true;
 
   try {
@@ -107,13 +115,13 @@ export async function sendTurn(conversation, message, request) {
     }
     conversation.messages.push({
       role: 'assistant',
-      data: { ...data, reply: maskPhones(data.reply) },
+      data: { ...data, reply: maskContacts(data.reply) },
       traceId,
     });
   } catch (error) {
     conversation.messages.push({
       role: 'error',
-      text: maskPhones(error.message),
+      text: maskContacts(error.message),
       traceId: error.traceId,
     });
   } finally {

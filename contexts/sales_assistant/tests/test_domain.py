@@ -122,9 +122,15 @@ def test_user_still_unsure_is_directed_to_an_advisor_without_looking_up_courses(
 @pytest.mark.parametrize(
     "restricted_text",
     [
-        "售价 ￥199。", "限时免费。", "课程共 12 学时。",
-        "每节 60 分钟。", "你应该先学 Java 再学 Go。", "保证就业。",
-        "Java 后端工程师是你最应该选择的目标岗位。", "进中大型互联网公司没问题。", "学完就能拿到 offer。",
+        "售价 ￥199。",
+        "限时免费。",
+        "课程共 12 学时。",
+        "每节 60 分钟。",
+        "你应该先学 Java 再学 Go。",
+        "保证就业。",
+        "Java 后端工程师是你最应该选择的目标岗位。",
+        "进中大型互联网公司没问题。",
+        "学完就能拿到 offer。",
     ],
 )
 def test_recommendation_uses_course_name_and_content_and_omits_red_lines(restricted_text: str) -> None:
@@ -193,3 +199,15 @@ def test_extracted_lead_accepts_wechat_without_a_phone() -> None:
 def test_invalid_extracted_lead_is_rejected(payload: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
         LeadFields.model_validate(payload)
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("联系我 199-0000-0000。", "联系我 199****0000。"),
+    ("电话：1234567。", "电话：****。"),
+    ("微信号：test_contact；手机：19900000000", "微信号：****；手机：199****0000"),
+    ("课程 96 分钟，Go 后端", "课程 96 分钟，Go 后端"),
+])
+def test_redact_contacts(text, expected):
+    from contexts.sales_assistant.domain.contacts import redact_contacts
+
+    assert redact_contacts(text) == expected

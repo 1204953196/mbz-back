@@ -13,57 +13,6 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError, OperationalError
 
-from shared.infrastructure.llm.fake import FakeLLMAdapter
-from shared.infrastructure.llm.port import LLMResult
-
-DEMO_INTENTS = {
-    "我想了解 Go 后端": "course_intro",
-    "报名流程是怎样的？缴费后怎么安排？": "enrollment_faq",
-    "可以开发票吗？": "enrollment_faq",
-    "课程适合零基础吗？": "study_faq",
-    "想预约境外线下统考考位，具体怎么安排？": "enrollment_faq",
-}
-DEMO_PHONE = "12345678901"
-DEMO_WECHAT = "demo_contact_01"
-
-
-class DemoLLM(FakeLLMAdapter):
-    """只为文档中的演示输入提供可复现的模型结果。"""
-
-    def chat(
-        self, messages: list[dict], *, temperature: float = 0.7,
-        max_tokens: int | None = None, response_format: str | None = None,
-    ) -> LLMResult:
-        task, text = (item["content"] for item in messages)
-        result: dict[str, str | None] = {}
-        if task.startswith("识别本轮售前意图"):
-            message = json.loads(text)["message"]
-            intent = DEMO_INTENTS.get(message, "direction_guide")
-            if message.startswith("我同意老师联系我，"):
-                intent = "lead_capture"
-            result = {"intent": intent}
-        elif task.startswith("从本轮真实课程"):
-            result = {"reply": json.loads(text)[0]}
-        elif task.startswith("从给定 FAQ"):
-            result = {"reply": text.partition("\n")[2]}
-        elif task.startswith("只抽取本轮用户"):
-            result = {
-                "phone": DEMO_PHONE if f"手机号：{DEMO_PHONE}" in text else None,
-                "wechat": DEMO_WECHAT if f"微信号：{DEMO_WECHAT}" in text else None,
-                "intentSubject": "Go 后端" if "Go 后端" in text else None,
-                "intentPosition": None,
-                "remark": None,
-            }
-
-        self.set_responses([json.dumps(result, ensure_ascii=False)])
-        return super().chat(
-            messages, temperature=temperature, max_tokens=max_tokens, response_format=response_format,
-        )
-
-
-def _demo_model() -> FakeLLMAdapter:
-    return DemoLLM()
-
 
 def configure_demo(*, create_missing: bool = False) -> None:
     """只连接专用演示库，交互模式仅访问本机 MySQL。"""
@@ -126,16 +75,16 @@ def serve() -> None:
     from alembic.config import Config
 
     from alembic import command
-    from api.dependencies import get_llm
     from api.main import app
-    from scripts.seed_data import seed
+    from scripts.sales_assistant import test_catalog
+    from scripts.seed_data import prepare_sales_catalog
     from shared.infrastructure.db.session import get_session_factory
 
     command.upgrade(Config("alembic.ini"), "head")
     with get_session_factory()() as session:
-        counts = seed(session)
-    app.dependency_overrides[get_llm] = _demo_model
-    print(f"MySQL: mbz_sales_demo | 种子课程: {counts['courses']} | 模型: 离线演示桩", flush=True)
+        course_count = prepare_sales_catalog(session)
+    app.include_router(test_catalog)
+    print(f"MySQL: mbz_sales_demo | 项目课程: {course_count} | 模型: 离线演示桩", flush=True)
     uvicorn.run(app, host="127.0.0.1", port=8000)
 
 

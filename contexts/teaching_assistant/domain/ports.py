@@ -26,6 +26,16 @@ class ConversationRepositoryPort(Protocol):
         """按会话 ID + 学员 ID 分页拉取消息，返回 (消息列表, 总数)。"""
         ...
 
+    def list_recent_messages(
+        self,
+        *,
+        conversation_id: str,
+        student_id: str,
+        limit: int = 6,
+    ) -> list[ConversationMessage]:
+        """拉取最近 N 条消息（按时间正序返回），供多轮上下文使用。"""
+        ...
+
     def list_conversations(
         self,
         *,

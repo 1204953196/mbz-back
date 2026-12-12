@@ -11,9 +11,9 @@
 | infrastructure | 课程适配器、FAQ 检索、模型适配、线索及消息仓储 |
 | interface | 冻结请求转换、响应序列化与依赖装配 |
 
-本分支已合入团队主干 `175bbe9`。`api/contracts/sales.py` 和 [课程端口](domain/ports.py) 与本分支对应的 02 §6.4 和 §5.3 签名一致。应用共用团队前缀和异常处理，营销路由由 `api/routes/sales.py` 挂载。领域层依赖标准库和 Pydantic，四层依赖由 `import-linter` 校验。
+本分支已合入团队主干 `4fcf8f0`。`api/contracts/sales.py` 和 [课程端口](domain/ports.py) 与本分支对应的 02 §6.4 和 §5.3 签名一致。应用共用团队前缀和异常处理，营销路由由 `api/routes/sales.py` 挂载。领域层依赖标准库和 Pydantic，四层依赖由 `import-linter` 校验。
 
-课程端口保留以下签名。默认请求走本地种子适配器，HTTP 适配器保留独立的组装入口，分类树缓存 300 秒，课程列表逐轮按两级 ID 查询。
+课程端口保留以下签名。默认请求走本地种子适配器，设置 `COURSE_API_MODE=http` 和 `COURSE_API_BASE_URL` 为课程服务基础地址后重启，即通过 HTTP 适配器读取课程，分类树缓存 300 秒，课程列表逐轮按两级 ID 查询。
 
 ```python
 def get_all_subject(self) -> list[dict]: ...
@@ -21,6 +21,54 @@ def get_front_course_list(self, subject_id: str, sub_subject_id: str) -> list[di
 ```
 
 POST /api/v1/sales/chat 使用 conversationId、可空或省略的 userId、message 以及 context 中的 subjectId、subSubjectId。成功响应原样回传 data.sessionId，成功与错误体的 traceId 均对应响应头 X-Trace-Id。走统一响应包裹 {code, message, data, traceId}。手机号或微信号仅在访客明确同意后通过 message 送入现有聊天接口，页面显示脱敏手机号。
+
+## 当前版本验收
+
+在仓库根目录运行 `.\.venv\Scripts\python.exe -m scripts.sales_assistant`，打开终端输出的“课程咨询网页”地址。默认端口为 `8012`，被占用时自动换用可用端口。先问“有哪些课程？”，再依次回复“人工智能”“大模型算法开发岗”，应看到四张课程卡，其中《第五模块: Transformer热身赛》为 88 分钟。
+
+本地目录使用 2026-12-11 从官网核验的 38 门课程和两门单列的 Go 演示课。独立助手、营销演示 API 和平台种子命令均从[项目课程快照](../../data/sales_courses.json)补齐缺少的记录。快照中的课程 ID 与官网一致，时长按官网方式从秒换算为整数分钟。5 门课程的二级分类缺少官方名称，保留原分类 ID。《汽车销售系统 (前后端分离项目)》和《MYSQL技术》缺少总时长，页面显示“时长待确认”。
+
+独立网页与团队接口均支持离线 FAQ 和确认留资。“能开发票吗？”应返回完整条目和来源。重复提交同一会话同一联系方式应返回原线索 ID。新写入的咨询记录会遮蔽可识别的电话和微信号，确认后的完整联系方式保存在 `leads`。
+
+### 学生 FAQ 的来源与验收
+
+独立网页和平台 API 共用同一套模型配置。使用 DeepSeek 时，在本机 `.env` 设置
+`LLM_PROVIDER=deepseek`、`LLM_MODEL=deepseek-v4-pro` 和自己的 `DEEPSEEK_API_KEY`，重启服务后生效。
+独立网页也可通过 `python -m scripts.sales_assistant --deepseek` 显式启用。设置 `LLM_PROVIDER=fake` 可离线运行。
+
+`DEEPSEEK_CALL_LIMIT` 控制从启用计数器起的累计请求次数，可设置为 0 至 2,000,000。每次发送前持久占用一个名额，流式请求、失败请求和重试均计入。FAQ 原题和直接查到的单门课程资料可在额度用完后继续使用。默认计数文件为仓库下的 `.deepseek-usage/calls`，文件字节数即累计次数。重启、升级和备份时需保留它；并行实例需通过 `DEEPSEEK_USAGE_FILE` 指向同一支持文件锁的持久文件。此计数仅覆盖接入该文件的服务，历史用量另查供应商账单。
+
+已知原题直接返回审核过的正文。遇到新问法时，模型根据本轮问题、同一会话上次的 FAQ 和已审核资料，
+按提问顺序选出相关条目。服务端逐条取回正文，并为每条答复保留来源。资料只写了每周总排班时，
+询问某个周日能否答疑会提示核实具体安排。模型接入测试使用真实适配器构造 HTTP 请求，由本地测试替身返回供应商响应。
+
+要复验模型本身的回答质量，请准备专用 MySQL 测试库 `mbz_test` 和本机 DeepSeek 密钥，在仓库根目录执行以下命令。
+该测试会向 DeepSeek 官方接口发送两个入口各 32 道独立改写题，逐题检查模型调用回执、FAQ 来源和原稿事实。
+启动时先核对官方账户可用状态。若账户无可用余额，会在付费请求前结束测试并给出原因。
+
+```powershell
+$env:RUN_SALES_LIVE = '1'
+.\.venv\Scripts\python.exe -m pytest contexts/sales_assistant/tests/test_live_student_faq.py -q
+Remove-Item Env:RUN_SALES_LIVE
+```
+
+[学生原稿](../../data/sales_faq/student.md)保留交付稿前半部分的全部标准问答。[对客答复](../../data/sales_faq/replies.json)与原题按标题对应，`null` 表示逐字采用原答。营销入口据此读取答复，`data/faq.md` 由同一份内容生成，供共享检索使用。
+
+更新原稿时，先对照变更核对相关服务条件、对客表述和[逐题验收要点](tests/fixtures/student_faq_expectations.json)，再更新 `source_sha256` 并重新生成。生成器会报告新原稿的摘要。`--check --source <学生交付稿路径>` 可以直接校验含场景题附录的原始交付文件。测试通过两个 HTTP 入口检查完整原题及拆开的问句，并在回复正文中验证业务条件。
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.build_sales_faq
+.\.venv\Scripts\python.exe -m scripts.build_sales_faq --check
+.\.venv\Scripts\python.exe -m pytest contexts/sales_assistant/tests/test_student_faq.py -q
+```
+
+### 拒绝回电验收
+
+独立营销助手和团队 API 都必须通过此用例。分别向两个入口的 `POST /api/v1/sales/chat` 发送带虚构联系方式的拒绝消息，覆盖直接拒绝回电、同一条消息中先同意联系再拒绝回电，以及拒绝回拨。每次使用新会话，确认响应为 HTTP 200、`leadCaptured=false`、`leadId=null`，并通过独立 MySQL 测试库和 VIP 桩分别核对线索数为 0、调用次数为 0。
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest contexts/sales_assistant/tests/test_customer_assistant.py -k refused_callback
+```
 
 ## 新版数据库契约
 
@@ -91,7 +139,7 @@ if (Test-Path -LiteralPath '.\mbz-back\tools\sales-smoke\index.html') { Set-Loca
 .\.venv\Scripts\python.exe -m http.server 5173 --bind 127.0.0.1 --directory tools/sales-smoke
 ```
 
-1. 发送“想学编程”。选一级“后端开发”，发送“后端开发”，再选二级“Go 后端”，发送“我想了解 Go 后端”。核对消息区和课程卡。
+1. 选择一级“人工智能”和二级“大模型算法开发岗”，发送“有哪些课程？”。核对课程名、简介和时长。再选择“数据库开发 / 数据库与JDBC”，确认《MYSQL技术》显示“时长待确认”。
 2. 发送“可以开发票吗？”、“课程适合零基础吗？”及“报名流程是怎样的？缴费后怎么安排？”，分别核对回复末尾的条目标题。
 3. 在同一窗口用演示微信 demo_contact_01 勾选本人同意，确认提交两次。记录两次相同的 leadId、当前 conversationId、成功发送的总轮数以及 Network 中的 traceId。
 4. 临时切出再切回，确认当前消息与方向仍在。关闭并重开，记录新会话 ID。
@@ -117,8 +165,8 @@ if (Test-Path -LiteralPath '.\mbz-back\scripts\demo_sales.py') { Set-Location -L
 
 | 项目 | 当前状态和验收证据 |
 | --- | --- |
-| 部署 SHA 与健康接口 | 主干 `175bbe9` 已有 Docker Compose 和部署手册。公网地址与实际构建 SHA 待组长确认。按实际镜像或发布记录核对 SHA，并记录两条健康接口的 HTTP 状态、`traceId` 和数据库状态。 |
-| MySQL 回查 | 主干 `175bbe9` 已采用 MySQL 8，D-17 将会话消息拆成 `sales_messages` 与 `teaching_messages`。本分支已适配新表。上线时按实际部署 SHA，用虚构联系方式回查线索、营销消息及 VIP 桩状态。 |
-| 真实模型与 FAQ | 待在组长提供的模型环境重跑 10 条意图，逐项写明期望、实际和是否匹配，并核对 FAQ 来源及留资确认。本地 data/faq.md 有 13 条，指南要求的 30 条及组员 3 索引联调待补齐。 |
-| 统一 Vue | 主干 `175bbe9` 的 `deploy/html/index.html` 是部署占位页。确认统一 Vue 仓库、分支和 SHA 后，回归正式双标签、共享 Axios、组件测试与构建，记录命令和版本。 |
-| 同一部署版本回归 | 本地同进程回归已通过上表场景。待 D9 实际部署版本确认后复跑，并记录同一 SHA 的线上结果。 |
+| 联调 SHA 与健康接口 | 主干使用本机 MySQL 8。确认联调版本的提交 SHA 和实际 API 地址，记录两条健康接口的 HTTP 状态、`traceId` 和数据库状态。 |
+| MySQL 回查 | D-17 将会话消息拆成 `sales_messages` 与 `teaching_messages`。本分支已适配新表。联调时按同一提交 SHA，用虚构联系方式回查线索、营销消息及 VIP 桩状态。 |
+| 真实模型与 FAQ | 本地 FAQ 已覆盖学生原稿 32 题和平台补充题。真实模型环境的意图、FAQ 来源、留资确认，以及组员 3 的共享检索索引仍待联调。 |
+| 统一 Vue | 确认统一 Vue 仓库、分支和 SHA 后，回归正式双标签、共享 Axios、组件测试与构建，记录命令和版本。 |
+| 同一联调版本回归 | 本地同进程回归已通过上表场景。确认 D9 联调版本后复跑，并记录同一 SHA 的结果。 |

@@ -18,7 +18,7 @@ if (Test-Path -LiteralPath '.\mbz-back\tools\sales-smoke\index.html') { Set-Loca
 .\.venv\Scripts\python.exe -m http.server 5173 --bind 127.0.0.1 --directory tools/sales-smoke
 ```
 
-打开 [真实接口模式](http://127.0.0.1:5173/)，在浏览器 Network 选中发往 `http://127.0.0.1:8000/api/v1/sales/chat` 的 POST 查看收发内容。共享 CORS 配置允许 `http://127.0.0.1:5173`。用种子方向“后端开发 / Go 后端”可查看课程卡，选项也会纳入聊天接口已返回的分类。
+打开 [真实接口模式](http://127.0.0.1:5173/)，在浏览器 Network 选中发往 `http://127.0.0.1:8000/api/v1/sales/chat` 的 POST 查看收发内容。共享 CORS 配置允许 `http://127.0.0.1:5173`。选择“人工智能 / 大模型算法开发岗”，发送“有哪些课程？”可查看官网课程卡。Go 示例位于“本地演示课程 / Go 后端”。
 
 模拟模式可独立检查 [loading](http://127.0.0.1:5173/?sample=loading)、[empty](http://127.0.0.1:5173/?sample=empty)、[error](http://127.0.0.1:5173/?sample=error)。打开对应地址后发送任意咨询。使用 Node.js 22 或更新版本可运行会话与请求回归测试。
 

@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from api.handlers import register_exception_handlers
 from api.routes import analytics, health, practice, sales, teaching
+from contexts.sales_assistant.interface.dependencies import sales_lifespan
 from shared.infrastructure.config import get_settings
 from shared.infrastructure.llm.factory import close_llm_cache
 from shared.infrastructure.observability.logging import configure_logging, get_logger
@@ -25,11 +26,14 @@ APP_DESCRIPTION = "码帮智 · 教育智能体平台 —— 后端服务（组�
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+async def lifespan(app: FastAPI) -> AsyncIterator[dict]:
     """应用生命周期：关闭时释放 LLM 底层连接池。"""
-    yield
-    close_llm_cache()
-    logger.info("event=app_shutdown")
+    try:
+        async with sales_lifespan(app) as state:
+            yield state
+    finally:
+        close_llm_cache()
+        logger.info("event=app_shutdown")
 
 
 def create_app() -> FastAPI:

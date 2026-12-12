@@ -2,21 +2,25 @@
   {
     "message": "我以为一对一是老师从头直播讲一遍。实际看视频、提问和老师辅导分别怎么进行？",
     "expectedIntent": "study_faq",
-    "sourceTitle": "上课形式是怎样的？是直播还是录播？"
+    "sourceTitle": "上课形式是怎样的？是直播还是录播？",
+    "expectedFact": "辅导日每天在线答疑 14 小时"
   },
   {
     "message": "我每周轮班，白班和夜班交替，学习计划里每天的时间怎么填才真实？",
     "expectedIntent": "study_faq",
-    "sourceTitle": "每天要学几个小时？学习时间怎么填？"
+    "sourceTitle": "每天要学几个小时？学习时间怎么填？",
+    "expectedFact": "把不同日期能学习的时段分别告诉指导老师"
   },
   {
     "message": "我收到 VIP 班的缴费确认了，下一步在哪里报到、怎么对接老师？",
     "expectedIntent": "enrollment_faq",
-    "sourceTitle": "报名流程是怎样的？缴费后怎么安排？"
+    "sourceTitle": "报名流程是怎样的？缴费后怎么安排？",
+    "expectedFact": "缴费后先填写入学报到信息"
   },
   {
     "message": "公司给我报销，抬头和税号要在付款前填，还是下单后再登记？",
     "expectedIntent": "enrollment_faq",
-    "sourceTitle": "可以开发票吗？"
+    "sourceTitle": "可以开发票吗？",
+    "expectedFact": "下单后联系客服登记开票信息"
   }
 ]

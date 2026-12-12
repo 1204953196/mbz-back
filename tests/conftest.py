@@ -168,6 +168,14 @@ def pytest_configure(config):  # noqa: D103
     reset_engine_cache()
 
 
+@pytest.fixture
+def team_app_factory():
+    """在集成测试中按需创建包含所有领域路由的团队应用。"""
+    from api.main import create_app
+
+    return create_app
+
+
 @pytest.fixture(scope="session")
 def test_database_url() -> str:
     """本次测试使用的库连接串。"""
