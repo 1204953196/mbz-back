@@ -21,6 +21,7 @@ from api.dependencies import get_llm, get_session, get_settings_dep
 from contexts.teaching_assistant.application.ask import AnswerQuestionUseCase
 from contexts.teaching_assistant.domain.constants import (
     DEFAULT_TOP_K,
+    FALLBACK_SCORE_THRESHOLD,
     VECTOR_COLLECTION_NAME,
     VECTOR_SCORE_THRESHOLD,
 )
@@ -72,7 +73,8 @@ def _run_ask(
     settings: Settings,
     threshold: float | None = None,
     top_k: int | None = None,
-) -> dict:
+    fallback_threshold: float | None = FALLBACK_SCORE_THRESHOLD,
+) -> tuple[dict, AnswerQuestionUseCase]:
     """执行答疑用例（契约接口与调试台共用同一套编排）。"""
     use_case = AnswerQuestionUseCase(
         llm=llm,
@@ -85,13 +87,14 @@ def _run_ask(
             if threshold is not None
             else max(settings.retrieval_threshold, VECTOR_SCORE_THRESHOLD)
         ),
+        fallback_threshold=fallback_threshold,
     )
     result = use_case.execute(
         conversation_id=request.conversation_id,
         student_id=request.student_id,
         question=request.message,
     )
-    return ok(to_payload(result)).to_payload()
+    return ok(to_payload(result)).to_payload(), use_case
 
 
 @router.post("/ask", summary="课件答疑", response_model=None)
@@ -103,13 +106,14 @@ def ask(
     settings: Settings = Depends(get_settings_dep),
 ) -> dict:
     """基于 PDF 课件切片的 RAG 答疑（阈值固定 max(RETRIEVAL_THRESHOLD, 0.45)）。"""
-    return _run_ask(
+    payload, _ = _run_ask(
         request,
         session=session,
         llm=llm,
         retrieval=retrieval,
         settings=settings,
     )
+    return payload
 
 
 @router.post("/console/ask", include_in_schema=False)
@@ -121,10 +125,16 @@ def console_ask(
     settings: Settings = Depends(get_settings_dep),
     threshold: float | None = Query(None, ge=0.0, le=1.0),
     top_k: int | None = Query(None, ge=1, le=20, alias="topK"),
+    fallback_threshold: float | None = Query(
+        FALLBACK_SCORE_THRESHOLD,
+        ge=0.0,
+        le=1.0,
+        alias="fallbackThreshold",
+    ),
 ) -> dict:
-    """调试台口径的答疑：可临时覆盖阈值与 topK，用来定位“为什么没命中”。"""
+    """调试台口径的答疑：可临时覆盖阈值、topK 与二级阈值，并返回兜底原因。"""
     _ensure_console_enabled(settings)
-    return _run_ask(
+    payload, use_case = _run_ask(
         request,
         session=session,
         llm=llm,
@@ -132,7 +142,20 @@ def console_ask(
         settings=settings,
         threshold=threshold,
         top_k=top_k,
+        fallback_threshold=fallback_threshold,
     )
+    payload["debug"] = {
+        "reason": use_case.last_reason,
+        "retrievalPass": use_case.last_retrieval_pass,
+        "retrievalQuery": use_case.last_retrieval_query,
+        "historyCount": use_case.last_history_count,
+        "threshold": (
+            threshold if threshold is not None else max(settings.retrieval_threshold, VECTOR_SCORE_THRESHOLD)
+        ),
+        "fallbackThreshold": fallback_threshold,
+        "topK": top_k or DEFAULT_TOP_K,
+    }
+    return payload
 
 
 def _ensure_console_enabled(settings: Settings) -> None:

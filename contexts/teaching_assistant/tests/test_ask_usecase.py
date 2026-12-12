@@ -8,11 +8,16 @@ from datetime import UTC, datetime
 import pytest
 
 from contexts.teaching_assistant.application.ask import AnswerQuestionUseCase
-from contexts.teaching_assistant.domain.constants import FALLBACK_ANSWER, HISTORY_LIMIT
+from contexts.teaching_assistant.domain.constants import (
+    EXTRACT_NOTICE,
+    FALLBACK_ANSWER,
+    FALLBACK_SCORE_THRESHOLD,
+    HISTORY_LIMIT,
+)
 from contexts.teaching_assistant.domain.errors import ConversationStoreException
 from contexts.teaching_assistant.domain.models import ConversationMessage, ConversationSummary
 from contexts.teaching_assistant.domain.ports import ConversationRepositoryPort
-from shared.common.exception.base import BadRequestException
+from shared.common.exception.base import BadRequestException, LLMUnavailableException
 from shared.infrastructure.llm.fake import FakeLLMAdapter
 from shared.infrastructure.retrieval.port import RetrievalPort
 
@@ -168,13 +173,62 @@ def test_answer_with_citation_returns_source_and_persists():
     assert repository.messages[1].sources[0]["headingPath"] == "第2章 > goroutine"
 
 
-def test_invalid_llm_output_falls_back_after_retry():
+class UnavailableLLM:
+    """模拟大模型完全不可用（网络/额度/密钥问题）。"""
+
+    def chat(self, *args, **kwargs):
+        raise LLMUnavailableException("模拟大模型不可用")
+
+    def stream(self, *args, **kwargs):
+        raise LLMUnavailableException("模拟大模型不可用")
+
+
+def test_llm_unavailable_returns_extractive_answer():
+    """LLM 挂了不能报错：退化为课件原文摘录，仍然 answered=true 且带溯源。"""
+    results = [_chunk("课件原话：MVC 把数据、视图、控制三层职责分开。")]
+    repository = InMemoryConversationRepository()
+    use_case = AnswerQuestionUseCase(
+        llm=UnavailableLLM(),
+        retrieval=FakeRetrieval(results),
+        repository=repository,
+    )
+    result = use_case.execute(conversation_id="conv_1", student_id="stu_1", question="MVC 是什么")
+    assert result.answered is True
+    assert EXTRACT_NOTICE in result.answer
+    assert "MVC 把数据、视图、控制三层职责分开" in result.answer
+    assert len(result.sources) == 1
+    assert use_case.last_reason == "llm_unavailable"
+    assert len(repository.messages) == 2
+
+
+def test_second_pass_retrieval_rescues_low_score_candidate():
+    """一级阈值 0.35 没命中时，用 0.30 的候选再问一次，交给 LLM 裁决。"""
+    results = [
+        {
+            "text": "低分但仍相关的课件片段",
+            "score": 0.32,
+            "metadata": {"chapterId": "cha_x", "title": "t", "headingPath": "h"},
+        }
+    ]
+    response = json.dumps({"answer": "答案", "cited": [1]}, ensure_ascii=False)
+    use_case, _, retrieval, _ = _use_case(results=results, responses=[response])
+    result = use_case.execute(conversation_id="conv_1", student_id="stu_1", question="问题")
+    assert result.answered is True
+    assert len(retrieval.calls) == 2
+    assert retrieval.calls[1]["threshold"] == FALLBACK_SCORE_THRESHOLD
+    assert use_case.last_retrieval_pass == "fallback"
+
+
+def test_invalid_llm_output_returns_extractive_fallback():
+    """两次都解析不出 JSON → 不再丢弃答案，退化为原文摘录。"""
     results = [_chunk("闭包是函数和其词法环境的组合。")]
     use_case, llm, _, repository = _use_case(results=results, responses=["not json", "still not json"])
     result = use_case.execute(conversation_id="conv_1", student_id="stu_1", question="什么是闭包？")
-    assert result.answered is False
-    assert result.answer == FALLBACK_ANSWER
-    assert result.sources == []
+    assert result.answered is True
+    assert EXTRACT_NOTICE in result.answer
+    assert "闭包是函数和其词法环境的组合" in result.answer
+    assert len(result.sources) == 1
+    assert use_case.last_reason == "llm_parse_failed"
     assert llm.call_count == 2
     assert len(repository.messages) == 2
 
@@ -319,6 +373,22 @@ def test_follow_up_question_uses_previous_question_for_retrieval():
     use_case.execute(conversation_id="conv_1", student_id="stu_1", question="它有什么优点？")
     assert retrieval.calls[0]["query"] == "LangGraph 是什么？ 它有什么优点？"
     assert "它有什么优点？" in llm.last_messages[-1]["content"]
+
+
+def test_predicate_first_follow_up_is_rewritten():
+    """“有什么作用”没主语，检索前要拼上一轮问题，否则 0 命中。"""
+    results = [_chunk("知识图谱是把实体与关系组织成图结构。")]
+    response = json.dumps({"answer": "用于查询与推理。", "cited": [1]}, ensure_ascii=False)
+    use_case, _, retrieval, repository = _use_case(results=results, responses=[response])
+    repository.messages.extend(
+        [
+            _history_message("user", "什么是知识图谱？", index=1),
+            _history_message("assistant", "是把实体与关系组织成图结构。", index=2),
+        ]
+    )
+    result = use_case.execute(conversation_id="conv_1", student_id="stu_1", question="有什么作用")
+    assert retrieval.calls[0]["query"] == "什么是知识图谱？ 有什么作用"
+    assert result.answered is True
 
 
 def test_standalone_question_is_not_rewritten():
