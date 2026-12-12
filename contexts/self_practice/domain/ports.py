@@ -43,6 +43,7 @@ class Question(BaseModel):
     """multi_choice: {"indexes": [0, 2]} / code_fill: {"values": [...]} / 其余: {"points": [...]}"""
 
     explanation: str = ""
+    review_degraded: bool = False
 
 
 class QuestionPlan(BaseModel):
@@ -90,3 +91,7 @@ class GradingPort(Protocol):
     def grade(self, questions: list[dict], answers: list[dict]) -> list[GradeResult]:
         """不定项选择/代码填空确定性判分；论述/场景调 LLM；单题异常隔离（D-11）。"""
         ...
+
+
+class TaskLeaseLost(RuntimeError):
+    """后台任务租约已被其他工作进程接管，当前进程不得再写入。"""

@@ -1,0 +1,217 @@
+"""练习仓储。沿用组长维护的 ORM 与数据库事务。"""
+
+from collections.abc import Callable
+from datetime import datetime, timedelta
+from os import getenv
+
+from sqlalchemy import delete, exists, func, or_, select
+from sqlalchemy.orm import Session
+
+from contexts.self_practice.domain.rules import DAILY_LIMITS
+from shared.common.exception.base import ConflictException, DailyQuotaExceededException, NotFoundException
+from shared.common.util.date_util import china_today_end_utc, china_today_start_utc, utcnow
+from shared.infrastructure.db.models.courses import Course
+from shared.infrastructure.db.models.practice_answers import PracticeAnswer
+from shared.infrastructure.db.models.practice_questions import PracticeQuestion
+from shared.infrastructure.db.models.practice_sessions import PracticeSession
+from shared.infrastructure.db.models.student_courses import StudentCourse
+from shared.infrastructure.db.models.students import Student
+from shared.infrastructure.db.models.videos import Video
+
+
+class PracticeRepository:
+    """集中负责查询、并发锁和持久化。"""
+
+    def __init__(
+        self, session: Session, *, guard: Callable[[Session], None] | None = None,
+        on_reserve: Callable[[Session, str], None] | None = None,
+    ):
+        self.session = session
+        self.guard = guard
+        self.on_reserve = on_reserve
+
+    def course(self, student_id: str, course_id: str) -> Course:
+        """仅允许读取学生已购的课程。"""
+        purchased = exists().where(
+            StudentCourse.student_id == student_id, StudentCourse.course_id == course_id
+        )
+        course = self.session.scalar(select(Course).where(Course.id == course_id, purchased))
+        if course is None:
+            raise NotFoundException("未找到该学生的已购课程")
+        return course
+
+    def videos(self, course_id: str) -> list[Video]:
+        """按课程读取本地同步的课件文本与来源元数据。"""
+        query = select(Video).where(Video.course_id == course_id)
+        return list(self.session.scalars(query.order_by(Video.sort_order, Video.id)))
+
+    def reserve(self, session: PracticeSession) -> None:
+        """在学生行锁内计数并占用额度，提交后释放锁再调用模型。"""
+        # 素材查询可能已经打开一致性读视图。先结束只读事务，再开始配额事务。
+        self.session.rollback()
+        now = utcnow()
+        with self.session.begin():
+            if self.guard is not None:
+                self.guard(self.session)
+            student = self.session.scalar(
+                select(Student.id).where(Student.id == session.student_id).with_for_update()
+            )
+            if student is None:
+                raise NotFoundException("学生不存在")
+            # 异常退出可能留下没有题目的会话，只回收超时占位，保留已出题未交卷的记录。
+            self.session.execute(
+                delete(PracticeSession).where(
+                    PracticeSession.student_id == session.student_id,
+                    PracticeSession.session_type == session.session_type,
+                    PracticeSession.status == "in_progress",
+                    PracticeSession.question_count == 0,
+                    PracticeSession.started_at < now - timedelta(minutes=30),
+                )
+            )
+            count = self._quota_count(session.student_id, session.session_type, now)
+            limit = self._daily_limit(session.session_type)
+            if count >= limit:
+                raise DailyQuotaExceededException(
+                    f"今日出题次数已达上限（已用 {count}/{limit} 次，含未交卷）"
+                )
+            session.started_at = now
+            self.session.add(session)
+            if self.on_reserve is not None:
+                self.on_reserve(self.session, session.id)
+
+    @staticmethod
+    def _daily_limit(session_type: str) -> int:
+        limit = DAILY_LIMITS[session_type]
+        # 只由隔离库的本地启动器设置，正式应用保留冻结限额。
+        if session_type == "practice":
+            limit = int(getenv("MBZ_LOCAL_PRACTICE_DAILY_LIMIT", str(limit)))
+        return limit
+
+    def _quota_count(self, student_id: str, session_type: str, now: datetime) -> int:
+        """统计当日已占用额度；超过 30 分钟的空占位视为可回收，不阻塞预检。"""
+        count = self.session.scalar(
+            select(func.count())
+            .select_from(PracticeSession)
+            .where(
+                PracticeSession.student_id == student_id,
+                PracticeSession.session_type == session_type,
+                PracticeSession.started_at >= china_today_start_utc(now),
+                PracticeSession.started_at < china_today_end_utc(now),
+                or_(
+                    PracticeSession.question_count > 0,
+                    PracticeSession.started_at >= now - timedelta(minutes=30),
+                ),
+            )
+        )
+        return int(count or 0)
+
+    def check_quota(self, student_id: str, session_type: str) -> None:
+        """在入队前做只读预检；正式占额仍由 reserve 在学生行锁内完成。"""
+        self.session.rollback()
+        now = utcnow()
+        count = self._quota_count(student_id, session_type, now)
+        limit = self._daily_limit(session_type)
+        if count >= limit:
+            raise DailyQuotaExceededException(
+                f"今日出题次数已达上限（已用 {count}/{limit} 次，含未交卷）"
+            )
+
+    def current(self, student_id: str, session_type: str) -> PracticeSession | None:
+        """读取最近一份已出题、未交卷的试卷，供刷新后恢复。"""
+        return self.session.scalar(
+            select(PracticeSession)
+            .where(
+                PracticeSession.student_id == student_id,
+                PracticeSession.session_type == session_type,
+                PracticeSession.status == "in_progress",
+                PracticeSession.question_count > 0,
+            )
+            .order_by(PracticeSession.started_at.desc(), PracticeSession.id.desc())
+            .limit(1)
+        )
+
+    def write_questions(self, practice: PracticeSession, rows: list[PracticeQuestion]) -> None:
+        """原子写入题目和最终题量。"""
+        with self.session.begin():
+            if self.guard is not None:
+                self.guard(self.session)
+            # 若占位已由后续请求回收，迟到的生成结果不能写入旧会话。
+            current = self.session.scalar(
+                select(PracticeSession).where(
+                    PracticeSession.id == practice.id, PracticeSession.student_id == practice.student_id
+                ).with_for_update()
+            )
+            if current is None:
+                raise ConflictException("出题已超时，请重新发起")
+            if current.question_count:
+                raise ConflictException("试卷已生成")
+            current.question_count = len(rows)
+            self.session.add_all(rows)
+
+    @staticmethod
+    def new_session(**fields) -> PracticeSession:
+        return PracticeSession(**fields)
+
+    @staticmethod
+    def new_question(**fields) -> PracticeQuestion:
+        return PracticeQuestion(**fields)
+
+    def store_answers(self, rows: list[dict]) -> None:
+        self.session.add_all(PracticeAnswer(**row) for row in rows)
+
+    def release(self, practice_id: str) -> None:
+        """生成未完成时撤销占额。题目和计数处在同一事务中。"""
+        self.session.rollback()
+        with self.session.begin():
+            self.session.execute(
+                delete(PracticeSession).where(
+                    PracticeSession.id == practice_id,
+                    PracticeSession.question_count == 0,
+                    PracticeSession.status == "in_progress",
+                )
+            )
+
+    def owned(self, practice_id: str, student_id: str, *, lock: bool = False) -> PracticeSession:
+        if lock and self.guard is not None:
+            self.guard(self.session)
+        practice = self.reservation(practice_id, student_id, lock=lock)
+        if practice is None or not practice.question_count:
+            raise NotFoundException("练习记录不存在")
+        return practice
+
+    def reservation(self, practice_id: str, student_id: str, *, lock: bool = False) -> PracticeSession | None:
+        """查询由当前学员持有的卷号，包括尚未填题的占位。"""
+        query = select(PracticeSession).where(
+            PracticeSession.id == practice_id,
+            PracticeSession.student_id == student_id,
+        )
+        if lock:
+            query = query.with_for_update()
+        return self.session.scalar(query)
+
+    def questions(self, practice_id: str) -> list[PracticeQuestion]:
+        rows = self.session.scalars(
+            select(PracticeQuestion).where(PracticeQuestion.practice_id == practice_id)
+        )
+        # 现有 JSON 内保存题序，早期记录缺少题序时按创建时间与 ID 排列。
+        return sorted(rows, key=lambda row: ((row.content or {}).get("_position", 0), row.created_at, row.id))
+
+    def answers(self, practice_id: str) -> list[PracticeAnswer]:
+        return list(
+            self.session.scalars(select(PracticeAnswer).where(PracticeAnswer.practice_id == practice_id))
+        )
+
+    def history(self, student_id: str, mode: str | None, page: int, size: int) -> tuple[list, int]:
+        query = select(PracticeSession).where(
+            PracticeSession.student_id == student_id,
+            PracticeSession.status == "submitted",
+        )
+        if mode:
+            query = query.where(PracticeSession.session_type == mode)
+        count = self.session.scalar(select(func.count()).select_from(query.subquery())) or 0
+        rows = self.session.scalars(
+            query.order_by(PracticeSession.submitted_at.desc(), PracticeSession.id)
+            .offset((page - 1) * size)
+            .limit(size)
+        )
+        return list(rows), count

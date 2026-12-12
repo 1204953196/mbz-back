@@ -208,6 +208,14 @@
   var state = { messages: [], selected: null, busy: false };
   var samples = ["什么是知识图谱？", "MCP 是什么？", "LangGraph 是什么？", "什么是 MVC 架构？", "它有什么优点？"];
 
+  var REASON_TEXT = {
+    no_chunks: "检索未命中：该问法得分低于阈值",
+    llm_fallback: "模型判定课件片段不足以回答",
+    llm_parse_failed: "模型输出不可解析，已用课件原文摘录",
+    llm_unavailable: "大模型不可用，已用课件原文摘录",
+    empty_answer: "模型返回了空答案"
+  };
+
   var $ = function (id) { return document.getElementById(id); };
   var chat = $("chat");
   var input = $("input");
@@ -270,6 +278,15 @@
       if (typeof meta.sourceCount === "number") m.appendChild(el("span", "", "sources " + meta.sourceCount));
       if (typeof meta.threshold === "number") {
         m.appendChild(el("span", "", "阈值 " + meta.threshold + " · topK " + meta.topK));
+      }
+      if (meta.reason && meta.reason !== "ok") {
+        m.appendChild(el("span", "tag warn", "原因 " + (REASON_TEXT[meta.reason] || meta.reason)));
+      }
+      if (meta.retrievalPass === "fallback") {
+        m.appendChild(el("span", "tag", "二级检索（低阈值候选）"));
+      }
+      if (meta.retrievalQuery) {
+        m.appendChild(el("span", "", "检索词 " + meta.retrievalQuery));
       }
       if (meta.traceId) m.appendChild(el("span", "", "traceId " + meta.traceId));
       if (meta.code !== undefined && meta.code !== 0) m.appendChild(el("span", "tag bad", "code=" + meta.code));
@@ -480,6 +497,10 @@
         threshold: thr,
         topK: topk,
         traceId: body.traceId,
+        reason: body.debug ? body.debug.reason : "",
+        retrievalPass: body.debug ? body.debug.retrievalPass : "",
+        retrievalQuery: body.debug && body.debug.retrievalQuery &&
+          body.debug.retrievalQuery !== text ? body.debug.retrievalQuery : "",
         sources: sources,
         index: idx,
         raw: body
