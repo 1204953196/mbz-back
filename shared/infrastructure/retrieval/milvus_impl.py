@@ -64,11 +64,13 @@ class MilvusRetrievalImpl:
         store: MilvusVectorStore | None = None,
         uri: str | None = None,
         token: str | None = None,
+        timeout: float = 60.0,
     ) -> None:
         self._session_factory = session_factory
         self._embedder = embedder
         self._uri = uri
         self._token = token
+        self._timeout = float(timeout)
         self._store = store
         self._lock = threading.Lock()
 
@@ -148,7 +150,9 @@ class MilvusRetrievalImpl:
                 if self._store is None:
                     if not self._uri:
                         raise MilvusUnavailableError("未配置 Milvus 地址（milvus_uri）")
-                    self._store = get_milvus_store(self._uri, self._token)
+                    self._store = get_milvus_store(
+                        self._uri, self._token, self._timeout
+                    )
         return self._store
 
     def _encode(self, query: str, model_name: str, dim: int) -> list[float] | None:

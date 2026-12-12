@@ -89,6 +89,7 @@ def get_index_builder():
             index_root=settings.kb_index_root,
             uri=settings.milvus_uri or None,
             token=settings.milvus_token or None,
+            timeout=float(settings.milvus_timeout),
         )
     return LocalIndexBuilder()
 

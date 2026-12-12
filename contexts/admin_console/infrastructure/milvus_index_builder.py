@@ -39,11 +39,13 @@ class MilvusIndexBuilder:
         store: MilvusVectorStore | None = None,
         uri: str | None = None,
         token: str | None = None,
+        timeout: float = 60.0,
     ) -> None:
         self._root = Path(index_root) if index_root else kb_root()
         self._store = store
         self._uri = uri
         self._token = token
+        self._timeout = float(timeout)
 
     @property
     def root(self) -> Path:
@@ -53,7 +55,7 @@ class MilvusIndexBuilder:
         if self._store is None:
             if not self._uri:
                 raise RuntimeError("未配置 Milvus 地址（milvus_uri）")
-            self._store = get_milvus_store(self._uri, self._token)
+            self._store = get_milvus_store(self._uri, self._token, self._timeout)
         return self._store
 
     def build(

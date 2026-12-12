@@ -506,3 +506,36 @@ def test_active_version_payload():
     assert payload["modelName"] == "fake-embedder"
     assert payload["dim"] == 4
     assert payload["isActive"] is True
+
+# ----------------------------------------------------------------------
+# 超时配置透传
+# ----------------------------------------------------------------------
+def test_timeout_is_passed_to_milvus_client(monkeypatch):
+    """配置里的 MILVUS_TIMEOUT 必须真的传到 Milvus 客户端。
+
+    配了不生效是最隐蔽的一种坏：连接卡住时会一直挂着，
+    请求线程被拖死，而日志里看不出任何异常。
+    """
+    import shared.infrastructure.retrieval.milvus_impl as impl_mod
+
+    captured: dict[str, Any] = {}
+
+    class _RecordingStore:
+        def __init__(self, uri: str, token: str | None, timeout: float) -> None:
+            captured["uri"] = uri
+            captured["token"] = token
+            captured["timeout"] = timeout
+
+    monkeypatch.setattr(impl_mod, "get_milvus_store", _RecordingStore)
+
+    impl = MilvusRetrievalImpl(
+        session_factory=_FakeFactory(_version()),
+        uri="http://milvus:19530",
+        token="secret-token",
+        timeout=12.5,
+    )
+    impl._get_store()
+
+    assert captured["uri"] == "http://milvus:19530"
+    assert captured["token"] == "secret-token"
+    assert captured["timeout"] == 12.5

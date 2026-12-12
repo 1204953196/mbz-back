@@ -41,6 +41,7 @@ def build_kb_retrieval(
             embedder=embedder,
             uri=settings.milvus_uri or None,
             token=settings.milvus_token or None,
+            timeout=float(settings.milvus_timeout),
         )
     return KbIndexStore(
         session_factory=session_factory,
