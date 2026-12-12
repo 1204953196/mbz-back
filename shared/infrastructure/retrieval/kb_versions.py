@@ -70,6 +70,32 @@ def resolve_active_version(session_factory: Any, kb_type: str) -> KbIndexVersion
         return None
 
 
+def resolve_version(session_factory: Any, kb_type: str, version_no: int) -> KbIndexVersion | None:
+    """查指定库、指定版本号的索引版本记录（查不到返回 None）。
+
+    回滚前校验用：DB 里有一行版本记录，不等于这个版本的索引数据还在。
+    """
+    try:
+        with session_factory() as session:
+            statement = (
+                select(KbIndexVersion)
+                .where(
+                    KbIndexVersion.kb_type == kb_type,
+                    KbIndexVersion.version_no == int(version_no),
+                )
+                .order_by(KbIndexVersion.version_no.desc())
+            )
+            return session.scalars(statement).first()
+    except Exception as exc:  # noqa: BLE001 - 查库失败要显式降级
+        logger.error(
+            "event=kb_version_resolve_failed",
+            kb_type=kb_type,
+            version_no=version_no,
+            error_type=type(exc).__name__,
+        )
+        return None
+
+
 def active_version_payload(version: KbIndexVersion) -> dict[str, Any]:
     """生效版本的元信息（后台版本列表 / 概览用）。"""
     return {

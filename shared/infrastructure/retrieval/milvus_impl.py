@@ -141,6 +141,50 @@ class MilvusRetrievalImpl:
             "chunkCount": chunk_count,
         }
 
+    def version_index_status(self, kb_type: str, version_no: int) -> dict[str, Any]:
+        """指定版本的集合是否还在、里面有没有数据（回滚前校验用）。
+
+        每个版本一个物理集合：老版本可能是本地 .npy 建的，
+        在向量库里从来没有对应集合；集合里没数据也一样切过去查不到。
+        """
+        collection = milvus_collection_name(kb_type, int(version_no))
+        try:
+            store = self._get_store()
+            if not store.collection_exists(collection):
+                return {
+                    "available": False,
+                    "reason": "index_missing",
+                    "versionNo": int(version_no),
+                    "chunkCount": 0,
+                }
+            chunk_count = store.row_count(collection)
+        except Exception as exc:  # noqa: BLE001 - 不可用要显式失败
+            logger.error(
+                "event=kb_milvus_status_failed",
+                kb_type=kb_type,
+                collection=collection,
+                error_type=type(exc).__name__,
+            )
+            return {
+                "available": False,
+                "reason": "milvus_unavailable",
+                "versionNo": int(version_no),
+                "chunkCount": 0,
+            }
+        if chunk_count <= 0:
+            return {
+                "available": False,
+                "reason": "index_empty",
+                "versionNo": int(version_no),
+                "chunkCount": 0,
+            }
+        return {
+            "available": True,
+            "reason": None,
+            "versionNo": int(version_no),
+            "chunkCount": chunk_count,
+        }
+
     # ------------------------------------------------------------------
     # 检索
     # ------------------------------------------------------------------

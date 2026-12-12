@@ -29,6 +29,7 @@ from shared.infrastructure.retrieval.kb_versions import (
     KB_TYPE_BY_COLLECTION,
     active_version_payload,
     resolve_active_version,
+    resolve_version,
 )
 
 logger = get_logger(__name__)
@@ -146,6 +147,55 @@ class KbIndexStore:
             "reason": None,
             "versionNo": version.version_no,
             "chunkCount": int(manifest.get("chunkCount") or 0),
+        }
+
+    def version_index_status(self, kb_type: str, version_no: int) -> dict[str, Any]:
+        """指定版本的索引是否还在磁盘上（回滚前校验用）。
+
+        DB 里记着某个版本，不代表这个版本的索引目录还在：
+        容器重建、目录被清掉都会让历史版本「有记录、无数据」。
+        """
+        version = resolve_version(self._session_factory, kb_type, version_no)
+        if version is None:
+            return {
+                "available": False,
+                "reason": "version_not_found",
+                "versionNo": int(version_no),
+                "chunkCount": 0,
+            }
+        index_dir = Path(version.index_dir)
+        if not index_dir.is_absolute():
+            index_dir = _repo_root() / index_dir
+        manifest_path = index_dir / "manifest.json"
+        if not manifest_path.is_file():
+            return {
+                "available": False,
+                "reason": "index_missing",
+                "versionNo": int(version_no),
+                "chunkCount": 0,
+            }
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {
+                "available": False,
+                "reason": "index_unreadable",
+                "versionNo": int(version_no),
+                "chunkCount": 0,
+            }
+        chunk_count = int(manifest.get("chunkCount") or 0)
+        if chunk_count <= 0:
+            return {
+                "available": False,
+                "reason": "index_empty",
+                "versionNo": int(version_no),
+                "chunkCount": 0,
+            }
+        return {
+            "available": True,
+            "reason": None,
+            "versionNo": int(version_no),
+            "chunkCount": chunk_count,
         }
 
     def probe_index(self, kb_type: str) -> dict[str, Any]:

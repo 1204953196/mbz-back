@@ -40,6 +40,16 @@ class KbRetrievalPort(Protocol):
         """生效索引是否可用（后台概览 / 索引健康用）。"""
         ...
 
+    def version_index_status(self, kb_type: str, version_no: int) -> dict[str, Any]:
+        """某个指定版本的索引是否还在（回滚前校验用）。
+
+        DB 里有版本记录 ≠ 这个版本的索引数据还在：
+        向量库集合可能没建过（老版本是本地 .npy 建的），
+        本地索引目录也可能随容器重建丢失。
+        返回 {"available", "reason", "versionNo", "chunkCount"}。
+        """
+        ...
+
     def probe_index(self, kb_type: str) -> dict[str, Any]:
         """探测生效索引能否真正取用（调试台 / 索引健康用）。
 

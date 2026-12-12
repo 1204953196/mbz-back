@@ -466,6 +466,43 @@ def test_active_index_status_reports_collection_state():
     assert ready["chunkCount"] == 2
 
 
+def test_version_index_status_reports_missing_collection():
+    """回滚前校验：集合没建过（老版本是本地 .npy 建的）-> 不可用。"""
+    client = _FakeMilvusClient()
+    impl = _impl(client, _version())
+
+    status = impl.version_index_status("sales", 1)
+
+    assert status["available"] is False
+    assert status["reason"] == "index_missing"
+    assert status["versionNo"] == 1
+
+
+def test_version_index_status_reports_ready_collection():
+    """集合在且有数据 -> 可用（回滚允许）。"""
+    client = _FakeMilvusClient()
+    _seed(client)
+    impl = _impl(client, _version())
+
+    status = impl.version_index_status("sales", 3)
+
+    assert status["available"] is True
+    assert status["reason"] is None
+    assert status["chunkCount"] == 2
+
+
+def test_version_index_status_reports_empty_collection():
+    """集合在但里面没数据：切过去也是查不到，同样算不可用。"""
+    client = _FakeMilvusClient()
+    client.create_collection("sales_kb_v9")
+    impl = _impl(client, _version())
+
+    status = impl.version_index_status("sales", 9)
+
+    assert status["available"] is False
+    assert status["reason"] == "index_empty"
+
+
 def test_active_index_status_without_version():
     """没有生效版本时索引不可用，原因是 no_active_version。"""
     client = _FakeMilvusClient()
