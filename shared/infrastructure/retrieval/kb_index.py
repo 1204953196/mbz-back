@@ -20,32 +20,31 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
-
 from shared.infrastructure.config import get_settings
 from shared.infrastructure.db.models.kb import KbIndexVersion
 from shared.infrastructure.observability.logging import get_logger
 from shared.infrastructure.retrieval.embedder import EmbedderPort, EmbeddingUnavailableError, get_embedder
-from shared.infrastructure.retrieval.port import RetrievalPort
+from shared.infrastructure.retrieval.kb_versions import (
+    COLLECTION_BY_KB_TYPE,
+    KB_TYPE_BY_COLLECTION,
+    active_version_payload,
+    resolve_active_version,
+)
 
 logger = get_logger(__name__)
+
+__all__ = [
+    "COLLECTION_BY_KB_TYPE",
+    "KB_TYPE_BY_COLLECTION",
+    "KbIndexStore",
+    "LoadedIndex",
+    "UnavailableKbRetrieval",
+]
 
 
 def _repo_root() -> Path:
     """仓库根目录（shared/infrastructure/retrieval/... 往上三层）。"""
     return Path(__file__).resolve().parents[3]
-
-#: 集合名 -> 知识库类型（D-19）
-KB_TYPE_BY_COLLECTION: dict[str, str] = {
-    "sales_kb": "sales",
-    "teaching_kb": "teaching",
-}
-
-#: 知识库类型 -> 集合名
-COLLECTION_BY_KB_TYPE: dict[str, str] = {
-    "sales": "sales_kb",
-    "teaching": "teaching_kb",
-}
 
 
 @dataclass(frozen=True)
@@ -97,25 +96,12 @@ class KbIndexStore:
     # 版本解析
     # ------------------------------------------------------------------
     def _resolve_active_version(self, kb_type: str) -> KbIndexVersion | None:
-        """查该库当前生效的版本（每库唯一）。"""
-        try:
-            with self._session_factory() as session:
-                statement = (
-                    select(KbIndexVersion)
-                    .where(
-                        KbIndexVersion.kb_type == kb_type,
-                        KbIndexVersion.is_active.is_(True),
-                    )
-                    .order_by(KbIndexVersion.version_no.desc())
-                )
-                return session.scalars(statement).first()
-        except Exception as exc:  # noqa: BLE001 - 查库失败要显式降级
-            logger.error(
-                "event=kb_version_resolve_failed",
-                kb_type=kb_type,
-                error_type=type(exc).__name__,
-            )
-            return None
+        """查该库当前生效的版本（每库唯一）。
+
+        口径与 Milvus 实现共用 shared/infrastructure/retrieval/kb_versions.py，
+        两个底座对「哪个版本生效」的理解必须完全一致。
+        """
+        return resolve_active_version(self._session_factory, kb_type)
 
     def active_version_no(self, kb_type: str) -> int | None:
         version = self._resolve_active_version(kb_type)
@@ -162,24 +148,29 @@ class KbIndexStore:
             "chunkCount": int(manifest.get("chunkCount") or 0),
         }
 
+    def probe_index(self, kb_type: str) -> dict[str, Any]:
+        """探测生效索引能否真正取用（真实加载一次，顺带预热模型）。"""
+        index = self.load_index(kb_type)
+        if index is None:
+            return {
+                "available": False,
+                "reason": "index_unavailable",
+                "activeVersionNo": None,
+                "chunkCount": 0,
+            }
+        return {
+            "available": True,
+            "reason": None,
+            "activeVersionNo": index.version_no,
+            "chunkCount": len(index.chunks),
+        }
+
     def active_version(self, kb_type: str) -> dict[str, Any] | None:
         """当前生效版本的元信息（后台版本列表用）。"""
         version = self._resolve_active_version(kb_type)
         if version is None:
             return None
-        return {
-            "versionId": version.id,
-            "kbType": version.kb_type,
-            "versionNo": version.version_no,
-            "indexDir": version.index_dir,
-            "modelName": version.model_name,
-            "dim": version.dim,
-            "chunkCount": version.chunk_count,
-            "docCount": version.doc_count,
-            "buildSeconds": float(version.build_seconds),
-            "isActive": bool(version.is_active),
-            "builtAt": version.built_at,
-        }
+        return active_version_payload(version)
 
     # ------------------------------------------------------------------
     # 索引加载
@@ -379,13 +370,3 @@ class KbIndexStore:
             for hit in hits
             if hit["score"] >= threshold
         ]
-
-
-def build_kb_retrieval(
-    *,
-    session_factory: Any,
-    embedder: EmbedderPort | None = None,
-    index_root: str | Path | None = None,
-) -> RetrievalPort:
-    """构造检索实现（index_root 指向仓库根下的 data/kb）。"""
-    return KbIndexStore(session_factory=session_factory, embedder=embedder, index_root=index_root)

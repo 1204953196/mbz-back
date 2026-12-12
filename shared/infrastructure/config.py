@@ -95,6 +95,16 @@ class Settings(BaseSettings):
     #: 后台登录令牌有效期（秒）
     admin_token_ttl_seconds: int = 8 * 60 * 60
 
+    # --- 向量库（D-12：Milvus 是可选增强，接口不变）---
+    #: 检索底座：local（本地 .npy，默认，可离线）| milvus（向量库）
+    kb_vector_store: Literal["local", "milvus"] = "local"
+    #: Milvus 地址（kb_vector_store=milvus 时必填），例如 http://milvus:19530
+    milvus_uri: str = ""
+    #: Milvus 鉴权口令（完整版 Milvus 用；只从环境变量读，不写日志）
+    milvus_token: str | None = Field(default=None, repr=False)
+    #: Milvus 连接与调用超时（秒）
+    milvus_timeout: float = 60.0
+
     # --- CORS ---
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 

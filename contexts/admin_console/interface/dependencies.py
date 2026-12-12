@@ -17,6 +17,7 @@ from contexts.admin_console.application.auth_service import AdminAuthService
 from contexts.admin_console.application.kb_service import KnowledgeBaseService
 from contexts.admin_console.domain.models import AdminIdentity
 from contexts.admin_console.infrastructure.index_builder import LocalIndexBuilder
+from contexts.admin_console.infrastructure.milvus_index_builder import MilvusIndexBuilder
 from contexts.admin_console.infrastructure.parser import LocalDocumentParser
 from contexts.admin_console.infrastructure.passwords import Pbkdf2PasswordHasher
 from contexts.admin_console.infrastructure.repositories import (
@@ -35,7 +36,8 @@ from shared.infrastructure.config import get_settings
 from shared.infrastructure.db.session import get_session_factory
 from shared.infrastructure.observability.logging import get_logger
 from shared.infrastructure.retrieval.embedder import get_embedder
-from shared.infrastructure.retrieval.kb_index import KbIndexStore
+from shared.infrastructure.retrieval.factory import build_kb_retrieval
+from shared.infrastructure.retrieval.kb_port import KbRetrievalPort
 
 logger = get_logger(__name__)
 
@@ -46,18 +48,22 @@ _runner = ThreadBackgroundRunner(max_workers=2)
 _password_hasher = Pbkdf2PasswordHasher()
 _parser = LocalDocumentParser()
 
-_search_store: KbIndexStore | None = None
+_search_store: KbRetrievalPort | None = None
 _search_lock = threading.Lock()
 
 
-def get_kb_search() -> KbIndexStore:
-    """按集合 + active 版本加载的检索器（进程内单例，版本切换自动重载）。"""
+def get_kb_search() -> KbRetrievalPort:
+    """按集合 + active 版本加载的检索器（进程内单例，版本切换自动重载）。
+
+    底座由配置 KB_VECTOR_STORE 决定：默认本地 .npy，配成 milvus 时走向量库。
+    后台建库与线上检索必须走同一个底座，否则会出现「写进向量库、读的还是本地文件」。
+    """
     global _search_store
     if _search_store is None:
         with _search_lock:
             if _search_store is None:
                 settings = get_settings()
-                _search_store = KbIndexStore(
+                _search_store = build_kb_retrieval(
                     session_factory=get_session_factory(),
                     index_root=settings.kb_index_root,
                 )
@@ -71,8 +77,19 @@ def get_file_storage() -> LocalFileStorage:
 
 
 @lru_cache(maxsize=1)
-def get_index_builder() -> LocalIndexBuilder:
-    """向量索引构建器（进程内单例；根目录按配置 kb_index_root 解析）。"""
+def get_index_builder():
+    """向量索引构建器（进程内单例；根目录按配置 kb_index_root 解析）。
+
+    与检索底座同源：KB_VECTOR_STORE=milvus 时向量写进向量库，
+    否则写本地 embeddings.npy。两者对外字段口径一致。
+    """
+    settings = get_settings()
+    if str(settings.kb_vector_store).strip().lower() == "milvus":
+        return MilvusIndexBuilder(
+            index_root=settings.kb_index_root,
+            uri=settings.milvus_uri or None,
+            token=settings.milvus_token or None,
+        )
     return LocalIndexBuilder()
 
 
