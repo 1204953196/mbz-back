@@ -56,7 +56,9 @@ def execute(tasks: PracticeTasks, task: dict, llm, *, review: bool) -> None:
         with tasks.factory() as session:
             repo = PracticeRepository(
                 session, guard=lambda transaction: tasks.guard(transaction, task),
-                on_reserve=lambda transaction, practice_id: tasks.bind_reservation(transaction, task, practice_id),
+                on_reserve=lambda transaction, practice_id: tasks.bind_reservation(
+                    transaction, task, practice_id
+                ),
             )
             review_adapter = QuestionReviewer(checkpoint_model) if review else None
             service = PracticeService(

@@ -247,7 +247,11 @@ class PracticeService:
         mode = payload["mode"]
         student_id = payload["student_id"]
         video_ids = [item["videoId"] for item in materials]
-        previous = self.repo.reservation(practice_id, student_id) if shared_task and resume_reservation else None
+        previous = (
+            self.repo.reservation(practice_id, student_id)
+            if shared_task and resume_reservation
+            else None
+        )
         if shared_task and previous is None:
             # 处理入队前一刻原任务刚完成的情况，已有卷优先于再次占额度。
             resumed = self._resume(student_id, mode, payload["course_id"])

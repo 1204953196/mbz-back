@@ -14,9 +14,9 @@ from contexts.self_practice.domain.rules import percentage
 from shared.common.exception.base import (
     BadRequestException,
     ConflictException,
-    GradingDegradedException,
     ContentMissingException,
     DailyQuotaExceededException,
+    GradingDegradedException,
     InternalErrorException,
     NotFoundException,
     UnauthorizedException,
