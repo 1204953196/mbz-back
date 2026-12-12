@@ -20,8 +20,6 @@ from contexts.learning_analytics.domain.events import (
     AnswerGraded,
     CourseEnrolled,
     StudentSeen,
-    TutoringAnswered,
-    TutoringAsked,
     VideoAvailable,
     VideoCompleted,
 )
@@ -33,7 +31,6 @@ from shared.infrastructure.db.models.practice_sessions import PracticeSession
 from shared.infrastructure.db.models.student_courses import StudentCourse
 from shared.infrastructure.db.models.student_video_progress import StudentVideoProgress
 from shared.infrastructure.db.models.students import Student
-from shared.infrastructure.db.models.teaching_messages import TeachingMessage
 from shared.infrastructure.db.models.videos import Video
 
 
@@ -96,7 +93,6 @@ class EventSource:
         if courses:
             events.extend(self._videos(student_id, courses))
         events.extend(self._answers(student_id))
-        events.extend(self._tutoring(student_id))
         return tuple(events)
 
     def _videos(
@@ -178,6 +174,7 @@ class EventSource:
             .where(
                 PracticeAnswer.student_id == student_id,
                 PracticeSession.student_id == student_id,
+                PracticeQuestion.practice_id == PracticeSession.id,
                 PracticeSession.status == "submitted",
                 PracticeSession.submitted_at.is_not(None),
             )
@@ -212,42 +209,3 @@ class EventSource:
             ) in rows
         ]
 
-    def _tutoring(self, student_id: str) -> list[AnalyticsEvent]:
-        """把助教问答转换为答疑事件。
-
-        当前 FR-022~FR-024 不直接使用答疑次数，但下游消费者保留这些事件，
-        后续增加学习投入度或答疑活跃度时无需再改事件端口。
-        """
-        rows = self.db.execute(
-            select(
-                TeachingMessage.id,
-                TeachingMessage.conversation_id,
-                TeachingMessage.role,
-                TeachingMessage.created_at,
-            )
-            .where(TeachingMessage.user_id == student_id)
-            .order_by(TeachingMessage.created_at, TeachingMessage.id)
-        )
-        events: list[AnalyticsEvent] = []
-        for message_id, conversation_id, role, created_at in rows:
-            if role == "user":
-                events.append(
-                    TutoringAsked(
-                        event_id=f"tutoring-asked:{message_id}",
-                        student_id=student_id,
-                        conversation_id=conversation_id,
-                        message_id=message_id,
-                        asked_at=created_at,
-                    )
-                )
-            elif role == "assistant":
-                events.append(
-                    TutoringAnswered(
-                        event_id=f"tutoring-answered:{message_id}",
-                        student_id=student_id,
-                        conversation_id=conversation_id,
-                        message_id=message_id,
-                        answered_at=created_at,
-                    )
-                )
-        return events

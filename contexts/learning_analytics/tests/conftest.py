@@ -23,7 +23,6 @@ from shared.infrastructure.db.models.practice_sessions import PracticeSession
 from shared.infrastructure.db.models.student_courses import StudentCourse
 from shared.infrastructure.db.models.student_video_progress import StudentVideoProgress
 from shared.infrastructure.db.models.students import Student
-from shared.infrastructure.db.models.teaching_messages import TeachingMessage
 from shared.infrastructure.db.models.videos import Video
 
 #: 学情查询实际依赖的表。只重建这些表，避免影响测试库中的其他业务表。
@@ -40,7 +39,6 @@ TABLES = [
     PracticeSession.__table__,
     PracticeQuestion.__table__,
     PracticeAnswer.__table__,
-    TeachingMessage.__table__,
 ]
 
 
