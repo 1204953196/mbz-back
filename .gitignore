@@ -38,6 +38,8 @@ htmlcov/
 data/*.db
 data/*.db-journal
 data/chunks.jsonl
+# 后台知识库运行时产物：上传原文件与向量索引目录（构建产物，不入库）
+data/kb/
 
 # 独立营销助手的私有 MySQL 数据和运行日志
 .sales-local/

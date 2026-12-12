@@ -10,7 +10,7 @@ AGENTS.md
 
 ## 0. 冲突优先级（先看这条）
 
-1. `docs/00-总览-范围分组与里程碑.md` §2 的 **17 条冻结裁决 D-01 ~ D-17**（任何人不得私自改动）
+1. `docs/00-总览-范围分组与里程碑.md` §2 的 **20 条冻结裁决 D-01 ~ D-20**（任何人不得私自改动）
 2. `docs/01-统一约束规范.md`（分层、命名、Git、API、错误码、LLM、测试、前端规范）
 3. `docs/02-统一字段与数据契约.md`（字段 / 枚举 / ID / 端口 / API / TS 类型的唯一来源）
 4. 本文件（把上面三份转成日常可执行的检查项）
@@ -51,6 +51,11 @@ AGENTS.md
 | `contexts/sales_assistant/**` | 营销客服 6 项能力：意图识别、分类引导、课程推荐、FAQ 问答、线索留资、会话记录 | 组员 2 |
 | `contexts/teaching_assistant/**` | 助教 RAG 4 项能力：切块、建库、检索问答、溯源定位 | 组员 3 |
 | `contexts/learning_analytics/**` | 学情 3 个只读用例：画像、趋势、薄弱点 | 组员 4 |
+| `contexts/admin_console/**` | 后台管理（D-18）：资料上传 / 切块 / 审核 / 建库 / 版本切换、账号权限、审计、检索配置、索引健康、营销会话线索只读 | 组长（契约与 DDL）＋ 后台实现方 |
+| `api/contracts/admin.py`、`api/routes/admin.py` | 后台接口契约与路由聚合位 | 组长 |
+| DB 表 `kb_documents` / `kb_chunks` / `kb_index_versions` / `kb_retrieval_settings` | 知识库资料、切片、索引版本、检索配置 | 后台实现方（写入） |
+| DB 表 `admin_users` / `admin_audit_logs` | 后台账号、操作审计 | 后台实现方（写入） |
+| 前端 `mbz-back-front/**` | 后台 SPA：两个资料库管理页 + 9 个运维模块页面 | 后台实现方 |
 | DB 表 `leads` | 销售线索落库（组员 2 独占写入） | 组员 2 |
 | DB 表 `practice_sessions` / `practice_questions` / `practice_answers` | 练习会话、题目、作答记录落库（组员 1 独占写入） | 组员 1 |
 | DB 表 `sales_messages` | 营销客服会话消息落库：**组员 2 独占写入**（D-17 分表，表名即归属，**无 `source` 列**） | 组员 2 |
@@ -77,6 +82,8 @@ AGENTS.md
 | 前端 `src/stores/{sales,teaching,practice,analytics}.ts` | 各域 store | 对应领域 owner |
 | 前端 `src/stores/useSession.ts` | 跨域共享状态（如 studentId） | 组长 |
 
+> **D-18 提醒**：后台管理**只做**两个资料库管理与 9 个运维模块（账号权限、检索调试、审核发布、操作审计、切片编辑、课程章节绑定、检索配置、索引健康、营销会话线索只读）；`admin_console` 不得依赖其他 context，其他 context 也不得依赖它。
+> **D-19 提醒**：检索统一走 `shared` 的 `RetrievalPort`，按 **集合（`sales_kb` / `teaching_kb`）+ active 版本** 加载，版本切换即失效重载；索引不可用时显式空检索 + ERROR 日志，不静默降级。
 > **D-17 提醒**：会话消息**分表存储** —— 营销落 `sales_messages`（组员 2 独占写入）、助教落 `teaching_messages`（组员 3 独占写入）。
 > 系统内**没有 `source` 列，也不存在 `conversationSource` 枚举**，归属由表名表达；两张表的 ORM 模型文件在 `shared/infrastructure/db/models/`（组长维护），写入权限按上表划分。
 
@@ -89,6 +96,8 @@ AGENTS.md
 | 组员 2 营销客服 | `contexts/sales_assistant/`、`src/api/sales.ts`、营销 tab 组件 | DDL、接口契约、`api/routes/sales.py` 聚合位 |
 | 组员 3 答疑助教 | `contexts/teaching_assistant/`、`src/api/teaching.ts`、答疑 tab 组件、`scripts/build_chunks.py` | DDL、接口契约 |
 | 组员 4 学情分析 | `contexts/learning_analytics/`、`src/api/analytics.ts`、看板页 | DDL、接口契约 |
+
+> **D-18**：后台实现方可自由修改 `contexts/admin_console/`、`api/routes/admin.py` 的实现部分、`mbz-back-front/` 后台页面；DDL、`api/contracts/admin.py`、`shared/infrastructure/retrieval/`（检索底座改造）必须先问组长。
 
 ### 1.4 仓库地图
 
@@ -112,7 +121,7 @@ AGENTS.md
 四条契约（`maz-project/mbz-back/.importlinter`）：
 
 - `shared-isolated`：`shared` 不得依赖 `contexts` / `api`
-- `contexts-independent`：sales / teaching / analytics / self_practice 四者之间**不得互相 import**
+- `contexts-independent`：sales / teaching / analytics / self_practice / **admin_console** 五者之间**不得互相 import**（admin_console 为 D-18 新增，`.importlinter` 需同步补入）
 - `producers-one-way`：`exam_paper_generation`、`exam_grading` 只可依赖 `shared` + `self_practice.domain.ports`
 - `domain-pure`：任一 context 的 `domain` 层不得依赖 `infrastructure` / `interface` / `application` / `shared.infrastructure`
 
@@ -128,6 +137,7 @@ AGENTS.md
 | 9 个接口的请求响应 | 组长（`api/contracts/`） | D1 下午 |
 | 字段 / 枚举 / ID / TS 类型 | 组长（02 文档 + `src/types/`） | D1 上午 |
 | 前端公共组件 props | 组长（`ChatWindow` / `QuestionRenderer` / `ResultPanel`） | D2 |
+| 后台契约（D-18） | 组长（02 文档 §4.3 / §6.5 / §7 + `api/contracts/admin.py`） | 2026-12-11 |
 
 改冻结契约的流程（不可跳过）：提 issue 说明影响 → 组长裁决 → 02 文档 / 契约升版本号 → 双方同步 → PR 里标注版本变化。
 
@@ -136,7 +146,7 @@ AGENTS.md
 - DB `snake_case` / API + TS `camelCase` / 类名 `PascalCase` / 常量 `UPPER_SNAKE` / 布尔 `is|has|can` 前缀 / 时间 `xxxAt` 后缀（`createTime` → `createdAt`）
 - 转换只在 Pydantic `alias_generator` 做，**禁止手写两套字段名**
 - 枚举唯一来源：02 文档 §3。题型接口值只能是 `multi_choice` / `short_answer` / `scenario` / `code_fill`；接口字段名是 `questionType`，**不用 `type`**；`indefinite` / `essay` 仅作前端渲染分支名，不进接口
-- **ID 两类分开**：自建 `pr_ q_ ans_ msg_ lead_ conv_ doc_ chunk_` + `{前缀}_{uuid4().hex[:12]}`；外部透传（`courseId` `chapterId` `videoId` `studentId`）**原样透传、不加工**
+- **ID 两类分开**：自建 `pr_ q_ ans_ msg_ lead_ conv_ doc_ chunk_` + 后台 `kbd_ kbc_ kbi_ kbs_ kbt_ adm_ aud_`（D-18）+ `{前缀}_{uuid4().hex[:12]}`；外部透传（`courseId` `chapterId` `videoId` `studentId`）**原样透传、不加工**
 - **JS 精度红线**：外部 ID 一律以字符串下发（上游 `id` 形如 `2038618714734256130` 超 `Number.MAX_SAFE_INTEGER`，用 number 会静默丢精度表现为"查不到这条视频"）；前端发请求前断言 `typeof id === 'string'`
 - `duration` 是浮点秒，**不取整**；分钟由 `duration/60` 换算
 
@@ -186,7 +196,8 @@ AGENTS.md
 
 ## 10. 本期不做（越界即打回）
 
-后台管理（`admin_console`、FR-025~FR-035、鉴权/JWT、管理端 SPA）、题库模式与"换一批"、微服务拆分、真实第三方课程系统对接、真实 Milvus/BGE-M3 部署、视频文件上传/转码/播放与 `video_annotations` 锚点表 —— **一行不写**。
+FR-025~FR-035、课程 / 题目 / 线索 / 学生 CRUD、监控配置中心、题库模式与"换一批"、微服务拆分、真实第三方课程系统对接、真实 Milvus/BGE-M3 部署、视频文件上传/转码/播放与 `video_annotations` 锚点表 —— **一行不写**。
+**D-18 例外**：后台管理仅限两个资料库管理与 9 个已确认运维模块（账号权限、检索调试、审核发布、操作审计、切片编辑、课程章节绑定、检索配置、索引健康、营销会话线索只读），越此范围即打回。
 FR / ACC 编号空缺**不复用**，按"未定义即不实现"处理。
 
 ## 11. 常用命令（Windows PowerShell）
@@ -233,4 +244,5 @@ Invoke-RestMethod http://127.0.0.1:8000/api/v1/health
 - [ ] 能确定性算的没用 LLM
 - [ ] 新行为有测试；`pytest` 全绿、覆盖率 ≥ 80%、`lint-imports` 通过
 - [ ] 只改了属于自己的目录；改契约的已走组长流程并在 PR 里标注
+- [ ] 后台改动未越出 D-18 范围；`admin_console` 未依赖其他 context，其他 context 也未依赖它
 - [ ] 分支名 / 提交信息符合 Conventional Commits；PR 关联任务卡编号

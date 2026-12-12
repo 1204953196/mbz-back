@@ -19,6 +19,16 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
+from api.contracts.admin import (
+    KbReviewRequest,
+    KbReviewResponse,
+    KbSearchTestRequest,
+    KbSearchTestResponse,
+    KbSettingsDTO,
+    KbSettingsUpdateRequest,
+    KbUploadResponse,
+    SalesLeadListResponse,
+)
 from api.contracts.analytics import AnalyticsBoardResponse
 from api.contracts.practice import (
     AvailableVideosResponse,
@@ -57,6 +67,15 @@ API_MODELS.update(
         ("GET", "/api/v1/practice/history"): (None, PracticeHistoryResponse),
         ("GET", "/api/v1/practice/{practiceId}"): (None, PracticeDetailResponse),
         ("GET", "/api/v1/analytics/student/{studentId}"): (None, AnalyticsBoardResponse),
+        # D-18：后台管理接口（02 文档 §6.5 已冻结示例）
+        ("POST", "/api/v1/admin/kb/documents"): (None, KbUploadResponse),
+        ("POST", "/api/v1/admin/kb/documents/{documentId}/review"): (
+            KbReviewRequest,
+            KbReviewResponse,
+        ),
+        ("POST", "/api/v1/admin/kb/search-test"): (KbSearchTestRequest, KbSearchTestResponse),
+        ("PUT", "/api/v1/admin/kb/settings/{kbType}"): (KbSettingsUpdateRequest, KbSettingsDTO),
+        ("GET", "/api/v1/admin/sales/leads"): (None, SalesLeadListResponse),
     }
 )
 
@@ -153,8 +172,8 @@ def api_examples() -> dict[tuple[str, str], dict]:
     return _parse_api_examples()
 
 
-def test_contract_covers_all_nine_interfaces(api_examples):
-    """契约里 9 个业务接口都要能解析出示例。"""
+def test_contract_covers_all_business_and_admin_interfaces(api_examples):
+    """契约里 9 个业务接口 + 5 个后台接口都要能解析出示例。"""
     assert set(API_MODELS) == set(api_examples), (
         f"契约示例缺失或多余：{set(API_MODELS) ^ set(api_examples)}"
     )

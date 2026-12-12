@@ -29,7 +29,7 @@ from pydantic.alias_generators import to_camel  # noqa: E402
 from sqlalchemy.dialects import mysql  # noqa: E402
 from sqlalchemy.schema import CreateIndex, CreateTable  # noqa: E402
 
-import shared.infrastructure.db.models  # noqa: E402,F401  —— 注册 13 张表
+import shared.infrastructure.db.models  # noqa: E402,F401  —— 注册 19 张表
 from shared.common.util.id_util import ID_PREFIXES  # noqa: E402
 from shared.infrastructure.db.base import Base  # noqa: E402
 
@@ -51,6 +51,12 @@ TABLE_OWNERS: dict[str, tuple[str, str]] = {
     "practice_sessions": ("业务表", "组员1"),
     "practice_questions": ("业务表", "组员1"),
     "practice_answers": ("业务表", "组员1"),
+    "kb_documents": ("后台管理表", "后台实现方"),
+    "kb_chunks": ("后台管理表", "后台实现方"),
+    "kb_index_versions": ("后台管理表", "后台实现方"),
+    "kb_retrieval_settings": ("后台管理表", "后台实现方"),
+    "admin_users": ("后台管理表", "后台实现方"),
+    "admin_audit_logs": ("后台管理表", "后台实现方"),
 }
 
 #: 表用途说明
@@ -71,6 +77,12 @@ TABLE_PURPOSE: dict[str, str] = {
     "practice_sessions": "练习 / 章节考试会话，承载总分与状态",
     "practice_questions": "本次练习的题目（出题端口产物）",
     "practice_answers": "学生逐题作答与判分结果",
+    "kb_documents": "知识库资料（上传 -> 解析切块 -> 审核 -> 发布）",
+    "kb_chunks": "知识库切片（可人工编辑；编辑后需重新提审并重建索引）",
+    "kb_index_versions": "知识库索引版本（每库一个 active，旧版本保留可回滚）",
+    "kb_retrieval_settings": "知识库检索配置（阈值 / topK，读时生效）",
+    "admin_users": "后台管理员账号（口令只存哈希）",
+    "admin_audit_logs": "后台操作审计（只记元信息，不记资料正文）",
 }
 
 #: 逻辑关联（不建物理 FK，用逻辑关联 + 索引，见 01 文档 `4）
@@ -112,6 +124,12 @@ API_FIELD_OVERRIDES: dict[str, dict[str, str]] = {
     "practice_sessions": {"id": "practiceId"},
     "practice_questions": {"id": "questionId"},
     "practice_answers": {"id": "answerId"},
+    "kb_documents": {"id": "documentId"},
+    "kb_chunks": {"id": "chunkId"},
+    "kb_index_versions": {"id": "versionId"},
+    "kb_retrieval_settings": {"id": "settingId"},
+    "admin_users": {"id": "adminId", "password_hash": "—"},
+    "admin_audit_logs": {"id": "auditId"},
 }
 
 #: 枚举字典（02 文档 `3，全组唯一）
@@ -128,6 +146,27 @@ ENUMS: list[tuple[str, str, str]] = [
         "direction_guide / course_intro / enrollment_faq / study_faq / lead_capture",
         "营销意图识别",
     ),
+    (
+        "kbType",
+        "sales / teaching",
+        "知识库类型：营销助手资料库 / 智能助教资料库",
+    ),
+    (
+        "documentStatus",
+        "uploaded / parsing / chunked / pending_review / rejected"
+        " / embedding / published / disabled / failed",
+        "资料状态机（02 文档 §3.2）",
+    ),
+    ("reviewAction", "submit / approve / reject / withdraw", "审核动作"),
+    ("auditResult", "success / failed", "操作审计结果"),
+    ("sourceType", "faq / kb", "回答来源类型：已审核 FAQ 直答 / 向量资料检索"),
+    (
+        "adminPermission",
+        "kb.sales / kb.teaching / kb.review / kb.chunks / kb.settings / kb.overview"
+        " / audit / users / sales.conversations / sales.leads",
+        "后台功能权限键",
+    ),
+    ("fileExt", "pdf / md / txt", "资料文件类型（本期不支持 docx）"),
 ]
 
 #: 常量（02 文档 `3.2）
@@ -145,6 +184,13 @@ ID_HINTS: dict[str, str] = {
     "lead": "销售线索（后端 sales）",
     "doc": "课件文档（组长种子脚本）",
     "chunk": "课件切片（组员3 切块脚本）",
+    "kbd": "知识库资料（后台 admin_console）",
+    "kbc": "知识库切片（后台 admin_console）",
+    "kbi": "知识库索引版本（后台 admin_console）",
+    "kbs": "知识库检索配置（后台 admin_console）",
+    "kbt": "后台异步任务（后台 admin_console）",
+    "adm": "后台管理员账号（后台 admin_console）",
+    "aud": "后台操作审计记录（后台 admin_console）",
 }
 
 #: 外部透传 ID（D-14）：本系统不生成、不加前缀，原样存取与下发

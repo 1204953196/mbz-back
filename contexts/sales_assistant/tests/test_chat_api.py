@@ -174,7 +174,7 @@ def test_faq_and_lead_use_real_handlers_and_same_conversation(rig):
     with sessions() as db:
         question, answer = ConversationRepository(db).history(FIRST)
         assert question.sources is None
-        assert answer.sources == [{"title": "可以开发票吗？"}]
+        assert answer.sources == [{"sourceType": "faq", "title": "可以开发票吗？"}]
     assert faq.status_code == 200
     assert faq.json()["data"]["reply"].endswith("来源：FAQ《可以开发票吗？》")
     response = client.post(

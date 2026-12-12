@@ -34,6 +34,11 @@ def _read_contract() -> str:
     return CONTRACT.read_text(encoding="utf-8")
 
 
+def _split_multi(value: str) -> list[str]:
+    """拆分并列写法："created_at / updated_at" -> ["created_at", "updated_at"]。"""
+    return [part.strip() for part in value.split("/") if part.strip()]
+
+
 def _clean(cell: str) -> str:
     s = cell.strip().replace("**", "").replace("`", "").replace(chr(96), "")
     return s.strip()
@@ -102,7 +107,14 @@ def _parse_tables(text: str) -> dict[str, dict[str, tuple[str, str]]]:
             # D-07：create_time -> created_at，取改名后的列名
             if "→" in db_col:
                 db_col = _clean(db_col.split("→")[-1])
-            tables[current][db_col] = (api_field, col_type)
+            # 一行可能并列多列（如 "created_at / updated_at"、"model_name / dim"），逐列登记
+            cols = _split_multi(db_col)
+            apis = _split_multi(api_field)
+            types = _split_multi(col_type)
+            if len(types) != len(cols):
+                types = [types[0] if types else ""] * len(cols)
+            for col, api, column_type in zip(cols, apis, types, strict=False):
+                tables[current][col] = (api, column_type)
     return tables
 
 
@@ -127,6 +139,7 @@ def _normalize_type(raw: str) -> str:
     return {
         "Text": "TEXT",
         "LongText": "LONGTEXT",
+        "BigInt": "BIGINT",
         "Int": "INTEGER",
         "Boolean": "BOOLEAN",
         "JSON": "JSON",
@@ -169,9 +182,9 @@ def exporter():
 # 表级
 # --------------------------------------------------------------------------
 def test_contract_tables_match_orm_tables(contract_tables, orm_tables):
-    """契约的 13 张表与 ORM 一一对应，不多不少。"""
+    """契约的 19 张表与 ORM 一一对应，不多不少。"""
     assert set(contract_tables) == set(orm_tables)
-    assert len(contract_tables) == 13
+    assert len(contract_tables) == 19
 
 
 # --------------------------------------------------------------------------

@@ -25,6 +25,15 @@ ID_PREFIX_LEAD = "lead"
 ID_PREFIX_DOCUMENT = "doc"
 ID_PREFIX_CHUNK = "chunk"
 
+# --- 后台管理（D-18 / 02 文档 §2.2）---
+ID_PREFIX_KB_DOCUMENT = "kbd"
+ID_PREFIX_KB_CHUNK = "kbc"
+ID_PREFIX_KB_INDEX_VERSION = "kbi"
+ID_PREFIX_KB_RETRIEVAL_SETTING = "kbs"
+ID_PREFIX_KB_TASK = "kbt"
+ID_PREFIX_ADMIN_USER = "adm"
+ID_PREFIX_ADMIN_AUDIT = "aud"
+
 ID_PREFIXES: tuple[str, ...] = (
     ID_PREFIX_PRACTICE,
     ID_PREFIX_QUESTION,
@@ -34,6 +43,13 @@ ID_PREFIXES: tuple[str, ...] = (
     ID_PREFIX_LEAD,
     ID_PREFIX_DOCUMENT,
     ID_PREFIX_CHUNK,
+    ID_PREFIX_KB_DOCUMENT,
+    ID_PREFIX_KB_CHUNK,
+    ID_PREFIX_KB_INDEX_VERSION,
+    ID_PREFIX_KB_RETRIEVAL_SETTING,
+    ID_PREFIX_KB_TASK,
+    ID_PREFIX_ADMIN_USER,
+    ID_PREFIX_ADMIN_AUDIT,
 )
 
 #: 外部透传实体（§2.1）：本系统**不生成**这些 ID，只透传。
@@ -118,6 +134,41 @@ def new_document_id() -> str:
 
 def new_chunk_id() -> str:
     return new_id(ID_PREFIX_CHUNK)
+
+
+def new_kb_document_id() -> str:
+    """知识库资料 ID：kbd_xxx（后台管理）。"""
+    return new_id(ID_PREFIX_KB_DOCUMENT)
+
+
+def new_kb_chunk_id() -> str:
+    """知识库切片 ID：kbc_xxx（后台管理）。"""
+    return new_id(ID_PREFIX_KB_CHUNK)
+
+
+def new_kb_index_version_id() -> str:
+    """知识库索引版本 ID：kbi_xxx（后台管理）。"""
+    return new_id(ID_PREFIX_KB_INDEX_VERSION)
+
+
+def new_kb_setting_id() -> str:
+    """知识库检索配置 ID：kbs_xxx（后台管理）。"""
+    return new_id(ID_PREFIX_KB_RETRIEVAL_SETTING)
+
+
+def new_kb_task_id() -> str:
+    """后台异步任务 ID：kbt_xxx（后台管理）。"""
+    return new_id(ID_PREFIX_KB_TASK)
+
+
+def new_admin_id() -> str:
+    """后台管理员账号 ID：adm_xxx。"""
+    return new_id(ID_PREFIX_ADMIN_USER)
+
+
+def new_audit_id() -> str:
+    """后台操作审计 ID：aud_xxx。"""
+    return new_id(ID_PREFIX_ADMIN_AUDIT)
 
 
 def is_valid_id(value: str | None, prefix: str | None = None) -> bool:

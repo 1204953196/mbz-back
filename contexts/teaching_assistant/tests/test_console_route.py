@@ -41,7 +41,7 @@ def test_console_status_reports_provider_and_index():
     assert data["provider"] == "fake"
     assert data["threshold"] == 0.45
     assert data["topK"] == 5
-    assert data["collection"] == "teaching_assistant_pdfs"
+    assert data["collection"] == "teaching_kb"
     assert data["index"]["manifestPresent"] is True
     assert data["index"]["chunkCount"] > 0
     assert "***" in data["databaseUrl"] or "mysql" in data["databaseUrl"]

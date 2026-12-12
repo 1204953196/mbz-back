@@ -21,14 +21,20 @@ EXPECTED_TABLES = {
     "practice_answers",
     "sales_messages",
     "teaching_messages",
+    "kb_documents",
+    "kb_chunks",
+    "kb_index_versions",
+    "kb_retrieval_settings",
+    "admin_users",
+    "admin_audit_logs",
 }
 
 
-def test_metadata_contains_exactly_13_tables():
-    """契约 V1.2：12 张表 -> 13 张（D-17：营销与助教分表）。"""
+def test_metadata_contains_exactly_19_tables():
+    """契约 V1.3：13 张 -> 19 张（D-18：新增 6 张后台管理表）。"""
     tables = set(Base.metadata.tables)
     assert tables == EXPECTED_TABLES
-    assert len(tables) == 13
+    assert len(tables) == 19
 
 
 def test_video_annotations_table_removed():

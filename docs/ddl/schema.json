@@ -1,6 +1,233 @@
 {
-  "tableCount": 13,
+  "tableCount": 19,
   "tables": [
+    {
+      "name": "admin_audit_logs",
+      "category": "后台管理表",
+      "owner": "后台实现方",
+      "purpose": "后台操作审计（只记元信息，不记资料正文）",
+      "columns": [
+        {
+          "name": "id",
+          "apiName": "auditId",
+          "type": "VARCHAR(36)",
+          "nullable": false,
+          "primaryKey": true,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "aud_xxx"
+        },
+        {
+          "name": "admin_id",
+          "apiName": "adminId",
+          "type": "VARCHAR(36)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": true,
+          "default": null,
+          "serverDefault": null,
+          "comment": "操作人（adm_xxx）"
+        },
+        {
+          "name": "action",
+          "apiName": "action",
+          "type": "VARCHAR(64)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": true,
+          "default": null,
+          "serverDefault": null,
+          "comment": "动作键，如 document.upload / index.activate"
+        },
+        {
+          "name": "target_type",
+          "apiName": "targetType",
+          "type": "VARCHAR(32)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "document / chunk / index / setting / user"
+        },
+        {
+          "name": "target_id",
+          "apiName": "targetId",
+          "type": "VARCHAR(36)",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "操作对象 ID"
+        },
+        {
+          "name": "result",
+          "apiName": "result",
+          "type": "VARCHAR(16)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "auditResult 枚举"
+        },
+        {
+          "name": "detail",
+          "apiName": "detail",
+          "type": "JSON",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "元信息（不含资料正文、不含密钥）"
+        },
+        {
+          "name": "created_at",
+          "apiName": "createdAt",
+          "type": "DATETIME",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": true,
+          "default": "utcnow()",
+          "serverDefault": null,
+          "comment": "创建时间"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_admin_audit_logs_action",
+          "columns": [
+            "action"
+          ],
+          "unique": false
+        },
+        {
+          "name": "ix_admin_audit_logs_admin_id",
+          "columns": [
+            "admin_id"
+          ],
+          "unique": false
+        },
+        {
+          "name": "ix_admin_audit_logs_created_at",
+          "columns": [
+            "created_at"
+          ],
+          "unique": false
+        }
+      ]
+    },
+    {
+      "name": "admin_users",
+      "category": "后台管理表",
+      "owner": "后台实现方",
+      "purpose": "后台管理员账号（口令只存哈希）",
+      "columns": [
+        {
+          "name": "id",
+          "apiName": "adminId",
+          "type": "VARCHAR(36)",
+          "nullable": false,
+          "primaryKey": true,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "adm_xxx"
+        },
+        {
+          "name": "username",
+          "apiName": "username",
+          "type": "VARCHAR(64)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "登录名"
+        },
+        {
+          "name": "password_hash",
+          "apiName": "—",
+          "type": "VARCHAR(255)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "口令哈希（永不出接口）"
+        },
+        {
+          "name": "display_name",
+          "apiName": "displayName",
+          "type": "VARCHAR(64)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "展示名"
+        },
+        {
+          "name": "permissions",
+          "apiName": "permissions",
+          "type": "JSON",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "adminPermission 键数组"
+        },
+        {
+          "name": "is_active",
+          "apiName": "isActive",
+          "type": "BOOLEAN",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "True",
+          "serverDefault": "1",
+          "comment": "停用后不可登录"
+        },
+        {
+          "name": "last_login_at",
+          "apiName": "lastLoginAt",
+          "type": "DATETIME",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "最近登录时间（存 UTC）"
+        },
+        {
+          "name": "created_at",
+          "apiName": "createdAt",
+          "type": "DATETIME",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "utcnow()",
+          "serverDefault": null,
+          "comment": "创建时间"
+        },
+        {
+          "name": "updated_at",
+          "apiName": "updatedAt",
+          "type": "DATETIME",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "utcnow()",
+          "serverDefault": null,
+          "comment": "更新时间"
+        }
+      ],
+      "indexes": []
+    },
     {
       "name": "chapters",
       "category": "同步缓存表",
@@ -274,6 +501,485 @@
           "default": null,
           "serverDefault": null,
           "comment": "data/docs/xxx.md"
+        },
+        {
+          "name": "created_at",
+          "apiName": "createdAt",
+          "type": "DATETIME",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "utcnow()",
+          "serverDefault": null,
+          "comment": "创建时间"
+        }
+      ],
+      "indexes": []
+    },
+    {
+      "name": "kb_documents",
+      "category": "后台管理表",
+      "owner": "后台实现方",
+      "purpose": "知识库资料（上传 -> 解析切块 -> 审核 -> 发布）",
+      "columns": [
+        {
+          "name": "id",
+          "apiName": "documentId",
+          "type": "VARCHAR(36)",
+          "nullable": false,
+          "primaryKey": true,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "kbd_xxx"
+        },
+        {
+          "name": "kb_type",
+          "apiName": "kbType",
+          "type": "VARCHAR(16)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": true,
+          "default": null,
+          "serverDefault": null,
+          "comment": "kbType 枚举 sales/teaching"
+        },
+        {
+          "name": "title",
+          "apiName": "title",
+          "type": "VARCHAR(255)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "展示标题"
+        },
+        {
+          "name": "file_name",
+          "apiName": "fileName",
+          "type": "VARCHAR(512)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "原始文件名"
+        },
+        {
+          "name": "file_ext",
+          "apiName": "fileExt",
+          "type": "VARCHAR(16)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "fileExt 枚举 pdf/md/txt"
+        },
+        {
+          "name": "file_size",
+          "apiName": "fileSize",
+          "type": "BIGINT",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "字节"
+        },
+        {
+          "name": "storage_path",
+          "apiName": "storagePath",
+          "type": "VARCHAR(512)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "落盘相对路径"
+        },
+        {
+          "name": "course_id",
+          "apiName": "courseId",
+          "type": "VARCHAR(32)",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "外部透传（仅 teaching，可选绑定）"
+        },
+        {
+          "name": "chapter_id",
+          "apiName": "chapterId",
+          "type": "VARCHAR(32)",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "外部透传（仅 teaching，可选绑定）"
+        },
+        {
+          "name": "page_count",
+          "apiName": "pageCount",
+          "type": "INTEGER",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "0",
+          "serverDefault": "0",
+          "comment": "PDF 页数"
+        },
+        {
+          "name": "chunk_count",
+          "apiName": "chunkCount",
+          "type": "INTEGER",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "0",
+          "serverDefault": "0",
+          "comment": "切片数"
+        },
+        {
+          "name": "status",
+          "apiName": "status",
+          "type": "VARCHAR(16)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": true,
+          "default": null,
+          "serverDefault": null,
+          "comment": "documentStatus 枚举"
+        },
+        {
+          "name": "error_message",
+          "apiName": "errorMessage",
+          "type": "TEXT",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "失败原因"
+        },
+        {
+          "name": "is_enabled",
+          "apiName": "isEnabled",
+          "type": "BOOLEAN",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "True",
+          "serverDefault": "1",
+          "comment": "是否参与检索"
+        },
+        {
+          "name": "created_by",
+          "apiName": "createdBy",
+          "type": "VARCHAR(36)",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "上传管理员 ID（adm_xxx）"
+        },
+        {
+          "name": "reviewed_by",
+          "apiName": "reviewedBy",
+          "type": "VARCHAR(36)",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "审核管理员 ID（adm_xxx）"
+        },
+        {
+          "name": "reviewed_at",
+          "apiName": "reviewedAt",
+          "type": "DATETIME",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "审核时间（存 UTC）"
+        },
+        {
+          "name": "review_comment",
+          "apiName": "reviewComment",
+          "type": "TEXT",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "审核意见"
+        },
+        {
+          "name": "created_at",
+          "apiName": "createdAt",
+          "type": "DATETIME",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "utcnow()",
+          "serverDefault": null,
+          "comment": "创建时间"
+        },
+        {
+          "name": "updated_at",
+          "apiName": "updatedAt",
+          "type": "DATETIME",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "utcnow()",
+          "serverDefault": null,
+          "comment": "更新时间"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_kb_documents_kb_type",
+          "columns": [
+            "kb_type"
+          ],
+          "unique": false
+        },
+        {
+          "name": "ix_kb_documents_status",
+          "columns": [
+            "status"
+          ],
+          "unique": false
+        }
+      ]
+    },
+    {
+      "name": "kb_index_versions",
+      "category": "后台管理表",
+      "owner": "后台实现方",
+      "purpose": "知识库索引版本（每库一个 active，旧版本保留可回滚）",
+      "columns": [
+        {
+          "name": "id",
+          "apiName": "versionId",
+          "type": "VARCHAR(36)",
+          "nullable": false,
+          "primaryKey": true,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "kbi_xxx"
+        },
+        {
+          "name": "kb_type",
+          "apiName": "kbType",
+          "type": "VARCHAR(16)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": true,
+          "default": null,
+          "serverDefault": null,
+          "comment": "kbType 枚举"
+        },
+        {
+          "name": "version_no",
+          "apiName": "versionNo",
+          "type": "INTEGER",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "递增"
+        },
+        {
+          "name": "index_dir",
+          "apiName": "indexDir",
+          "type": "VARCHAR(512)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "data/kb/{kbType}/index/{versionNo}"
+        },
+        {
+          "name": "model_name",
+          "apiName": "modelName",
+          "type": "VARCHAR(255)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "建库时的 embedding 模型"
+        },
+        {
+          "name": "dim",
+          "apiName": "dim",
+          "type": "INTEGER",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "向量维度"
+        },
+        {
+          "name": "chunk_count",
+          "apiName": "chunkCount",
+          "type": "INTEGER",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "切片数"
+        },
+        {
+          "name": "doc_count",
+          "apiName": "docCount",
+          "type": "INTEGER",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "资料数"
+        },
+        {
+          "name": "build_seconds",
+          "apiName": "buildSeconds",
+          "type": "NUMERIC(10, 3)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "建库耗时（秒）"
+        },
+        {
+          "name": "is_active",
+          "apiName": "isActive",
+          "type": "BOOLEAN",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "False",
+          "serverDefault": "0",
+          "comment": "当前生效（每库唯一）"
+        },
+        {
+          "name": "built_at",
+          "apiName": "builtAt",
+          "type": "DATETIME",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "utcnow()",
+          "serverDefault": null,
+          "comment": "建库时间"
+        },
+        {
+          "name": "created_at",
+          "apiName": "createdAt",
+          "type": "DATETIME",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "utcnow()",
+          "serverDefault": null,
+          "comment": "创建时间"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_kb_index_versions_kb_type",
+          "columns": [
+            "kb_type"
+          ],
+          "unique": false
+        }
+      ]
+    },
+    {
+      "name": "kb_retrieval_settings",
+      "category": "后台管理表",
+      "owner": "后台实现方",
+      "purpose": "知识库检索配置（阈值 / topK，读时生效）",
+      "columns": [
+        {
+          "name": "id",
+          "apiName": "settingId",
+          "type": "VARCHAR(36)",
+          "nullable": false,
+          "primaryKey": true,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "kbs_xxx"
+        },
+        {
+          "name": "kb_type",
+          "apiName": "kbType",
+          "type": "VARCHAR(16)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "kbType 枚举（每库一行）"
+        },
+        {
+          "name": "threshold",
+          "apiName": "threshold",
+          "type": "NUMERIC(4, 3)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "检索阈值 0~1"
+        },
+        {
+          "name": "top_k",
+          "apiName": "topK",
+          "type": "INTEGER",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "召回条数 1~20"
+        },
+        {
+          "name": "updated_by",
+          "apiName": "updatedBy",
+          "type": "VARCHAR(36)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "修改人（adm_xxx）"
+        },
+        {
+          "name": "updated_at",
+          "apiName": "updatedAt",
+          "type": "DATETIME",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "utcnow()",
+          "serverDefault": null,
+          "comment": "更新时间"
         },
         {
           "name": "created_at",
@@ -1601,6 +2307,151 @@
           "unique": false
         }
       ]
+    },
+    {
+      "name": "kb_chunks",
+      "category": "后台管理表",
+      "owner": "后台实现方",
+      "purpose": "知识库切片（可人工编辑；编辑后需重新提审并重建索引）",
+      "columns": [
+        {
+          "name": "id",
+          "apiName": "chunkId",
+          "type": "VARCHAR(36)",
+          "nullable": false,
+          "primaryKey": true,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "kbc_xxx"
+        },
+        {
+          "name": "document_id",
+          "apiName": "documentId",
+          "type": "VARCHAR(36)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": true,
+          "default": null,
+          "serverDefault": null,
+          "comment": "所属资料（kbd_xxx）"
+        },
+        {
+          "name": "kb_type",
+          "apiName": "kbType",
+          "type": "VARCHAR(16)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": true,
+          "default": null,
+          "serverDefault": null,
+          "comment": "kbType 枚举（冗余，加速按库筛选）"
+        },
+        {
+          "name": "seq",
+          "apiName": "seq",
+          "type": "INTEGER",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "文档内顺序"
+        },
+        {
+          "name": "text",
+          "apiName": "text",
+          "type": "LONGTEXT",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "切片正文（可人工编辑）"
+        },
+        {
+          "name": "heading_path",
+          "apiName": "headingPath",
+          "type": "VARCHAR(512)",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "标题路径"
+        },
+        {
+          "name": "page_no",
+          "apiName": "pageNo",
+          "type": "INTEGER",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": "PDF 页码"
+        },
+        {
+          "name": "char_count",
+          "apiName": "charCount",
+          "type": "INTEGER",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "0",
+          "serverDefault": null,
+          "comment": "字数（编辑后重算）"
+        },
+        {
+          "name": "is_enabled",
+          "apiName": "isEnabled",
+          "type": "BOOLEAN",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "True",
+          "serverDefault": "1",
+          "comment": "人工禁用后不进索引"
+        },
+        {
+          "name": "created_at",
+          "apiName": "createdAt",
+          "type": "DATETIME",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "utcnow()",
+          "serverDefault": null,
+          "comment": "创建时间"
+        },
+        {
+          "name": "updated_at",
+          "apiName": "updatedAt",
+          "type": "DATETIME",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "utcnow()",
+          "serverDefault": null,
+          "comment": "更新时间"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_kb_chunks_document_id",
+          "columns": [
+            "document_id"
+          ],
+          "unique": false
+        },
+        {
+          "name": "ix_kb_chunks_kb_type",
+          "columns": [
+            "kb_type"
+          ],
+          "unique": false
+        }
+      ]
     }
   ],
   "logicalRelations": [
@@ -1745,6 +2596,41 @@
       "name": "salesIntent",
       "values": "direction_guide / course_intro / enrollment_faq / study_faq / lead_capture",
       "note": "营销意图识别"
+    },
+    {
+      "name": "kbType",
+      "values": "sales / teaching",
+      "note": "知识库类型：营销助手资料库 / 智能助教资料库"
+    },
+    {
+      "name": "documentStatus",
+      "values": "uploaded / parsing / chunked / pending_review / rejected / embedding / published / disabled / failed",
+      "note": "资料状态机（02 文档 §3.2）"
+    },
+    {
+      "name": "reviewAction",
+      "values": "submit / approve / reject / withdraw",
+      "note": "审核动作"
+    },
+    {
+      "name": "auditResult",
+      "values": "success / failed",
+      "note": "操作审计结果"
+    },
+    {
+      "name": "sourceType",
+      "values": "faq / kb",
+      "note": "回答来源类型：已审核 FAQ 直答 / 向量资料检索"
+    },
+    {
+      "name": "adminPermission",
+      "values": "kb.sales / kb.teaching / kb.review / kb.chunks / kb.settings / kb.overview / audit / users / sales.conversations / sales.leads",
+      "note": "后台功能权限键"
+    },
+    {
+      "name": "fileExt",
+      "values": "pdf / md / txt",
+      "note": "资料文件类型（本期不支持 docx）"
     }
   ],
   "constants": [
@@ -1762,6 +2648,13 @@
     "conv",
     "lead",
     "doc",
-    "chunk"
+    "chunk",
+    "kbd",
+    "kbc",
+    "kbi",
+    "kbs",
+    "kbt",
+    "adm",
+    "aud"
   ]
 }
