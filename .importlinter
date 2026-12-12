@@ -7,7 +7,8 @@
 #   shared-isolated      shared must not import contexts / api
 #                        (the frontend rule of doc 01 is enforced by review:
 #                        frontend is not a Python package)
-#   contexts-independent the four leaf contexts must not import each other
+#   contexts-independent the five leaf contexts must not import each other
+#                        (admin_console added by D-18)
 #   producers-one-way    exam_paper_generation / exam_grading may only depend
 #                        on shared + self_practice.domain.ports
 #   domain-pure          a context domain layer must not depend on
@@ -36,6 +37,12 @@ modules =
     contexts.teaching_assistant
     contexts.learning_analytics
     contexts.self_practice
+    contexts.admin_console
+# NOTE: the teaching route test imports api.main (the app entry), and api.main
+# aggregates every domain router, so the graph shows a transitive dependency on
+# the other contexts. It is a test-only false positive: no context imports another.
+ignore_imports =
+    contexts.teaching_assistant.tests.test_api_route -> api.main
 
 [importlinter:contract:producers-one-way]
 name = producers-one-way
@@ -50,6 +57,7 @@ forbidden_modules =
     contexts.self_practice.application
     contexts.self_practice.infrastructure
     contexts.self_practice.interface
+    contexts.admin_console
     api
 
 [importlinter:contract:domain-pure]
@@ -62,6 +70,7 @@ source_modules =
     contexts.self_practice.domain
     contexts.exam_paper_generation.domain
     contexts.exam_grading.domain
+    contexts.admin_console.domain
 forbidden_modules =
     contexts.sales_assistant.infrastructure
     contexts.sales_assistant.interface
@@ -77,4 +86,7 @@ forbidden_modules =
     contexts.self_practice.application
     contexts.exam_paper_generation.infrastructure
     contexts.exam_grading.infrastructure
+    contexts.admin_console.infrastructure
+    contexts.admin_console.interface
+    contexts.admin_console.application
     shared.infrastructure

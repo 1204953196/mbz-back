@@ -249,4 +249,4 @@ def test_customer_journey_through_web_api_and_mysql(sales_db, app_factory):
                                   .order_by(SalesMessage.created_at, SalesMessage.id)).all()
         assert [row.role for row in history] == ["user", "assistant"] * 13
         assert all("case_demo_test" not in row.message for row in history)
-        assert history[11].sources == [{"title": "可以开发票吗？"}]
+        assert history[11].sources == [{"sourceType": "faq", "title": "可以开发票吗？"}]

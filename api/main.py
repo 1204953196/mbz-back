@@ -12,7 +12,10 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from api.handlers import register_exception_handlers
-from api.routes import analytics, health, practice, sales, teaching
+from api.routes import admin, analytics, health, practice, sales, teaching
+from contexts.admin_console.interface.dependencies import (
+    recover_interrupted_kb_documents,
+)
 from contexts.sales_assistant.interface.dependencies import sales_lifespan
 from shared.infrastructure.config import get_settings
 from shared.infrastructure.llm.factory import close_llm_cache
@@ -27,7 +30,8 @@ APP_DESCRIPTION = "码帮智 · 教育智能体平台 —— 后端服务（组�
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[dict]:
-    """应用生命周期：关闭时释放 LLM 底层连接池。"""
+    """应用生命周期：启动时自愈被打断的资料入库，关闭时释放 LLM 底层连接池。"""
+    recover_interrupted_kb_documents()
     try:
         async with sales_lifespan(app) as state:
             yield state
@@ -70,6 +74,8 @@ def create_app() -> FastAPI:
     app.include_router(teaching.router, prefix=f"{prefix}/teaching")
     app.include_router(practice.router, prefix=f"{prefix}/practice")
     app.include_router(analytics.router, prefix=f"{prefix}/analytics")
+    # D-18：后台管理（两个资料库管理 + 已确认的运维模块）
+    app.include_router(admin.router, prefix=f"{prefix}/admin")
 
     @app.get("/", include_in_schema=False)
     def root() -> dict:

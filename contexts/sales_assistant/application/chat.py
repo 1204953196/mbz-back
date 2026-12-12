@@ -69,6 +69,8 @@ class ChatReply:
     lead_id: str | None = None
     faq_title: str | None = None
     additional_faq_titles: tuple[str, ...] = ()
+    #: D-20：kb 向量通道命中的来源明细（FAQ 直答时为空，落库仍走标题）
+    sources: tuple[dict, ...] = ()
 
     @property
     def intent(self) -> SalesIntent:
@@ -147,7 +149,9 @@ class SalesChat:
         self, language: ChatLanguagePort, courses: CourseApiPort, memory: MemoryPort, *,
         faq: Callable[[ChatTurn, DirectionState], FaqAnswer],
         capture: Callable[[ChatTurn, DirectionState], tuple[str, str | None]],
-        save_turn: Callable[[ChatTurn, str, str | tuple[str, ...] | None], None],
+        save_turn: Callable[
+            [ChatTurn, str, str | tuple[str, ...] | list[dict] | None], None
+        ],
     ) -> None:
         self._language = language
         self._courses = courses
@@ -191,7 +195,7 @@ class SalesChat:
         snapshot = _payload(result.state)
         if len(result.courses) == 1:
             snapshot["lastCourseName"] = result.courses[0]["courseName"]
-        sources: str | tuple[str, ...] | None = result.faq_title
+        sources: str | tuple[str, ...] | list[dict] | None = result.faq_title
         if result.faq_title:
             titles = (result.faq_title, *result.additional_faq_titles)
             snapshot["lastFaqTitle"] = result.faq_title
@@ -201,6 +205,9 @@ class SalesChat:
             snapshot["lastFaqNeedsConfirmation"] = decision.needs_confirmation
             if result.additional_faq_titles:
                 sources = titles
+            if result.sources:
+                # D-20：kb 命中时落来源明细（sourceType=kb）
+                sources = [dict(item) for item in result.sources]
         else:
             snapshot["lastReply"] = redact_contacts(result.reply)
         self._save_turn(turn, result.reply, sources)
@@ -262,9 +269,19 @@ class SalesChat:
         )
         if decision.needs_confirmation and not has_verification_step:
             sections.append("具体到你的情况，还得请老师帮你核实一下。")
+        kb_sources = tuple(
+            {
+                "sourceType": answer.source_type,
+                "title": answer.title,
+                **(answer.source_ref or {}),
+            }
+            for answer in answers
+            if answer.title and answer.source_type != "faq"
+        )
         return ChatReply(
             turn.conversation_id, "\n\n".join(sections), state,
             faq_title=titles[0] if titles else None, additional_faq_titles=tuple(titles[1:]),
+            sources=kb_sources,
         )
 
     def _guide(self, turn: ChatTurn, previous: DirectionState, decision: Interpretation) -> ChatReply:

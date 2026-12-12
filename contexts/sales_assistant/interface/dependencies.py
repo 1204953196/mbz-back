@@ -15,14 +15,21 @@ from contexts.sales_assistant.infrastructure.conversation_repository import Conv
 from contexts.sales_assistant.infrastructure.course_api import LocalCourseApiAdapter, open_course_api
 from contexts.sales_assistant.infrastructure.customer_questions import CustomerLanguage, load_questions
 from contexts.sales_assistant.infrastructure.faq import FaqAnswers
+from contexts.sales_assistant.infrastructure.kb_answers import KbAnswers
 from contexts.sales_assistant.infrastructure.lead_capture import LeadCapture
 from contexts.sales_assistant.infrastructure.lead_repository import LeadRepository, LocalVipReport
 from contexts.sales_assistant.infrastructure.offline_model import OfflineSalesModel
 from contexts.sales_assistant.infrastructure.sales_language import SalesLanguage
 from shared.infrastructure.config import get_settings
+from shared.infrastructure.db.session import get_session_factory
 from shared.infrastructure.llm.factory import get_llm
 from shared.infrastructure.llm.port import LLMPort
 from shared.infrastructure.memory.port import MemoryPort
+from shared.infrastructure.observability.logging import get_logger
+from shared.infrastructure.retrieval.kb_index import KbIndexStore
+from shared.infrastructure.retrieval.kb_settings import load_kb_settings
+
+logger = get_logger(__name__)
 
 
 @lru_cache(maxsize=8)
@@ -46,6 +53,42 @@ def get_courses(request: Request, session: Annotated[Session, Depends(get_sessio
     return _local_courses(session.get_bind().engine)
 
 
+_kb_retrieval: KbIndexStore | None = None
+
+
+def get_kb_retrieval() -> KbIndexStore:
+    """营销知识库检索（按 sales_kb + active 版本，D-19）。"""
+    global _kb_retrieval
+    if _kb_retrieval is None:
+        settings = get_settings()
+        _kb_retrieval = KbIndexStore(
+            session_factory=get_session_factory(),
+            index_root=settings.kb_index_root,
+        )
+    return _kb_retrieval
+
+
+def kb_retrieval_settings(kb_type: str = "sales") -> tuple[float, int]:
+    """读该库的检索阈值 / topK（后台改完读时生效）。
+
+    走 shared 的统一读取：与后台资料库页面显示的阈值同源，
+    不会出现「后台写 0.35、线上按 0.45 过滤」这种两套口径。
+    """
+    return load_kb_settings(get_session_factory(), kb_type)
+
+
+def faq_then_kb(faq_resolve, kb_resolve):
+    """D-20 双通道：已审核 FAQ 直答优先，未命中再走 kb 向量通道。"""
+
+    def resolve(turn, state):
+        answer = faq_resolve(turn, state)
+        if answer.title:
+            return answer
+        return kb_resolve(turn, state)
+
+    return resolve
+
+
 def get_sales_llm() -> LLMPort:
     if get_settings().llm_provider == "fake":
         return OfflineSalesModel()
@@ -67,8 +110,11 @@ def get_sales_chat(
     courses: Annotated[CourseApiPort, Depends(get_courses)],
     language: Annotated[SalesLanguage, Depends(get_language)],
 ) -> SalesChat:
+    threshold, top_k = kb_retrieval_settings("sales")
+    faq = FaqAnswers.local()
+    kb = KbAnswers(get_kb_retrieval(), threshold=threshold, top_k=top_k)
     return SalesChat(
-        language, courses, memory, faq=FaqAnswers.local().resolve,
+        language, courses, memory, faq=faq_then_kb(faq.resolve, kb.resolve),
         capture=LeadCapture(llm, LeadRepository(session.get_bind().engine), LocalVipReport()),
         save_turn=ConversationRepository(session).save_turn,
     )

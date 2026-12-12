@@ -16,11 +16,27 @@ class ConversationRepository:
         self.session = session
 
     def save_turn(
-        self, turn: SupportTurn, reply: str, faq_title: str | tuple[str, ...] | None = None,
+        self,
+        turn: SupportTurn,
+        reply: str,
+        faq_title: str | tuple[str, ...] | list[dict] | None = None,
     ) -> None:
-        """仅在两条 INSERT 均成功后提交本轮问答。"""
-        titles = (faq_title,) if isinstance(faq_title, str) else faq_title
-        sources = [{"title": title} for title in titles] if titles else None
+        """仅在两条 INSERT 均成功后提交本轮问答。
+
+        来源结构（D-20）：FAQ 直答写 {"sourceType": "faq", "title": ...}；
+        kb 向量通道写 {"sourceType": "kb", "documentId": ..., "title": ..., "score": ...}。
+        不改表结构，只是 sources JSON 数组内的元素多一个 sourceType。
+        """
+        if isinstance(faq_title, str):
+            titles = (faq_title,)
+        elif isinstance(faq_title, list):
+            titles = None
+        else:
+            titles = faq_title
+        if isinstance(faq_title, list):
+            sources = list(faq_title)
+        else:
+            sources = [{"sourceType": "faq", "title": title} for title in titles] if titles else None
         try:
             for role, message in (("user", turn.message), ("assistant", reply)):
                 self.session.add(SalesMessage(

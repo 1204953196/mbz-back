@@ -48,16 +48,25 @@ def test_validation_error_returns_40000():
     assert payload["data"]
 
 
-def test_placeholder_endpoint_reports_unimplemented():
-    """领域接口占位：统一错误结构 + 真实 HTTP 状态。"""
+def test_teaching_ask_returns_unified_envelope():
+    """领域接口：统一响应结构 + 真实 HTTP 状态。
+
+    teaching/ask 已由组员3 实现（不再是占位接口），这里钉住"成功路径也是统一包裹"的口径：
+    code=0、message="ok"、data 里有答案与溯源字段、traceId 齐全。
+    错误路径的口径由 test_validation_error_returns_40000 与
+    test_path_params_are_camel_case_and_reach_handler 覆盖。
+    """
     response = client.post(
         "/api/v1/teaching/ask",
         json={"conversationId": "conv_test_0001", "studentId": "stu_1001", "message": "什么是闭包？"},
     )
-    assert response.status_code == 500
+    assert response.status_code == 200
     payload = response.json()
-    assert payload["code"] == 50000
-    assert "组员3" in payload["message"]
+    assert payload["code"] == 0
+    assert payload["message"] == "ok"
+    assert payload["data"]["answer"]
+    assert "sources" in payload["data"]
+    assert "traceId" in payload
 
 
 def test_openapi_schema_is_generated():

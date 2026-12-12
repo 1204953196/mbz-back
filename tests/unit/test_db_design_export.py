@@ -56,13 +56,13 @@ def test_mysql_ddl_declares_engine_and_charset(exporter):
     """每张表都要显式声明 InnoDB + utf8mb4 + utf8mb4_unicode_ci。"""
     ddl = exporter._render_ddl()
     # 一条断言覆盖三项：每张表都带全 ENGINE / CHARSET / COLLATE
-    assert ddl.count("ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_unicode_ci") == 13
+    assert ddl.count("ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_unicode_ci") == 19
 
 
 def test_long_content_columns_use_longtext(exporter):
     """长文本列必须是 LONGTEXT：MySQL 的 TEXT 只有 64KB，整章 Markdown 会超。"""
     ddl = exporter._render_ddl()
-    assert ddl.count("LONGTEXT") == 5
+    assert ddl.count("LONGTEXT") == 6
     snapshot = exporter._snapshot()
     types = {
         (t["name"], c["name"]): c["type"]
@@ -88,15 +88,21 @@ def test_schema_json_snapshot_matches_orm(exporter):
     assert committed == exporter._snapshot()
 
 
-def test_snapshot_covers_thirteen_tables(exporter):
-    """13 张表一张不多一张不少（V1.2：D-17 营销与助教分表）。"""
+def test_snapshot_covers_nineteen_tables(exporter):
+    """19 张表一张不多一张不少（D-18：13 张业务表 + 6 张后台管理表）。"""
     snapshot = exporter._snapshot()
-    assert snapshot["tableCount"] == 13
+    assert snapshot["tableCount"] == 19
     names = {t["name"] for t in snapshot["tables"]}
     assert names == {
+        "admin_audit_logs",
+        "admin_users",
         "chapters",
         "courses",
         "documents",
+        "kb_chunks",
+        "kb_documents",
+        "kb_index_versions",
+        "kb_retrieval_settings",
         "leads",
         "practice_answers",
         "practice_questions",
@@ -126,6 +132,9 @@ def test_api_field_names_are_camel_case(exporter):
     """
     for table in exporter._snapshot()["tables"]:
         for col in table["columns"]:
+            # 契约里标 "—" 的列表示"永不出接口"（admin_users.password_hash 只存哈希），不做驼峰校验
+            if col["apiName"] == "—":
+                continue
             assert "_" not in col["apiName"], f"{table['name']}.{col['name']} 的 API 名未转驼峰"
             assert col["apiName"][0].islower()
             override = exporter.API_FIELD_OVERRIDES.get(table["name"], {}).get(col["name"])
@@ -155,8 +164,8 @@ def test_id_prefix_table_is_complete(exporter):
 
     snapshot = exporter._snapshot()
     assert snapshot["idPrefixes"] == list(ID_PREFIXES)
-    # D-14：只有 8 个前缀是本系统自建的，courseId/chapterId/videoId/studentId 是外部透传
-    assert len(ID_PREFIXES) == 8
+    # D-14：只有 15 个前缀是本系统自建的，courseId/chapterId/videoId/studentId 是外部透传
+    assert len(ID_PREFIXES) == 15
 
 
 def test_logical_relations_reference_real_tables(exporter):
