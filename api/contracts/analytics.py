@@ -26,6 +26,29 @@ class MasteryTrendPoint(ContractModel):
     accuracy: float
 
 
+class AnalyticsSample(ContractModel):
+    """答题样本概况，区分自主练习和章节考试。"""
+
+    total_answers: int = 0
+    correct_answers: int = 0
+    practice_answers: int = 0
+    practice_correct: int = 0
+    practice_accuracy: float | None = None
+    exam_answers: int = 0
+    exam_correct: int = 0
+    exam_accuracy: float | None = None
+
+
+class TypeStat(ContractModel):
+    """薄弱章节中的题型统计。"""
+
+    question_type: str
+    right: int
+    total: int
+    accuracy: float
+    average_score: float
+
+
 class WeakPoint(ContractModel):
     """薄弱点。"""
 
@@ -33,11 +56,18 @@ class WeakPoint(ContractModel):
     chapter_title: str
     accuracy: float
     reason: str
+    answer_count: int = 0
+    correct_count: int = 0
+    recent_accuracy: float | None = None
+    recent_count: int = 0
+    topics: list[str] = []
+    type_stats: list[TypeStat] = []
 
 
 class AnalyticsBoardResponse(ContractModel):
     """学情看板响应。"""
 
     profile: StudentProfile
+    sample: AnalyticsSample = AnalyticsSample()
     trend: list[MasteryTrendPoint] = []
     weak_points: list[WeakPoint] = []

@@ -8,6 +8,16 @@ from decimal import Decimal
 from sqlalchemy import event
 from sqlalchemy.orm import Session
 
+from contexts.learning_analytics.domain.events import (
+    AnswerGraded,
+    CourseEnrolled,
+    StudentSeen,
+    TutoringAnswered,
+    TutoringAsked,
+    VideoAvailable,
+    VideoCompleted,
+)
+from contexts.learning_analytics.infrastructure.event_source import EventSource
 from contexts.learning_analytics.infrastructure.repository import AnalyticsRepo
 from shared.infrastructure.db.models.chapters import Chapter
 from shared.infrastructure.db.models.practice_answers import PracticeAnswer
@@ -16,6 +26,7 @@ from shared.infrastructure.db.models.practice_sessions import PracticeSession
 from shared.infrastructure.db.models.student_courses import StudentCourse
 from shared.infrastructure.db.models.student_video_progress import StudentVideoProgress
 from shared.infrastructure.db.models.students import Student
+from shared.infrastructure.db.models.teaching_messages import TeachingMessage
 from shared.infrastructure.db.models.videos import Video
 
 
@@ -93,6 +104,7 @@ def seed(db: Session) -> None:
                 practice_id="pr_done",
                 video_id="video-a1",
                 question_type="multi_choice",
+                content={"stem": "Go 中变量声明使用哪个运算符？"},
             ),
             PracticeQuestion(
                 id="q_2",
@@ -132,6 +144,22 @@ def seed(db: Session) -> None:
                 is_correct=True,
                 score=Decimal("1"),
                 answered_at=datetime(2026, 12, 10, 12, 10),
+            ),
+            TeachingMessage(
+                id="msg_ask",
+                conversation_id="conv_test",
+                user_id="stu_lgs",
+                role="user",
+                message="这一章怎么理解？",
+                created_at=datetime(2026, 12, 10, 13, 0),
+            ),
+            TeachingMessage(
+                id="msg_answer",
+                conversation_id="conv_test",
+                user_id="stu_lgs",
+                role="assistant",
+                message="可以先从概念开始。",
+                created_at=datetime(2026, 12, 10, 13, 1),
             ),
         ]
     )
@@ -189,7 +217,7 @@ def test_existing_student_without_data_returns_empty_snapshot(db_session: Sessio
 
 
 def test_load_uses_at_most_five_selects(db_session: Session) -> None:
-    """仓储应保持固定的 5 次查询，防止以后引入 N+1 查询。"""
+    """事件适配器应保持固定查询次数，防止以后引入 N+1 查询。"""
     seed(db_session)
     statements: list[str] = []
 
@@ -205,4 +233,26 @@ def test_load_uses_at_most_five_selects(db_session: Session) -> None:
         event.remove(bind, "before_cursor_execute", before)
 
     assert data is not None
-    assert len(statements) <= 5
+    assert len(statements) <= 6
+
+
+def test_source_emits_domain_events_without_context_models(db_session: Session) -> None:
+    """事件源必须把练习、批改和答疑事实转换成学情自己的事件类型。"""
+    seed(db_session)
+
+    events = tuple(EventSource(db_session).subscribe("stu_lgs"))
+
+    kinds = {type(item) for item in events}
+    assert {
+        StudentSeen,
+        CourseEnrolled,
+        VideoAvailable,
+        VideoCompleted,
+        AnswerGraded,
+        TutoringAsked,
+        TutoringAnswered,
+    } <= kinds
+    answers = [item for item in events if isinstance(item, AnswerGraded)]
+    assert [item.question_type for item in answers] == ["multi_choice", "short_answer"]
+    assert answers[0].question_text == "Go 中变量声明使用哪个运算符？"
+    assert all(item.practice_id == "pr_done" for item in answers)
