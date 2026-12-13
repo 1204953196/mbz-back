@@ -167,6 +167,12 @@ class PracticeService:
         practice = self.repo.current(student_id, mode)
         return self.detail(student_id, practice.id) if practice is not None else None
 
+    def pending(self, student_id: str, mode: str) -> bool:
+        """轻量查询是否还有未交卷试卷；不加载题目详情。"""
+        if mode not in DAILY_LIMITS:
+            raise BadRequestException("sessionType 无效")
+        return self.repo.current(student_id, mode) is not None
+
     def _resume(
         self, student_id: str, mode: str, course_id: str, chapter_id: str | None = None
     ) -> dict | None:

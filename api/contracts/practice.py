@@ -153,6 +153,12 @@ class PracticeHistoryResponse(ContractModel):
     page_size: int = 20
 
 
+class PracticePendingResponse(ContractModel):
+    """进入练习/考试页时查询是否还有待提交试卷。"""
+
+    has_pending: bool = False
+
+
 class PracticeDetailResponse(ContractModel):
     """练习详情 / 回顾。"""
 
