@@ -164,8 +164,9 @@ ENUMS: list[tuple[str, str, str]] = [
         "adminPermission",
         "kb.sales / kb.teaching / kb.review / kb.chunks / kb.settings / kb.overview"
         " / audit / users / sales.conversations / sales.leads",
-        "后台功能权限键",
+        "后台功能权限键；会话管理登录后可用，不做功能权限校验",
     ),
+    ("assistantType", "sales / teaching", "会话助手类型（D-17 分表）"),
     ("fileExt", "pdf / md / txt", "资料文件类型（本期不支持 docx）"),
 ]
 

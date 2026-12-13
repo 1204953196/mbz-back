@@ -64,3 +64,30 @@ class SearchHit:
     text: str
     score: float
     passed: bool
+
+
+@dataclass(frozen=True)
+class ConversationSummary:
+    """会话摘要：同一 conversation_id 的消息按 D-17 归组后的一行。"""
+
+    conversation_id: str
+    assistant_type: str
+    user_id: str | None
+    message_count: int
+    first_question: str
+    started_at: datetime
+    last_active_at: datetime
+
+
+@dataclass(frozen=True)
+class ConversationMessage:
+    """会话消息明细（sales_messages / teaching_messages 一行）。"""
+
+    message_id: str
+    conversation_id: str
+    assistant_type: str
+    user_id: str | None
+    role: str
+    message: str
+    sources: tuple[dict, ...] | None
+    created_at: datetime
