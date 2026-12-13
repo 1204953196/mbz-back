@@ -8,7 +8,8 @@ from contexts.exam_paper_generation.domain.material import clean
 from contexts.exam_paper_generation.infrastructure.adapter import QuestionGenerationAdapter
 from contexts.exam_paper_generation.infrastructure.reviewer import QuestionReviewer
 from contexts.self_practice.application.service import PracticeService
-from contexts.self_practice.infrastructure.checkpoint_model import CheckpointModel
+from contexts.self_practice.infrastructure.graph_checkpoints import PracticeGraphSaver
+from contexts.self_practice.infrastructure.model_usage import PracticeUsage, measure_model
 from contexts.self_practice.infrastructure.repository import PracticeRepository
 from contexts.self_practice.infrastructure.task_store import PracticeTasks, TaskLeaseLost
 from shared.common.exception.base import AppException, ConflictException
@@ -47,29 +48,47 @@ def _submit(service: PracticeService, student: str, payload: dict) -> dict:
         }
 
 
-def execute(tasks: PracticeTasks, task: dict, llm, *, review: bool) -> None:
-    checkpoint_model = CheckpointModel(llm, tasks, task)
+def execute(tasks: PracticeTasks, task: dict, llm) -> None:
+    with tasks.factory() as session:
+        bind = session.get_bind()
+    with measure_model(
+        llm, bind=bind, task_id=task["id"], claim=task["claims"], operation=task["operation"]
+    ) as usage:
+        _execute(tasks, task, usage)
+
+
+def _execute(tasks: PracticeTasks, task: dict, usage: PracticeUsage) -> None:
+    saver = PracticeGraphSaver(tasks, task)
     try:
         if task["claims"] > 5:
             tasks.finish(task, error={"code": 50000, "message": "任务多次中断，请重新发起"})
             return
         with tasks.factory() as session:
             repo = PracticeRepository(
-                session, guard=lambda transaction: tasks.guard(transaction, task),
-                on_reserve=lambda transaction, practice_id: tasks.bind_reservation(transaction, task, practice_id),
+                session,
+                guard=lambda transaction: tasks.guard(transaction, task),
+                on_reserve=lambda transaction, practice_id: tasks.bind_reservation(
+                    transaction, task, practice_id
+                ),
             )
-            review_adapter = QuestionReviewer(checkpoint_model) if review else None
             service = PracticeService(
                 repo,
-                QuestionGenerationAdapter(checkpoint_model, reviewer=review_adapter),
-                GradingAdapter(checkpoint_model),
+                QuestionGenerationAdapter(
+                    usage.generate,
+                    reviewer=QuestionReviewer(usage.review),
+                    checkpointer=saver,
+                    execution_id=task["id"],
+                ),
+                GradingAdapter(usage.grade, checkpointer=saver, execution_id=task["id"]),
                 clean,
             )
             if task["operation"] == "generate":
-                binding = tasks.checkpoint(task, tasks.RESERVATION_STEP)
+                binding = tasks.reservation(task)
                 data = service.generate_prepared(
-                    task["payload"], practice_id=binding["practice_id"] if binding else new_practice_id(),
-                    shared_task=True, resume_reservation=binding is not None,
+                    task["payload"],
+                    practice_id=binding["practice_id"] if binding else new_practice_id(),
+                    shared_task=True,
+                    resume_reservation=binding is not None,
                 )
                 result = PracticeStartResponse.model_validate(data).model_dump(mode="json", by_alias=True)
                 for question in result["questions"]:
@@ -87,10 +106,10 @@ def execute(tasks: PracticeTasks, task: dict, llm, *, review: bool) -> None:
 def main() -> None:
     configure_logging()
     settings = get_settings()
-    # 单次调用可能因超时重试多次；租约必须覆盖最坏情况，避免重试期间被接管。
+    # 一道主观题可能请求两次，每次都可能触发供应商重试。
     tasks = PracticeTasks(
         get_session_factory(),
-        lease_seconds=max(120, int(settings.llm_timeout) * (settings.llm_max_retries + 1) + 30),
+        lease_seconds=max(120, 2 * int(settings.llm_timeout) * (settings.llm_max_retries + 1) + 30),
     )
     llm = get_llm()
     logger.info("practice_worker_started", lease_seconds=int(tasks.lease_duration.total_seconds()))
@@ -98,7 +117,7 @@ def main() -> None:
         try:
             task = tasks.claim()
             if task is not None:
-                execute(tasks, task, llm, review=settings.llm_provider == "deepseek")
+                execute(tasks, task, llm)
                 continue
         except Exception as error:
             # 短暂的数据库或进程故障保留检查点；租约到期后由健康工作进程接手。

@@ -14,10 +14,11 @@ from contexts.self_practice.domain.rules import percentage
 from shared.common.exception.base import (
     BadRequestException,
     ConflictException,
-    GradingDegradedException,
     ContentMissingException,
     DailyQuotaExceededException,
+    GradingDegradedException,
     InternalErrorException,
+    LLMInvalidOutputException,
     NotFoundException,
     UnauthorizedException,
 )
@@ -101,6 +102,9 @@ class MemoryRepository:
     def answers(self, practice_id):
         return [SimpleNamespace(**row) for row in self.submissions if row["practice_id"] == practice_id]
 
+    def submission(self, student_id, practice_id):
+        return nullcontext(self)
+
     def store_answers(self, rows):
         self.submissions.extend(rows)
 
@@ -176,7 +180,12 @@ def test_exam_filters_empty_summaries_and_releases_failed_reservation(practice_s
     assert not repo.sessions
     generation.generate_chapter_exam.assert_called_once_with(
         [
-            {"videoId": repo.sources[0].id, "title": "第一段", "summary": "第一段摘要"},
+            {
+                "videoId": repo.sources[0].id,
+                "title": "第一段",
+                "summary": "第一段摘要",
+                "courseDocument": "第一段教材",
+            },
         ]
     )
 
@@ -204,14 +213,15 @@ def test_external_course_document_and_summary_flow_to_the_right_use_case(practic
     ]
     listing = service.available("student", "course")["videos"]
     assert [(row["video_id"], row["duration_seconds"]) for row in listing] == [
-        (video_id, 45.125), ("not-completed", 15.0)
+        (video_id, 45.125),
+        ("not-completed", 15.0),
     ]
     service.start("student", "course", [video_id, "not-completed"], None)
     assert generation.generate.call_args.args[0] == "上游课件\n其他教材"
     service.exam("student", "course", "chapter", [])
     generation.generate_chapter_exam.assert_called_once_with(
         [
-            {"videoId": video_id, "title": "上游标题", "summary": "上游摘要"},
+            {"videoId": video_id, "title": "上游标题", "summary": "上游摘要", "courseDocument": "上游课件"},
         ]
     )
 
@@ -338,7 +348,7 @@ def test_current_rejects_invalid_session_type_and_returns_in_progress(practice_s
         service.current("student", "invalid")
 
 
-def test_exam_aggregates_summaries_across_chapters(practice_setup):
+def test_exam_uses_only_selected_chapter(practice_setup):
     repo, service, generation, _ = practice_setup
     repo.sources[0].chapter_id = "chapter-a"
     repo.sources[1].chapter_id = "chapter-b"
@@ -347,7 +357,7 @@ def test_exam_aggregates_summaries_across_chapters(practice_setup):
         Question(
             question_type="multi_choice",
             video_id=repo.sources[0].id,
-            stem="跨章题目",
+            stem="本章题目",
             options=[],
             blanks=[],
             reference_answer={"indexes": [0]},
@@ -356,8 +366,12 @@ def test_exam_aggregates_summaries_across_chapters(practice_setup):
     service.exam("student", "course", "chapter-a", [])
     generation.generate_chapter_exam.assert_called_once_with(
         [
-            {"videoId": repo.sources[0].id, "title": "第一段", "summary": "第一段摘要"},
-            {"videoId": repo.sources[1].id, "title": "第二段", "summary": "第二段摘要"},
+            {
+                "videoId": repo.sources[0].id,
+                "title": "第一段",
+                "summary": "第一段摘要",
+                "courseDocument": "第一段教材",
+            },
         ]
     )
 
@@ -367,4 +381,60 @@ def test_exam_reports_content_missing_for_empty_course(practice_setup):
     repo.sources = []
     with pytest.raises(ContentMissingException):
         service.exam("student", "course", "chapter", [])
+    generation.generate_chapter_exam.assert_not_called()
+
+
+def test_bad_grade_from_port_cannot_be_committed(practice_setup):
+    repo, service, _, grading = practice_setup
+    paper = service.start("student", "course", [repo.sources[0].id], None)
+    grading.grade.return_value = [
+        GradeResult(question_id=q["question_id"], score=2, is_correct=True) for q in paper["questions"]
+    ]
+    with pytest.raises(GradingDegradedException):
+        service.submit("student", paper["practice_id"], [])
+    assert repo.submissions == []
+
+
+def test_empty_cleaned_document_stops_before_reserve(practice_setup):
+    repo, service, generation, _ = practice_setup
+    service.clean_content = lambda _: ""
+    with pytest.raises(ContentMissingException):
+        service.start("student", "course", [repo.sources[0].id], None)
+    assert not repo.sessions
+    generation.generate.assert_not_called()
+
+
+def test_unversioned_subjective_uses_original_reference(practice_setup):
+    repo, service, _, grading = practice_setup
+    paper = service.start("student", "course", [repo.sources[0].id], None)
+    pid = paper["practice_id"]
+    rows = repo.questions(pid)
+    rows[0].question_type = "short_answer"
+    rows[0].content.pop("_snapshot")
+    rows[0].reference_answer = {"points": ["旧要点"]}
+    grading.grade.return_value = [GradeResult(question_id=row.id, score=0, is_correct=False) for row in rows]
+    service.submit("student", pid, [{"question_id": rows[0].id, "answer": "旧答案"}])
+    question = grading.grade.call_args.args[0][0]
+    assert "rubric" not in question and question["reference_answer"] == {"points": ["旧要点"]}
+
+
+def test_missing_new_rubric_releases_reservation(practice_setup):
+    repo, service, generation, _ = practice_setup
+    generation.generate.return_value[0].question_type = "short_answer"
+    with pytest.raises(LLMInvalidOutputException):
+        service.start("student", "course", [repo.sources[0].id], None)
+    assert not repo.sessions and not repo.papers
+
+
+def test_exam_rejects_foreign_video_or_unknown_chapter(practice_setup):
+    repo, service, generation, _ = practice_setup
+    repo.sources[1].chapter_id = "other"
+    with pytest.raises(BadRequestException):
+        service.exam("student", "course", "chapter", [dict(video_id=repo.sources[1].id, summary="伪造")])
+    with pytest.raises(ContentMissingException, match="该章节暂无可考内容"):
+        service.exam("student", "course", "unknown", [])
+    repo.current_session = SimpleNamespace(course_id="course", chapter_id="other")
+    with pytest.raises(ConflictException, match="其他章节"):
+        service.exam("student", "course", "chapter", [], defer=Mock())
+    assert not repo.sessions
     generation.generate_chapter_exam.assert_not_called()

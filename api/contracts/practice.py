@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from api.contracts.common import ContractModel, GradeResultDTO, QuestionDTO
+from pydantic import field_serializer
+
+from api.contracts.common import ContractModel, GradeResultDTO, QuestionDTO, ReferenceAnswer
 
 
 class AvailableVideo(ContractModel):
@@ -81,6 +83,10 @@ class PracticeQuestionDTO(QuestionDTO):
 
     review_degraded: bool = False
 
+    @field_serializer("reference_answer")
+    def serialize_reference(self, answer: ReferenceAnswer) -> dict:
+        return answer.model_dump(exclude_none=True)
+
 
 class PracticeStartResponse(ContractModel):
     """发起练习/考试响应。
@@ -95,6 +101,7 @@ class PracticeStartResponse(ContractModel):
     total_score: float | None = None
     full_score: float = 100
     questions: list[PracticeQuestionDTO] = []
+    difficulty_distribution: dict[str, int] = {}
 
 
 class PracticeAnswerInput(ContractModel):
@@ -161,3 +168,4 @@ class PracticeDetailResponse(ContractModel):
     full_score: float = 100
     questions: list[PracticeQuestionDTO] = []
     answers: list[PracticeAnswerDTO] = []
+    difficulty_distribution: dict[str, int] = {}
