@@ -5,20 +5,15 @@ import re
 import unicodedata
 from dataclasses import dataclass
 from functools import lru_cache
-from threading import Lock
 
 from contexts.sales_assistant.application.support_turn import FaqAnswer
 from contexts.sales_assistant.domain.constants import RECOMMENDATION_RED_LINES
 from contexts.sales_assistant.domain.contacts import redact_contacts
-from contexts.sales_assistant.infrastructure.faq_corpus import REPLIES, routing_catalog
+from contexts.sales_assistant.infrastructure.faq_corpus import REPLIES, canonical_topics, routing_catalog
 from contexts.sales_assistant.infrastructure.kb_answers import KbAnswers
-from shared.infrastructure.config import get_settings
-from shared.infrastructure.observability.logging import get_logger
-from shared.infrastructure.retrieval.embedder import EmbedderPort, EmbeddingUnavailableError, get_embedder
+from contexts.sales_assistant.infrastructure.milvus import get_sales_vectors
 
-_LOG = get_logger(__name__)
 _LIMIT = 5
-_BUILD_LOCK = Lock()
 
 
 @dataclass(frozen=True)
@@ -42,13 +37,11 @@ def _overlap(a: set[str], b: set[str]) -> float:
 @lru_cache(maxsize=1)
 def _catalog() -> dict[str, tuple[set[str], set[str], list[re.Pattern[str]]]]:
     topics = json.loads(REPLIES.with_name("keywords.json").read_text(encoding="utf-8"))
-    aliases = json.loads(REPLIES.read_text(encoding="utf-8"))["alternate_titles"]
-    catalog = routing_catalog()
-    if topics.keys() - catalog.keys():
+    if topics.keys() - routing_catalog().keys():
         raise ValueError("营销主题词引用了不存在的 FAQ")
     return {
         title: (_terms(title), _terms(scope), [re.compile(p) for p in topics.get(title, [])])
-        for title, scope in catalog.items() if title not in aliases
+        for title, scope in canonical_topics().items()
     }
 
 
@@ -62,34 +55,13 @@ def topics(text: str) -> list[str]:
     return [title for _, title in sorted(found)]
 
 
-@lru_cache(maxsize=1)
-def _index(model: str) -> tuple[EmbedderPort, list[list[float]]] | None:
-    """懒加载。标题和答复范围分别编码，避免短标题或长正文掩盖另一方。"""
-    try:
-        encoder = get_embedder(model, allow_download=False)
-        titles = list(_catalog())
-        scopes = [title + routing_catalog()[title] for title in titles]
-        return encoder, encoder.encode(titles + scopes)
-    except (EmbeddingUnavailableError, ImportError, OSError, RuntimeError, ValueError) as exc:
-        _LOG.warning("event=sales_faq_vectors_unavailable", model=model, error_type=type(exc).__name__)
-        return None
-
-
 def _vectors(question: str) -> dict[str, float]:
-    with _BUILD_LOCK:
-        index = _index(get_settings().kb_embedding_model)
-    if index is None:
-        return {}
-    encoder, rows = index
-    try:
-        vector, = encoder.encode([question])
-        # EmbedderPort 保证归一化。只缓存静态索引，不缓存访客问题。
-        scores = [sum(a * b for a, b in zip(vector, row, strict=True)) for row in rows]
-        count = len(_catalog())
-        return {t: max(scores[i], scores[i + count]) for i, t in enumerate(_catalog())}
-    except (EmbeddingUnavailableError, OSError, RuntimeError, ValueError) as exc:
-        _LOG.warning("event=sales_faq_query_unavailable", error_type=type(exc).__name__)
-        return {}
+    hits = get_sales_vectors().search(question, top_k=2 * len(_catalog()), collection="sales_faq")
+    scores = {}
+    for hit in hits:
+        title = hit["metadata"]["title"]
+        scores[title] = max(scores.get(title, 0.0), hit["score"])
+    return scores
 
 
 def rank(

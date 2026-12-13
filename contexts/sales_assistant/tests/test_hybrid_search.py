@@ -39,19 +39,18 @@ def test_paraphrases_without_local_model(title, question):
 
 
 def test_vectors_can_retrieve_without_keywords_and_reject_near_ties(monkeypatch):
-    encoder = Mock()
-    encoder.encode.return_value = [[1.0, 0.0]]
-    titles = list(hybrid_search._catalog())
-    rows = [[0.0, 1.0] for _ in range(len(titles) * 2)]
-    rows[titles.index(FLEXIBLE)] = [1.0, 0.0]
-    monkeypatch.setattr(hybrid_search, "_index", lambda model: (encoder, rows))
+    hits = [{"score": 1.0, "metadata": {"title": FLEXIBLE}},
+            {"score": 0.25, "metadata": {"title": FLEXIBLE}}]
+    search = Mock(return_value=hits)
+    monkeypatch.setattr(hybrid_search.get_sales_vectors(), "search", search)
     language = CustomerLanguage(OfflineSalesModel(), load_questions())
     question = "我的空闲每天都不同，也能参加么？"
     assert not hybrid_search.topics(question)
     assert language.classify(question, {}).faq_title == FLEXIBLE
-    rows[titles.index(BEGINNER)] = [1.0, 0.0]
+    assert search.call_args.kwargs["collection"] == "sales_faq"
+    hits.append({"score": 1.0, "metadata": {"title": BEGINNER}})
     assert language.classify(question, {}).notice == UNSUPPORTED
-    encoder.encode.side_effect = RuntimeError("encoder offline")
+    search.return_value = []
     assert language.classify("公司报销需要票据，能开么？", {}).faq_title == INVOICE
 
 

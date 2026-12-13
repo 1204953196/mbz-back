@@ -85,6 +85,7 @@ def test_sequence_switch_and_expiry(rig, monkeypatch):
     assert memory.get(KEY) == {
         "subjectId": "sub_backend", "subjectName": "后端开发", "subSubjectId": "sub_go",
         "subSubjectName": "Go 后端", "intent": "course_intro", "stage": "recommended",
+        "selectionConfirmed": True,
         "lastReply": result.reply, "lastCourseName": GO_CARDS[0]["courseName"],
     }
     switched = chat.chat(ChatTurn(CONV, "改选前端开发", subject_id="sub_backend", sub_subject_id="sub_go"))

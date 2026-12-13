@@ -22,13 +22,43 @@ def get_front_course_list(self, subject_id: str, sub_subject_id: str) -> list[di
 
 POST /api/v1/sales/chat 使用 conversationId、可空或省略的 userId、message 以及 context 中的 subjectId、subSubjectId。成功响应原样回传 data.sessionId，成功与错误体的 traceId 均对应响应头 X-Trace-Id。走统一响应包裹 {code, message, data, traceId}。手机号或微信号仅在访客明确同意后通过 message 送入现有聊天接口，页面显示脱敏手机号。
 
-## 当前版本验收
+## 销售向量库与隔离验收
+
+在 `mbz-back` 根目录使用 PowerShell。需要 Docker Desktop（Linux 容器、Compose 支持内联配置）、MySQL 8 的 `mysqld` 在 PATH、已安装项目依赖，以及本地已有 `KB_EMBEDDING_MODEL` 对应的模型权重。默认模型为 `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`，不在问答时下载。
+
+```powershell
+docker compose -f contexts/sales_assistant/compose.yaml up -d --wait
+docker compose -f contexts/sales_assistant/compose.yaml ps
+.\.venv\Scripts\python.exe -m contexts.sales_assistant.sync --demo-port 8012 --check-online
+```
+
+打开 [独立验收页](http://127.0.0.1:8012/assistant/)。此入口固定使用离线问答模型、真实本地向量模型和 Milvus，不消耗 DeepSeek 额度。它通过既有 Alembic 和种子入口准备独立 MySQL 8 库 `mbz_sales_demo`，数据目录为本模块忽略的 `.sales-local/`。不要同时启动两份隔离验收进程。用 Ctrl+C 停止；`docker compose -f contexts/sales_assistant/compose.yaml stop` 停止销售 Milvus，保留数据卷。
+
+- `--check-online` 是可选的一次性核对。通过学院公开的 `POST /eduservice/coursefront/getFrontCourseList/{page}/100/undefined` 分页读取名称、字符串 ID 和 HTML 简介。移除标签、还原实体、忽略排版空白后，逐条比对 MySQL。遇到缺失、重复或内容变化时中止核对，不自动覆盖课程系统数据。2026-12-13 核对官网 38 门，另有 2 门本地演示课。后续离线使用可去掉该参数。
+- 团队环境先按团队流程向已迁移的 MySQL 库同步课程，使用带 `charset=utf8mb4` 的 `DATABASE_URL`。运行 `python -m contexts.sales_assistant.sync` 校验、补齐三个销售索引；不带 `--demo-port` 不启用演示库、不启动网页、不改 MySQL。原有两个聊天入口也会在相关索引首次使用或版本变化时核对并补齐。
+- 验收：新对话发送“想做医疗问答系统，有什么课程推荐？”→“大模型应用开发岗”→“详细介绍一下这门课”→“那适合零基础吗？”。确认先选方向、再出现《第九模块：杏林知识图谱》的短卡，详情能说明 Neo4j 等内容，但不捏造入学条件。再问“可以开发票吗？”，确认页面无来源、内部消息保留 FAQ 标题。
+
+### 向量的存储和更新
+
+销售模块使用已有的 `httpx` 调用 [Milvus REST v2](https://milvus.io/api-reference/restful/v2.6.x/v2/Vector%20(v2)/Search.md)，按 [Standalone 内嵌 etcd 配置](https://github.com/milvus-io/milvus/blob/v2.6.27/scripts/standalone_embed.sh) 单独部署。只绑定 `127.0.0.1:19532`，数据持久化在 `mbz-sales_sales-vectors`，不复用已有服务。可通过进程环境变量 `SALES_MILVUS_URL`、`SALES_MILVUS_TOKEN` 指定其他销售专用实例；团队共享环境请启用认证和 TLS，不公开本机无鉴权端口。
+
+| 集合（默认 384 维） | 数据与切换依据 |
+| --- | --- |
+| `sales_faq_d384` | 每个非别名 FAQ 的标题和答复范围分别编码，取同题最高分；正文仍回读已审核答案。 |
+| `sales_courses_d384` | 从 MySQL 读取课程名与简介，长文按 112 字分段，重叠 16 字。按课程 ID 去重，结合当前简介关键词重排，最终只展示当前目录中的课程。 |
+| `sales_kb_d384` | 仅同步后台当前发布的销售版本。首次同步需要能读取该版本的后台索引目录，复用其切片、向量及元数据。没有生效版本时不建空集合。 |
+
+物理集合按维度隔离。版本指纹包含模型名及语料内容或后台版本标识；同一版本按确定性主键分批 upsert、校验行数，查询强制按版本过滤。重跑不重复插入。后台发布和回滚时，下次检索重新对照 MySQL 的 active 版本。已撤回的版本不再命中，旧向量为回滚保留；未改动后台写文件和助教检索。访客提问只在脱敏后临时编码，不入向量库。
+
+检查 `docker compose -f contexts/sales_assistant/compose.yaml logs --tail 50 milvus` 可定位服务异常。模型、Milvus 或索引不可用时，向量通道记录 ERROR 并返回空结果，不在 Python 内回退到向量点积，也不读旧版本。独立的 FAQ 直答、关键词和点名查课仍可使用。恢复后重跑同步命令。FAQ 语料或模型配置变更后还需重启问答进程刷新配置。
+
+## 原有入口验收
 
 在仓库根目录运行 `.\.venv\Scripts\python.exe -m scripts.sales_assistant`，打开终端输出的“课程咨询网页”地址。默认端口为 `8012`，被占用时自动换用可用端口。先问“有哪些课程？”，再依次回复“人工智能”“大模型算法开发岗”，应看到四张课程卡，其中《第五模块: Transformer热身赛》为 88 分钟。
 
 本地目录使用 2026-12-11 从官网核验的 38 门课程和两门单列的 Go 演示课。独立助手、营销演示 API 和平台种子命令均从[项目课程快照](../../data/sales_courses.json)补齐缺少的记录。快照中的课程 ID 与官网一致，时长按官网方式从秒换算为整数分钟。5 门课程的二级分类缺少官方名称，保留原分类 ID。《汽车销售系统 (前后端分离项目)》和《MYSQL技术》缺少总时长，页面显示“时长待确认”。
 
-课程推荐和详情使用[课程简介](../../data/sales_faq/course_intros.json)中的咨询用语，仅适用于 ID、名称和原始简介都与课程快照一致的记录。更新课程快照时需同步核对简介。目录答复仅列出有正式名称的方向，未列名方向仍可通过分类 ID 选择。
+课程原文保存在 MySQL `courses.intro`。推荐卡片只在 ID、名称和原始简介均与审核快照一致时使用[审核短文案](../../data/sales_faq/course_intros.json)，否则从当前简介生成短文案。点名或追问详情时按 ID 和名称重新核对 MySQL 正文，过滤引述、价格和承诺；缺失时不编造。目录只列正式名称，未列名方向仍可按分类 ID 选择。
 
 独立网页与团队接口均支持离线 FAQ 和确认留资。“能开发票吗？”应直接回答“可以。请在下单后联系客服登记开票信息。”重复提交同一会话同一联系方式应返回原线索 ID。新写入的咨询记录会遮蔽可识别的电话和微信号，确认后的完整联系方式保存在 `leads`。
 
@@ -56,19 +86,23 @@ POST /api/v1/sales/chat 使用 conversationId、可空或省略的 userId、mess
 3. 本地模式依据明确主题、相似度及候选分差判断。启用 DeepSeek 后，模型从当轮候选中选择条目或业务动作。程序核验所选条目后，读取已审核答复或命中的资料片段。未确认的补开发票、服务期限等条件不会套用普通答案。
 4. 学生端只展示答复正文。会话的 `sales_messages.sources` 保存 FAQ 标题或知识库文档编号、章节及分数。无法确定时请学生补充信息或联系工作人员。
 
-FAQ 向量使用项目共享的 `EmbedderPort`。进程首次收到新问法时，按 `KB_EMBEDDING_MODEL` 读取本机缓存，对标题和答复范围分别编码。向量只保存在内存，修改规则、语料或模型后重启服务。缺少模型时记录 `sales_faq_vectors_unavailable` 并保留关键词检索。后台没有生效的索引时，FAQ 仍可独立使用。
+三类销售向量共用 `EmbedderPort` 和 `RetrievalPort`，相似度由 Milvus 计算。进程不保存语料向量矩阵；后台没有生效的资料版本时，FAQ 仍可独立使用。
 
 主题词配置的键必须是发布的 FAQ 标题。每个数组元素是一组正则表达式，各组都命中才算主题匹配。新增主题时应同时测试同义问法、相似但条件冲突的问题和不相关的问题。模型接入测试通过真实适配器构造 HTTP 请求，由本地测试替身返回供应商响应。
 
 #### 课程咨询和多轮追问
 
-按技术名询问是否有课时，系统用 `CourseApiPort` 返回的分类和方向逐项核对课程名。跨方向查询只列匹配名称，保留原方向。查询服务异常时提示稍后重试。关键词没有匹配时只说明当前目录的结果。举例来说，Java 与 JavaScript 分开检索。
+按技术名询问是否有课时，系统用 `CourseApiPort` 返回的分类和方向逐项核对课程名。跨方向查询保留原方向，Java 与 JavaScript 分开检索。按目标、名称或已选方向查询成功但无匹配时，助手会如实说明并邀请访客自愿留下联系方式。查询服务异常时提示稍后重试。
+
+“支持自学吗”和“可以自学吗”使用同一条审核答复。访客说“我是小白，不知道怎么选课”时先列出方向，仍然不确定时再建议咨询老师。
 
 单门课程的名称保存在当前会话中。中途穿插 FAQ 后仍可以追问先修条件，改选方向后需要重新定位课程。询问另一门课时重新读取原方向的课程列表。未确定要排除哪门课时先请访客澄清。项目咨询将简介明确列出的模块和可迁移的技术分开说明。
 
 仅咨询方便回访的时间不会创建线索。离线模式支持在明确同意联系并提供本人联系方式的同一条消息中填写“备注：仅工作日下午联系”。首次实操作业、代付签署要求和实习服务范围需由课程或报名负责人确认。
 
-新增场景回归用例见 [test_consultation.py](tests/test_consultation.py)。请使用独立的 `mbz_test` 库运行，测试会清理该库中的销售相关数据。验收时应同时核对回复内容、返回的课程、会话选择和线索状态。
+授权留资时优先采用本轮明确说明的意向。未重新说明时可沿用同一会话中已确认的方向和岗位。查看单门课程不会自动登记其所属岗位，课程主题也不会写成岗位。访客改选或表示仍未决定时，不沿用之前的岗位。
+
+场景回归用例见 [test_consultation.py](tests/test_consultation.py) 和 [test_sales_followups.py](tests/test_sales_followups.py)。请使用独立的 `mbz_test` 库运行，测试会清理该库中的销售相关数据。验收时应同时核对回复内容、返回的课程、会话选择和线索状态。
 
 要复验模型本身的回答质量，请准备专用 MySQL 测试库 `mbz_test` 和本机 DeepSeek 密钥，在仓库根目录执行以下命令。
 该测试会向 DeepSeek 官方接口发送两个入口各 32 道独立改写题，逐题检查模型调用回执、答复正文和原稿事实。

@@ -1,7 +1,7 @@
 """在请求边界装配营销用例，模型、会话及记忆使用团队依赖。"""
 
 from contextlib import asynccontextmanager
-from functools import lru_cache
+from functools import lru_cache, partial
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Request
@@ -12,12 +12,18 @@ from api.dependencies import get_memory, get_session
 from contexts.sales_assistant.application.chat import SalesChat
 from contexts.sales_assistant.domain.ports import CourseApiPort
 from contexts.sales_assistant.infrastructure.conversation_repository import ConversationRepository
-from contexts.sales_assistant.infrastructure.course_api import LocalCourseApiAdapter, open_course_api
+from contexts.sales_assistant.infrastructure.course_api import (
+    LocalCourseApiAdapter,
+    match_courses,
+    open_course_api,
+    read_course_intro,
+)
 from contexts.sales_assistant.infrastructure.customer_questions import CustomerLanguage, load_questions
 from contexts.sales_assistant.infrastructure.faq import FaqAnswers
 from contexts.sales_assistant.infrastructure.kb_answers import KbAnswers
 from contexts.sales_assistant.infrastructure.lead_capture import LeadCapture
 from contexts.sales_assistant.infrastructure.lead_repository import LeadRepository, LocalVipReport
+from contexts.sales_assistant.infrastructure.milvus import get_sales_vectors
 from contexts.sales_assistant.infrastructure.offline_model import OfflineSalesModel
 from contexts.sales_assistant.infrastructure.sales_language import SalesLanguage
 from shared.infrastructure.config import get_settings
@@ -26,8 +32,8 @@ from shared.infrastructure.llm.factory import get_llm
 from shared.infrastructure.llm.port import LLMPort
 from shared.infrastructure.memory.port import MemoryPort
 from shared.infrastructure.observability.logging import get_logger
-from shared.infrastructure.retrieval.kb_index import KbIndexStore
 from shared.infrastructure.retrieval.kb_settings import load_kb_settings
+from shared.infrastructure.retrieval.port import RetrievalPort
 
 logger = get_logger(__name__)
 
@@ -53,19 +59,8 @@ def get_courses(request: Request, session: Annotated[Session, Depends(get_sessio
     return _local_courses(session.get_bind().engine)
 
 
-_kb_retrieval: KbIndexStore | None = None
-
-
-def get_kb_retrieval() -> KbIndexStore:
-    """营销知识库检索（按 sales_kb + active 版本，D-19）。"""
-    global _kb_retrieval
-    if _kb_retrieval is None:
-        settings = get_settings()
-        _kb_retrieval = KbIndexStore(
-            session_factory=get_session_factory(),
-            index_root=settings.kb_index_root,
-        )
-    return _kb_retrieval
+def get_kb_retrieval() -> RetrievalPort:
+    return get_sales_vectors()
 
 
 def kb_retrieval_settings(kb_type: str = "sales") -> tuple[float, int]:
@@ -116,9 +111,15 @@ def get_sales_chat(
     courses: Annotated[CourseApiPort, Depends(get_courses)],
     language: Annotated[SalesLanguage, Depends(get_language)],
 ) -> SalesChat:
+    def find_courses(goal: str) -> list[tuple[str, str, str]]:
+        hits = get_sales_vectors().search(goal, top_k=24, collection="sales_courses", threshold=0.4)
+        return match_courses(session, goal, hits)
+
     faq = FaqAnswers.local()
     return SalesChat(
         language, courses, memory, faq=faq.resolve,
         capture=LeadCapture(llm, LeadRepository(session.get_bind().engine), LocalVipReport()),
         save_turn=ConversationRepository(session).save_turn,
+        course_intro=partial(read_course_intro, session),
+        course_search=find_courses,
     )

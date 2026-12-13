@@ -4,6 +4,7 @@ import json
 import re
 
 from contexts.sales_assistant.domain.contacts import contact_values, redact_contacts
+from contexts.sales_assistant.domain.leads import stated_learning_goal
 from shared.infrastructure.llm.fake import FakeLLMAdapter
 from shared.infrastructure.llm.port import LLMResult
 
@@ -21,7 +22,6 @@ class OfflineSalesModel(FakeLLMAdapter):
             result["reply"] = "".join(json.loads(text)[:2])
         elif task.startswith("只抽取本轮用户"):
             phones, wechats = contact_values(text)
-            direction = re.search(r"想学([^，。；]+)", text)
             # 仅抽取本轮明确标出的备注，联系方式由专用字段保存。
             note = re.search(r"(?:备注|注明)(?:为|写上|是)?[：:\s]*([^。；;，,\n]+)", text)
             remark = note[1].strip() if note else None
@@ -29,7 +29,7 @@ class OfflineSalesModel(FakeLLMAdapter):
                 remark = None
             result = {
                 "phone": next(iter(phones), None), "wechat": next(iter(wechats), None),
-                "intentSubject": direction[1] if direction else None,
+                "intentSubject": stated_learning_goal(text),
                 "intentPosition": None, "remark": remark,
             }
         return LLMResult(content=json.dumps(result, ensure_ascii=False), model="local-sales")

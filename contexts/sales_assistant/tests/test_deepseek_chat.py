@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from contexts.sales_assistant.infrastructure.customer_questions import UNSUPPORTED
 from contexts.sales_assistant.infrastructure.faq import FaqAnswers
 from contexts.sales_assistant.infrastructure.faq_corpus import STUDENT_SOURCE
+from contexts.sales_assistant.infrastructure.hybrid_search import Candidate
 from scripts.sales_assistant import create_app as standalone_app
 from shared.infrastructure.config import get_settings
 from shared.infrastructure.db.models import SalesMessage
@@ -77,6 +78,11 @@ def test_named_course_and_followup_use_catalog_without_spending_calls(sales_db, 
         assert "88 分钟" in known["reply"] and len(known["courses"]) == 1
         followup = ask(client, cid, "这门课主要讲什么？")
         assert followup["courses"] == known["courses"]
+        assert "入门启蒙" in followup["reply"] and "入门启蒙" not in followup["courses"][0]["intro"]
+        assert "来源" not in followup["reply"] and "sources" not in followup
+        assert "入门启蒙" in ask(client, cid, "再详细介绍一下")["reply"]
+        assert "先修" in ask(client, cid, "那适合零基础吗？")["reply"]
+        assert "LoRA" in ask(client, cid, "请详细介绍一下《第十模块：大模型微调技术》")["reply"]
         unknown = ask(client, cid, "《MYSQL技术》这门课多长时间？")
         assert "时长待确认" in unknown["reply"] and unknown["courses"][0]["durationMinutes"] is None
         missing = ask(client, cid, "《不存在的测试课程》这门课多长时间？")
@@ -100,6 +106,42 @@ def test_model_cannot_turn_shift_scheduling_into_a_form_or_general_vip_pitch(sal
         assert "核实" in first["reply"]
         other = ask(client, cid, "我准备考研又想学技术，备考时辅导怎么安排？")
         assert other["reply"] == FaqAnswers.local().answer(exam)
+
+
+@pytest.mark.parametrize(("title", "question"), [
+    (SCHEDULE, "我常常倒班，在国外有时差，看视频和问老师怎么安排？"),
+    ("报名后老师能服务多久？就业后还管吗？", "入职后试用期还能问老师吗，辅导到哪天？"),
+])
+def test_confirmation_does_not_repeat_existing_instructions(sales_db, provider, title, question):
+    provider.return_value = json.dumps({"route": [title], "needs_confirmation": True})
+    with TestClient(standalone_app()) as client:
+        result = ask(client, f"conv_{uuid4().hex[:12]}", question)
+    provider.assert_called_once()
+    assert result["reply"] == FaqAnswers.local().answer(title)
+
+
+@pytest.mark.parametrize(("main", "related", "question", "more"), [
+    ("学到什么程度算毕业？什么时候能就业？", "学习这个能达到什么程度？就业前景如何？能进什么样的公司？",
+     "我们算毕业只看视频吗，还是还要独立上线项目？", "能进什么样的公司呢？"),
+    ("交完学费发现问题怎么办？会不会收了钱跑路？", "怎么申请换指导老师或核对交接？",
+     "我担心交钱后服务兑现不了，能换老师吗，哪些凭据需要留着？", "更换老师后交接怎么做？"),
+    ("这跟自学一样啊，都是自己看视频？", "上课形式是怎样的？是直播还是录播？",
+     "对比一个人看视频，你们会帮我检查进度吗？", "另外需要按时看直播吗？"),
+])
+def test_related_hits_require_a_separate_question(
+    sales_db, provider, monkeypatch, main, related, question, more,
+):
+    hits = [Candidate(main, 0.85, True), Candidate(related, 0.43, False)]
+    monkeypatch.setattr(
+        "contexts.sales_assistant.infrastructure.customer_questions.rank", Mock(return_value=hits),
+    )
+    provider.return_value = json.dumps({"route": [1, 2]})
+    faq = FaqAnswers.local()
+    with TestClient(standalone_app()) as client:
+        single = ask(client, f"conv_{uuid4().hex[:12]}", question)
+        both = ask(client, f"conv_{uuid4().hex[:12]}", question + more)
+        assert single["reply"] == faq.answer(main)
+        assert both["reply"] == faq.answer(main) + "\n\n" + faq.answer(related)
 
 
 def test_singleton_action_arrays(sales_db, provider, app_factory):

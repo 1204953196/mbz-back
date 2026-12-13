@@ -19,7 +19,7 @@ _AVAILABILITY = re.compile(
 _MISSING = re.compile(r"没(?:有)?(?:看到|看见|找到|搜到|查到|显示)|找不到|搜不到|查不到|打不开|无法加载")
 _SWITCH = re.compile(r"(?:改学|转(?:向|到|学|做|为)?|换成|换到)\s*$")
 _OTHER = re.compile(r"(?:另(?:外)?|剩下|其余)(?:的)?(?:那|这|一)?门|换一门")
-_PREREQUISITES = re.compile(r"先修|前置知识|入学前|基础要求|需要.{0,8}基础|要.{0,8}掌握|门槛")
+_PREREQUISITES = re.compile(r"先修|前置知识|入学前|基础要求|需要.{0,8}基础|要.{0,8}掌握|门槛|适合零基础")
 _REQUIREMENT = re.compile(
     r"[^。！？\n]*(?:先修|前置要求|须掌握|需要掌握|需具备|要求具备|基础要求)[^。！？\n]*"
 )
@@ -72,6 +72,8 @@ def prerequisite_answer(intro: str) -> str:
     requirement = _REQUIREMENT.search(intro)
     if requirement:
         return requirement[0].strip() + "。"
+    if re.search(r"(?:^|[。；，\n])\s*(?:本课程?|本模块)?(?:适合零基础|无需编程基础|无须编程基础)", intro):
+        return "适合零基础学习。"
     return (
         "的课程简介未列明先修要求，无法据此判断是否适合直接入学。"
         "请向工作人员说明您的编程经验，确认需要掌握的语言基础、开发环境及是否有入学自测。"

@@ -13,6 +13,7 @@ from contexts.sales_assistant.domain.recommendation import (
     has_safe_course_name,
     sanitize_course_intro,
 )
+from contexts.sales_assistant.domain.reply_text import CONTACT_OPTION
 from shared.common.exception.base import InternalErrorException
 
 
@@ -43,17 +44,50 @@ def _content(cards: list[dict]) -> str:
     return build_recommendation_reply([CourseSummary(c["courseName"], c.get("intro") or "") for c in cards])
 
 
+def related_courses(
+    courses: CourseApiPort, matches: list[tuple[str, str, str]], previous: DirectionState,
+) -> CatalogAnswer | None:
+    if not matches:
+        return None
+    if not previous.sub_subject_id:
+        directions = {
+            (node["subjectId"], child["subSubjectId"]): child["subSubjectName"]
+            for node in courses.get_all_subject() for child in node["children"]
+            if not previous.subject_id or previous.subject_id == node["subjectId"]
+        }
+        names = []
+        for primary, child, _ in matches:
+            name = directions.get((primary, child))
+            if name and not name.startswith("未列名") and name not in names:
+                names.append(name)
+        if names:
+            choices = "、".join(names[:3])
+            state = replace(previous, intent=SalesIntent.DIRECTION_GUIDE)
+            return CatalogAnswer(f"与您的目标相关的方向有：{choices}。您想查看哪个方向的课程？", state)
+        return None
+    catalog = {card["courseId"]: card for _, _, card in iter_courses(courses, within=previous)}
+    cards = [catalog[key] for _, _, key in matches if key in catalog][:3]
+    if not cards:
+        return None
+    state = replace(previous, intent=SalesIntent.COURSE_INTRO, stage=GuideStage.RECOMMENDED)
+    return CatalogAnswer(_content(cards), state, cards)
+
+
 def _availability(terms: tuple[str, ...], cards: list[dict]) -> str:
     lines = []
+    missing = False
     for term in terms:
         names = list(dict.fromkeys(
             c["courseName"] for c in cards if matches_technology(c["courseName"], term)
         ))
         if not names:
-            lines.append(f"当前目录中没有找到名称包含 {term} 的课程。可联系工作人员核对开课情况。")
+            missing = True
+            lines.append(f"当前目录中没有找到名称包含 {term} 的课程。")
         else:
             examples = "、".join(f"《{name}》" for name in names[:3])
             lines.append(f"{term} 相关课程共 {len(names)} 门，包括{examples}。")
+    if missing:
+        lines.append(CONTACT_OPTION)
     return "\n".join(lines)
 
 
@@ -133,7 +167,7 @@ def answer_catalog(
             return CatalogAnswer("上次查看的课程已不在当前列表中，请提供课程全名以便重新核对。", state)
         others = [c for c in cards if c["courseName"] != last_course]
         if not others:
-            return CatalogAnswer("该方向目前没有查到其他课程。", state)
+            return CatalogAnswer("该方向目前没有查到其他课程。" + CONTACT_OPTION, state)
         return CatalogAnswer(_content(others), replace(state, stage=GuideStage.RECOMMENDED), others)
     if query.kind == "project":
         return _project(query.terms, cards, state)

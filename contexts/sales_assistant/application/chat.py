@@ -5,7 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Protocol
 
-from contexts.sales_assistant.application.catalog import answer_catalog, iter_courses
+from contexts.sales_assistant.application.catalog import answer_catalog, iter_courses, related_courses
 from contexts.sales_assistant.application.support_turn import FaqAnswer
 from contexts.sales_assistant.domain.catalog_questions import (
     catalog_query,
@@ -13,7 +13,11 @@ from contexts.sales_assistant.domain.catalog_questions import (
     prerequisite_target,
 )
 from contexts.sales_assistant.domain.contacts import redact_contacts
-from contexts.sales_assistant.domain.course_details import course_detail_question, course_name_key
+from contexts.sales_assistant.domain.course_details import (
+    course_detail_question,
+    course_goal,
+    course_name_key,
+)
 from contexts.sales_assistant.domain.direction import (
     DirectionState,
     GuideAction,
@@ -30,6 +34,7 @@ from contexts.sales_assistant.domain.recommendation import (
     has_safe_course_name,
     sanitize_course_intro,
 )
+from contexts.sales_assistant.domain.reply_text import CONTACT_OPTION
 from shared.common.exception.base import InternalErrorException
 from shared.infrastructure.memory.port import MemoryPort
 
@@ -78,6 +83,7 @@ class ChatReply:
     additional_faq_titles: tuple[str, ...] = ()
     #: D-20：kb 向量通道命中的来源明细（FAQ 直答时为空，落库仍走标题）
     sources: tuple[dict, ...] = ()
+    suggested_ids: tuple[str, ...] = ()
 
     @property
     def intent(self) -> SalesIntent:
@@ -100,6 +106,7 @@ def _restore(raw: object) -> DirectionState:
             raw.get("subjectId"), raw.get("subjectName"), raw.get("subSubjectId"), raw.get("subSubjectName"),
             SalesIntent(raw["intent"]) if raw.get("intent") else None,
             GuideStage(raw.get("stage", GuideStage.CLASSIFYING)),
+            selection_confirmed=raw.get("selectionConfirmed") is True,
         )
     except ValueError:
         return DirectionState()
@@ -173,6 +180,8 @@ class SalesChat:
         save_turn: Callable[
             [ChatTurn, str, str | tuple[str, ...] | list[dict] | None], None
         ],
+        course_intro: Callable[[str, str], str | None] | None = None,
+        course_search: Callable[[str], list[tuple[str, str, str]]] | None = None,
     ) -> None:
         self._language = language
         self._courses = courses
@@ -180,6 +189,8 @@ class SalesChat:
         self._faq = faq
         self._capture = capture
         self._save_turn = save_turn
+        self._course_intro = course_intro
+        self._course_search = course_search
 
     def chat(self, turn: ChatTurn) -> ChatReply:
         key = f"sales:{turn.conversation_id}"
@@ -201,6 +212,9 @@ class SalesChat:
         state = replace(previous, intent=decision.intent)
         if course_answer:
             result = course_answer
+            if (previous.selection_confirmed and previous.subject_id == result.state.subject_id
+                    and previous.sub_subject_id == result.state.sub_subject_id):
+                result = replace(result, state=replace(result.state, selection_confirmed=True))
         elif decision.notice:
             result = ChatReply(turn.conversation_id, decision.notice, state)
         elif decision.intent in (SalesIntent.ENROLLMENT_FAQ, SalesIntent.STUDY_FAQ):
@@ -211,8 +225,13 @@ class SalesChat:
                 state = replace(state, stage=GuideStage.CAPTURED)
             result = ChatReply(turn.conversation_id, text, state, lead_id=lead_id)
         else:
-            result = self._guide(turn, previous, decision)
+            suggestions = saved.get("suggestedIds", ()) if isinstance(saved, dict) else ()
+            result = self._guide(turn, previous, decision, suggestions)
         snapshot = _payload(result.state)
+        if result.state.selection_confirmed:
+            snapshot["selectionConfirmed"] = True
+        if result.suggested_ids:
+            snapshot["suggestedIds"] = result.suggested_ids
         if len(result.courses) == 1:
             snapshot["lastCourseName"] = result.courses[0]["courseName"]
         elif (last_course and not result.courses and result.faq_title
@@ -246,6 +265,21 @@ class SalesChat:
         if target:
             return self._course_detail(turn, previous, (target, "requirements", True))
         inquiry = catalog_query(turn.message)
+        if self._course_search and (not inquiry or inquiry.kind == "availability"):
+            goal = course_goal(turn.message)
+            if goal:
+                try:
+                    matches = self._course_search(goal)
+                    related = related_courses(self._courses, matches, previous)
+                except InternalErrorException:
+                    return ChatReply(turn.conversation_id, "课程目录暂时查询失败，请稍后重试。", previous)
+                if related:
+                    pending = () if related.cards else tuple(key for _, _, key in matches)
+                    return ChatReply(turn.conversation_id, related.reply, related.state, related.cards,
+                                     suggested_ids=pending)
+                if not inquiry:
+                    text = "暂时没有查到符合这个目标的课程。您可以换个关键词再试。" + CONTACT_OPTION
+                    return ChatReply(turn.conversation_id, text, previous)
         if inquiry:
             answer = answer_catalog(self._courses, inquiry, previous, last_course)
             return ChatReply(turn.conversation_id, answer.reply, answer.state, answer.cards)
@@ -271,7 +305,7 @@ class SalesChat:
         matches = exact or matches
         if not matches:
             if explicit:
-                reply = f"没有找到《{name}》。请核对课程全名，或联系工作人员确认开课情况。"
+                reply = f"没有找到《{name}》。请核对课程全名。" + CONTACT_OPTION
                 return ChatReply(turn.conversation_id, reply, previous)
             return None
         if len(matches) > 1:
@@ -285,12 +319,19 @@ class SalesChat:
             return ChatReply(turn.conversation_id, reply, previous)
         _, parent, child, card = matches[0]
         duration = card.get("durationMinutes")
+        intro = card.get("intro")
+        if field != "duration" and self._course_intro:
+            try:
+                original = self._course_intro(card["courseId"], card["courseName"])
+            except InternalErrorException:
+                return ChatReply(turn.conversation_id, "课程简介暂时查询失败，请稍后重试。", previous)
+            intro = sanitize_course_intro(original) or intro
         if field == "duration":
             fact = f"的课程时长为 {duration} 分钟。" if duration else "的时长待确认，请联系工作人员核实。"
         elif field == "requirements":
-            fact = prerequisite_answer(card["intro"] or "")
+            fact = prerequisite_answer(intro or "")
         else:
-            fact = card["intro"] or "的课程简介暂未公布，请联系工作人员了解具体内容。"
+            fact = intro or "的课程简介暂未公布，请联系工作人员了解具体内容。"
         state = DirectionState(parent["subjectId"], parent["subjectName"], child["subSubjectId"],
                                child["subSubjectName"], SalesIntent.COURSE_INTRO, GuideStage.RECOMMENDED)
         return ChatReply(turn.conversation_id, f"《{card['courseName']}》{fact}", state, [card])
@@ -305,7 +346,11 @@ class SalesChat:
         sections = list(dict.fromkeys(answer.reply for answer in answers))
         # 单个条目已给出具体核对办法时，保留该办法并省去重复的通用提醒。
         has_verification_step = any(
-            re.search(r"请.{0,24}(?:联系工作人员|索取|核对|核实|确认当期)", section) for section in sections
+            re.search(
+                r"(?:请|建议)[^。！？\n]{0,24}(?:联系工作人员|索取|核对|核实|确认当期)"
+                r"|请以[^。！？\n]{1,32}为准", section,
+            )
+            for section in sections
         )
         if decision.needs_confirmation and not has_verification_step:
             sections.append("如需确认您的具体安排，请联系工作人员核实。")
@@ -324,7 +369,10 @@ class SalesChat:
             sources=kb_sources,
         )
 
-    def _guide(self, turn: ChatTurn, previous: DirectionState, decision: Interpretation) -> ChatReply:
+    def _guide(
+        self, turn: ChatTurn, previous: DirectionState, decision: Interpretation,
+        suggestions: tuple[str, ...],
+    ) -> ChatReply:
         try:
             tree = [
                 Subject(node["subjectId"], node["subjectName"], tuple(
@@ -348,15 +396,21 @@ class SalesChat:
             reply = f"目前可选的学习方向有{names}。\n{explanation.reply}" if names else explanation.reply
             return ChatReply(turn.conversation_id, reply, state, faq_title=explanation.title)
         if ambiguous or decision.uncertain:
-            state = replace(previous, intent=SalesIntent.DIRECTION_GUIDE, stage=GuideStage.CLASSIFYING)
+            state = replace(previous, intent=SalesIntent.DIRECTION_GUIDE, stage=GuideStage.CLASSIFYING,
+                            selection_confirmed=False)
             if previous.intent == SalesIntent.DIRECTION_GUIDE:
                 reply = "如需选课建议，可请课程老师结合您的基础和目标推荐方向。"
                 return ChatReply(turn.conversation_id, reply, state)
             return ChatReply(turn.conversation_id, _ask_direction(tree, state.subject_id), state)
+        # 只选一级分类时，不能把浏览单门课推得的二级分类升级成访客选择。
+        if primary and not secondary and not previous.selection_confirmed:
+            previous = DirectionState()
         guide = advance_direction(previous, tree, subject_id=primary, sub_subject_id=secondary)
-        state = guide.state
+        confirmed = bool(guide.state.subject_id and (primary or secondary or previous.selection_confirmed))
+        state = replace(guide.state, selection_confirmed=confirmed)
         if guide.action != GuideAction.LOOK_UP_COURSES:
-            return ChatReply(turn.conversation_id, _ask_direction(tree, state.subject_id), state)
+            return ChatReply(turn.conversation_id, _ask_direction(tree, state.subject_id), state,
+                             suggested_ids=suggestions if guide.action == GuideAction.ASK_SUB_SUBJECT else ())
         assert state.subject_id is not None and state.sub_subject_id is not None
         try:
             cards = self._courses.get_front_course_list(state.subject_id, state.sub_subject_id)
@@ -368,12 +422,15 @@ class SalesChat:
         ]
         if not cards:
             return ChatReply(turn.conversation_id, build_recommendation_reply([]), state)
+        if suggestions and not decision.course_topics:
+            by_id = {card["courseId"]: card for card in cards}
+            cards = [by_id[key] for key in suggestions if key in by_id][:3] or cards
         if decision.course_topics:
             cards = [card for card in cards if any(
                 word in (card["courseName"] + (card.get("intro") or "")) for word in decision.course_topics
             )]
             if not cards:
-                reply = "暂时无法确认该方向是否涵盖这项内容，请联系工作人员核实。"
+                reply = "该方向暂时没有查到符合这些条件的课程。" + CONTACT_OPTION
                 return ChatReply(turn.conversation_id, reply, state)
         summaries = [CourseSummary(card["courseName"], card.get("intro") or "") for card in cards]
         return ChatReply(

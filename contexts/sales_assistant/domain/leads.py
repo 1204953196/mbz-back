@@ -8,6 +8,19 @@ from pydantic.alias_generators import to_camel
 
 from .constants import LEAD_INTENT_MAX_LENGTH, MIN_PHONE_DIGITS, PHONE_MAX_LENGTH, WECHAT_MAX_LENGTH
 
+POSITION_SUFFIXES = ("岗", "岗位", "工程师")
+
+
+def stated_learning_goal(message: str) -> str | None:
+    """只识别独立的学习意向短句，避免将备注、联系方式或否定句一并提取。"""
+    goals = re.findall(
+        r"(?:^|[，,。；;\n])\s*(?:我)?(?:现在)?(?:想学习?|改学|改选)\s*"
+        r"([\w+#.-][\w+#. -]{0,47})(?=[，,。；;\n]|$)", message,
+    )
+    if len(goals) != 1 or re.search(r"电话|微信|联系|备注|还没|不确定|或者|还是|什么|怎么|\d{7}", goals[0]):
+        return None
+    return goals[0].strip()
+
 
 class LeadFields(BaseModel):
     """通过字段校验的线索候选。"""

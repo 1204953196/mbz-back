@@ -13,7 +13,7 @@ from contexts.sales_assistant.domain.contacts import (
 )
 from contexts.sales_assistant.domain.direction import DirectionState
 from contexts.sales_assistant.domain.lead_ports import VipReportPort
-from contexts.sales_assistant.domain.leads import LeadFields
+from contexts.sales_assistant.domain.leads import POSITION_SUFFIXES, LeadFields, stated_learning_goal
 from contexts.sales_assistant.infrastructure.lead_repository import LeadReceipt, LeadRepository
 from shared.common.exception.base import LLMUnavailableException
 from shared.infrastructure.llm.port import LLMPort
@@ -54,7 +54,32 @@ def _verified(output: str, message: str, phones: set[str], wechats: set[str]) ->
         value = getattr(fields, name)
         if value and value not in message:
             setattr(fields, name, None)
+    # 供应商偶尔会将“想学某方向”填进岗位，或漏掉这项。仅按原文中明确的单一意向纠正。
+    goal = stated_learning_goal(message)
+    if goal and goal.endswith(POSITION_SUFFIXES):
+        fields.intent_position = goal
+        if fields.intent_subject == goal:
+            fields.intent_subject = None
+    elif goal:
+        fields.intent_subject = goal
+        if fields.intent_position == goal:
+            fields.intent_position = None
     return fields
+
+
+def _with_selected_direction(fields: LeadFields, state: DirectionState) -> LeadFields:
+    """本轮明确意向优先。二级分类也可能是课程主题，不能直接当作岗位。"""
+    if not state.selection_confirmed or not state.subject_id or not state.subject_name:
+        return fields
+    subject = state.subject_name
+    position = state.sub_subject_name if state.sub_subject_id else None
+    if subject.startswith("未列名分类 ") or (fields.intent_subject and fields.intent_subject != subject):
+        return fields
+    if position and (position.startswith("未列名方向 ") or not position.endswith(POSITION_SUFFIXES)):
+        position = None
+    if fields.intent_position and fields.intent_position != position:
+        return fields
+    return fields.model_copy(update={"intent_subject": subject, "intent_position": position})
 
 
 class LeadCapture:
@@ -69,7 +94,7 @@ class LeadCapture:
         if wechat_only:
             saved = self.repository.find_receipt(turn.conversation_id, set(), {wechat_only})
             if not saved:
-                fields = LeadFields(wechat=wechat_only)
+                fields = _with_selected_direction(LeadFields(wechat=wechat_only), state)
                 saved = self.repository.capture(turn.conversation_id, turn.user_id, fields, self.vip)
             acknowledgement = "已按您的要求仅登记微信，供工作人员通过微信与您联系。"
             return acknowledgement, saved.lead_id
@@ -87,7 +112,8 @@ class LeadCapture:
             {
                 "role": "system",
                 "content": "只抽取本轮用户本人同意登记的资料。返回严格 JSON 对象，恰含 phone、wechat、"
-                "intentSubject、intentPosition、remark。值须为原文中的字符串或 null，禁止猜测、补全或改写。",
+                "intentSubject、intentPosition、remark。学习方向填 intentSubject，明确的目标岗位填 "
+                "intentPosition。值须为原文中的字符串或 null，禁止猜测、补全或改写。",
             },
             {"role": "user", "content": message},
         ]
@@ -98,6 +124,7 @@ class LeadCapture:
                 return _ASK_CONTACT, None
             fields = _verified(output.content, message, phones, wechats)
             if fields is not None:
+                fields = _with_selected_direction(fields, state)
                 receipt = self.repository.capture(turn.conversation_id, turn.user_id, fields, self.vip)
                 return self._reply(receipt)
         return _ASK_CONTACT, None

@@ -232,6 +232,16 @@ def test_faq_without_evidence_declines_without_a_source():
     assert "请联系工作人员核实" in reply and "联系方式" in reply and "来源" not in reply
 
 
+@pytest.mark.parametrize("position", ["后端开发", None])
+def test_explicit_learning_goal_corrects_missing_or_misplaced_model_field(db, position):
+    fields = dict(FIELDS, intentSubject=None, intentPosition=position)
+    message = f"我同意老师联系我，电话 {PHONE}，想学后端开发。"
+    result = capture_request(db, LocalVipReport(), message, fields)
+    with Session(db) as session:
+        row = session.get(Lead, result.lead_id)
+        assert (row.intent_subject, row.intent_position) == ("后端开发", None)
+
+
 def test_both_contacts_and_all_intent_fields_saved_and_retry_via_wechat(db, capsys, caplog):
     vip = Mock()
     vip.report.return_value = True
