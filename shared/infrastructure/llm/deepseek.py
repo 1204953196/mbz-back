@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import time
 from collections.abc import Iterator
-from time import sleep
 from typing import Any
 
 import httpx
@@ -43,6 +42,11 @@ MESSAGE_BY_STATUS: dict[int, str] = {
 }
 
 
+def sleep(seconds: float) -> None:
+    """为调用侧保留可替换的退避函数。"""
+    time.sleep(seconds)
+
+
 def _message_for_status(status: int) -> str:
     """把上游状态码翻译成用户可读的中文原因。"""
     if status in MESSAGE_BY_STATUS:
@@ -71,7 +75,10 @@ class DeepSeekAdapter:
     """DeepSeek 适配器。"""
 
     def __init__(
-        self, settings: Settings | None = None, *, client: httpx.Client | None = None,
+        self,
+        settings: Settings | None = None,
+        *,
+        client: httpx.Client | None = None,
         thinking: bool | None = None,
     ) -> None:
         self._settings = settings or get_settings()
@@ -123,9 +130,11 @@ class DeepSeekAdapter:
     @staticmethod
     def _sleep(attempt: int) -> None:
         """线性退避；抽成方法便于测试替换。"""
-        time.sleep(BACKOFF_SECONDS * attempt)
+        sleep(BACKOFF_SECONDS * attempt)
 
-    def _request(self, payload: dict[str, Any]) -> httpx.Response:
+    def _request(
+        self, payload: dict[str, Any], *, statuses: frozenset[int] = RETRYABLE_STATUS
+    ) -> httpx.Response:
         """POST /chat/completions，对网络抖动与 429/5xx 自动重试一次。
 
         失败时统一抛 LLMUnavailableException（50001），并按上游状态码给出可读原因，
@@ -141,7 +150,7 @@ class DeepSeekAdapter:
                 return response
             except httpx.HTTPStatusError as exc:
                 status = exc.response.status_code
-                if status in RETRYABLE_STATUS and attempt < attempts:
+                if status in statuses and attempt < attempts:
                     logger.warning(
                         "event=llm_request_retry",
                         provider="deepseek",
@@ -187,57 +196,7 @@ class DeepSeekAdapter:
         response_format: str | None = None,
     ) -> LLMResult:
         payload = self._payload(messages, temperature, max_tokens, response_format, stream=False)
-        attempts = max(0, self._settings.llm_max_retries) + 1
-        response: httpx.Response | None = None
-        for attempt in range(attempts):
-            try:
-                response = self._client.post(
-                    f"{self._settings.deepseek_base_url.rstrip('/')}/chat/completions",
-                    headers=self._reserve_request(),
-                    json=payload,
-                )
-                response.raise_for_status()
-                break
-            except httpx.HTTPStatusError as exc:
-                status = exc.response.status_code
-                if status in CHAT_RETRY_STATUS and attempt + 1 < attempts:
-                    logger.warning(
-                        "event=llm_request_retry",
-                        provider="deepseek",
-                        status_code=status,
-                        attempt=attempt + 1,
-                    )
-                    # 1s -> 2s 指数退避；只重试限流，5xx 直接如实失败。
-                    sleep(2 ** attempt)
-                    continue
-                logger.error(
-                    "event=llm_request_failed",
-                    provider="deepseek",
-                    status_code=status,
-                    attempt=attempt + 1,
-                    upstream=_upstream_error(exc.response),
-                )
-                raise LLMUnavailableException(_message_for_status(status)) from exc
-            except httpx.TransportError as exc:
-                if attempt + 1 < attempts:
-                    logger.warning(
-                        "event=llm_request_retry",
-                        provider="deepseek",
-                        error_type=type(exc).__name__,
-                        attempt=attempt + 1,
-                    )
-                    # 1s -> 2s 指数退避
-                    sleep(2 ** attempt)
-                    continue
-                logger.error(
-                    "event=llm_request_failed",
-                    provider="deepseek",
-                    error_type=type(exc).__name__,
-                    attempt=attempt + 1,
-                )
-                raise LLMUnavailableException("大模型服务连接失败，请稍后重试") from exc
-        if response is None:  # pragma: no cover - attempts 至少为 1
-            raise LLMUnavailableException("大模型服务调用失败，请稍后重试")
+        response = self._request(payload, statuses=CHAT_RETRY_STATUS)
         try:
             data = response.json()
         except ValueError as exc:

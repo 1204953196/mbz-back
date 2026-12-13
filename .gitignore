@@ -44,6 +44,7 @@ data/kb/
 # 独立营销助手的私有 MySQL 数据和运行日志
 .sales-local/
 .deepseek-usage/
+.local-limits.json
 
 # ===== 日志 =====
 *.log

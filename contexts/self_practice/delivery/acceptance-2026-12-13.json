@@ -1,0 +1,1224 @@
+{
+  "date": "2026-12-13",
+  "timezone": "Asia/Shanghai",
+  "scope": "Isolated MySQL, FastAPI, practice Worker, DeepSeek; simulated answers. Interrupted exam excluded from metering.",
+  "metered": {
+    "jobs": 5,
+    "calls": 65,
+    "tokens": 413107
+  },
+  "events": [
+    {
+      "kind": "start",
+      "model": "deepseek-chat"
+    },
+    {
+      "kind": "job",
+      "name": "practice1",
+      "path": "start",
+      "seconds": 97.14,
+      "status": "succeeded",
+      "error": null,
+      "events": [
+        {
+          "stage": "generate",
+          "round_number": 1,
+          "concurrency": 3,
+          "batches": 4,
+          "elapsed_ms": 14992,
+          "event": "paper_stage"
+        },
+        {
+          "stage": "review",
+          "round_number": 1,
+          "concurrency": 3,
+          "batches": 4,
+          "elapsed_ms": 5749,
+          "event": "paper_stage"
+        },
+        {
+          "round_number": 1,
+          "expected": 21,
+          "accepted": 12,
+          "fallbacks": 8,
+          "history_repeats": 0,
+          "fallback_levels": [
+            {
+              "slot": 1,
+              "kind": "multi_choice",
+              "target": "应用",
+              "observed": "基础"
+            },
+            {
+              "slot": 6,
+              "kind": "multi_choice",
+              "target": "应用",
+              "observed": "基础"
+            },
+            {
+              "slot": 9,
+              "kind": "multi_choice",
+              "target": "应用",
+              "observed": "基础"
+            },
+            {
+              "slot": 14,
+              "kind": "multi_choice",
+              "target": "应用",
+              "observed": "基础"
+            },
+            {
+              "slot": 17,
+              "kind": "short_answer",
+              "target": "综合",
+              "observed": "应用"
+            },
+            {
+              "slot": 18,
+              "kind": "short_answer",
+              "target": "综合",
+              "observed": "应用"
+            },
+            {
+              "slot": 19,
+              "kind": "short_answer",
+              "target": "综合",
+              "observed": "应用"
+            },
+            {
+              "slot": 20,
+              "kind": "scenario",
+              "target": "综合",
+              "observed": "应用"
+            }
+          ],
+          "rejection": "shortfall",
+          "quality_gaps": [
+            "ratio",
+            "comprehensive"
+          ],
+          "required_ratio": 0.9,
+          "strict": 12,
+          "effective": 20,
+          "outage_mode": false,
+          "strict_ratio": 0.5714,
+          "comprehensive": 0,
+          "comprehensive_target": 4,
+          "comprehensive_floor": 2,
+          "confirmed_slots": 12,
+          "comprehensive_hits": 0,
+          "degraded": 0,
+          "gaps": [
+            {
+              "kind": "multi_choice",
+              "slots": [
+                1,
+                2,
+                6
+              ],
+              "reasons": [
+                "invalid_evidence",
+                "too_easy"
+              ],
+              "current": {
+                "1": [
+                  "too_easy"
+                ],
+                "2": [
+                  "invalid_evidence"
+                ],
+                "6": [
+                  "too_easy"
+                ]
+              }
+            },
+            {
+              "kind": "multi_choice",
+              "slots": [
+                9,
+                14
+              ],
+              "reasons": [
+                "too_easy"
+              ],
+              "current": {
+                "9": [
+                  "too_easy"
+                ],
+                "14": [
+                  "too_easy"
+                ]
+              }
+            },
+            {
+              "kind": "short_answer",
+              "slots": [
+                17,
+                18,
+                19
+              ],
+              "reasons": [
+                "too_easy"
+              ],
+              "current": {
+                "17": [
+                  "too_easy"
+                ],
+                "18": [
+                  "too_easy"
+                ],
+                "19": [
+                  "too_easy"
+                ]
+              }
+            },
+            {
+              "kind": "scenario",
+              "slots": [
+                20
+              ],
+              "reasons": [
+                "too_easy"
+              ],
+              "current": {
+                "20": [
+                  "too_easy"
+                ]
+              }
+            }
+          ],
+          "accepted_coverage": {
+            "sources": 8,
+            "covered_sources": 8,
+            "document_supported": 20,
+            "planned_topics": 20,
+            "confirmed_topics": 12,
+            "accepted_by_kind": {
+              "multi_choice": {
+                "基础": 5,
+                "应用": 9
+              },
+              "scenario": {
+                "综合": 1
+              },
+              "short_answer": {
+                "应用": 2,
+                "综合": 3
+              }
+            },
+            "target_levels": {
+              "基础": 5,
+              "应用": 11,
+              "综合": 4
+            },
+            "reviewed_levels": {
+              "基础": 9,
+              "应用": 11
+            }
+          },
+          "event": "paper_round"
+        },
+        {
+          "stage": "generate",
+          "round_number": 2,
+          "concurrency": 3,
+          "batches": 4,
+          "elapsed_ms": 10316,
+          "event": "paper_stage"
+        },
+        {
+          "stage": "review",
+          "round_number": 2,
+          "concurrency": 3,
+          "batches": 4,
+          "elapsed_ms": 65527,
+          "event": "paper_stage"
+        },
+        {
+          "round_number": 2,
+          "expected": 21,
+          "accepted": 16,
+          "fallbacks": 5,
+          "history_repeats": 0,
+          "fallback_levels": [
+            {
+              "slot": 9,
+              "kind": "multi_choice",
+              "target": "应用",
+              "observed": "基础"
+            },
+            {
+              "slot": 17,
+              "kind": "short_answer",
+              "target": "综合",
+              "observed": "应用"
+            },
+            {
+              "slot": 18,
+              "kind": "short_answer",
+              "target": "综合",
+              "observed": "应用"
+            },
+            {
+              "slot": 19,
+              "kind": "short_answer",
+              "target": "综合",
+              "observed": "应用"
+            },
+            {
+              "slot": 20,
+              "kind": "scenario",
+              "target": "综合",
+              "observed": "应用"
+            }
+          ],
+          "rejection": null,
+          "quality_gaps": [
+            "ratio",
+            "comprehensive"
+          ],
+          "required_ratio": 0.9,
+          "strict": 16,
+          "effective": 21,
+          "outage_mode": false,
+          "strict_ratio": 0.7619,
+          "comprehensive": 0,
+          "comprehensive_target": 4,
+          "comprehensive_floor": 2,
+          "confirmed_slots": 16,
+          "comprehensive_hits": 0,
+          "degraded": 0,
+          "gaps": [
+            {
+              "kind": "multi_choice",
+              "slots": [
+                9
+              ],
+              "reasons": [
+                "too_easy"
+              ],
+              "current": {
+                "9": [
+                  "too_easy"
+                ]
+              }
+            },
+            {
+              "kind": "short_answer",
+              "slots": [
+                17,
+                18,
+                19
+              ],
+              "reasons": [
+                "too_easy"
+              ],
+              "current": {
+                "17": [
+                  "too_easy"
+                ],
+                "18": [
+                  "too_easy"
+                ],
+                "19": [
+                  "too_easy"
+                ]
+              }
+            },
+            {
+              "kind": "scenario",
+              "slots": [
+                20
+              ],
+              "reasons": [
+                "too_easy"
+              ],
+              "current": {
+                "20": [
+                  "too_easy"
+                ]
+              }
+            }
+          ],
+          "accepted_coverage": {
+            "sources": 8,
+            "covered_sources": 8,
+            "document_supported": 21,
+            "planned_topics": 21,
+            "confirmed_topics": 16,
+            "accepted_by_kind": {
+              "multi_choice": {
+                "基础": 6,
+                "应用": 9
+              },
+              "scenario": {
+                "综合": 1
+              },
+              "short_answer": {
+                "应用": 2,
+                "综合": 3
+              }
+            },
+            "target_levels": {
+              "基础": 6,
+              "应用": 11,
+              "综合": 4
+            },
+            "reviewed_levels": {
+              "基础": 7,
+              "应用": 14
+            }
+          },
+          "event": "paper_round"
+        },
+        {
+          "actual": 21,
+          "partial": false,
+          "quality_gaps": [
+            "ratio",
+            "comprehensive"
+          ],
+          "strict": 16,
+          "effective": 21,
+          "outage_mode": false,
+          "expected": 21,
+          "strict_ratio": 0.7619,
+          "comprehensive": 0,
+          "comprehensive_target": 4,
+          "comprehensive_floor": 2,
+          "downgraded": 5,
+          "degraded": 0,
+          "event": "paper_acceptance"
+        },
+        {
+          "gaps": [
+            "ratio",
+            "comprehensive"
+          ],
+          "partial": false,
+          "exam": false,
+          "event": "paper_quality_warning"
+        },
+        {
+          "operation": "generate",
+          "elapsed_ms": 97020,
+          "stages": {
+            "generate": {
+              "calls": 8,
+              "failed": 0,
+              "prompt_tokens": 56295,
+              "completion_tokens": 12312,
+              "total_tokens": 68607,
+              "missing_usage": 0,
+              "call_ms": 57222
+            },
+            "review": {
+              "calls": 12,
+              "failed": 0,
+              "prompt_tokens": 94276,
+              "completion_tokens": 920,
+              "total_tokens": 95196,
+              "missing_usage": 0,
+              "call_ms": 205178
+            },
+            "grade": {
+              "calls": 0,
+              "failed": 0,
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0,
+              "missing_usage": 0,
+              "call_ms": 0
+            }
+          },
+          "calls": 20,
+          "failed": 0,
+          "prompt_tokens": 150571,
+          "completion_tokens": 13232,
+          "total_tokens": 163803,
+          "missing_usage": 0,
+          "call_ms": 262400,
+          "failure_rate": 0,
+          "event": "practice_model_usage"
+        }
+      ]
+    },
+    {
+      "kind": "paper",
+      "name": "practice1",
+      "count": 21,
+      "distinct": 21,
+      "focuses": 21,
+      "repeat": null,
+      "hidden": true
+    },
+    {
+      "kind": "job",
+      "name": "practice1",
+      "path": "submit",
+      "seconds": 6.51,
+      "status": "succeeded",
+      "error": null,
+      "events": [
+        {
+          "operation": "submit",
+          "elapsed_ms": 6469,
+          "stages": {
+            "generate": {
+              "calls": 0,
+              "failed": 0,
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0,
+              "missing_usage": 0,
+              "call_ms": 0
+            },
+            "review": {
+              "calls": 0,
+              "failed": 0,
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0,
+              "missing_usage": 0,
+              "call_ms": 0
+            },
+            "grade": {
+              "calls": 6,
+              "failed": 0,
+              "prompt_tokens": 5694,
+              "completion_tokens": 1438,
+              "total_tokens": 7132,
+              "missing_usage": 0,
+              "call_ms": 13288
+            }
+          },
+          "calls": 6,
+          "failed": 0,
+          "prompt_tokens": 5694,
+          "completion_tokens": 1438,
+          "total_tokens": 7132,
+          "missing_usage": 0,
+          "call_ms": 13288,
+          "failure_rate": 0,
+          "event": "practice_model_usage"
+        }
+      ]
+    },
+    {
+      "kind": "graded",
+      "name": "practice1",
+      "count": 21,
+      "score": 88.1,
+      "correct": 18,
+      "distribution": {
+        "wrong_choice": [
+          0
+        ],
+        "right_choice": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "complete": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "partial": [
+          0.5
+        ],
+        "blank_claim": [
+          0
+        ]
+      },
+      "history": 1,
+      "review": true
+    },
+    {
+      "kind": "job",
+      "name": "practice2",
+      "path": "start",
+      "seconds": 25.98,
+      "status": "succeeded",
+      "error": null,
+      "events": [
+        {
+          "stage": "generate",
+          "round_number": 1,
+          "concurrency": 3,
+          "batches": 4,
+          "elapsed_ms": 12283,
+          "event": "paper_stage"
+        },
+        {
+          "stage": "review",
+          "round_number": 1,
+          "concurrency": 3,
+          "batches": 4,
+          "elapsed_ms": 3834,
+          "event": "paper_stage"
+        },
+        {
+          "round_number": 1,
+          "expected": 21,
+          "accepted": 16,
+          "fallbacks": 5,
+          "history_repeats": 0,
+          "fallback_levels": [
+            {
+              "slot": 8,
+              "kind": "multi_choice",
+              "target": "应用",
+              "observed": "基础"
+            },
+            {
+              "slot": 9,
+              "kind": "multi_choice",
+              "target": "应用",
+              "observed": "基础"
+            },
+            {
+              "slot": 11,
+              "kind": "multi_choice",
+              "target": "应用",
+              "observed": "基础"
+            },
+            {
+              "slot": 17,
+              "kind": "short_answer",
+              "target": "综合",
+              "observed": "应用"
+            },
+            {
+              "slot": 20,
+              "kind": "scenario",
+              "target": "综合",
+              "observed": "应用"
+            }
+          ],
+          "rejection": null,
+          "quality_gaps": [
+            "ratio"
+          ],
+          "required_ratio": 0.9,
+          "strict": 16,
+          "effective": 21,
+          "outage_mode": false,
+          "strict_ratio": 0.7619,
+          "comprehensive": 2,
+          "comprehensive_target": 4,
+          "comprehensive_floor": 2,
+          "confirmed_slots": 16,
+          "comprehensive_hits": 2,
+          "degraded": 0,
+          "gaps": [
+            {
+              "kind": "multi_choice",
+              "slots": [
+                8,
+                9,
+                11
+              ],
+              "reasons": [
+                "too_easy"
+              ],
+              "current": {
+                "8": [
+                  "too_easy"
+                ],
+                "9": [
+                  "too_easy"
+                ],
+                "11": [
+                  "too_easy"
+                ]
+              }
+            },
+            {
+              "kind": "short_answer",
+              "slots": [
+                17
+              ],
+              "reasons": [
+                "too_easy"
+              ],
+              "current": {
+                "17": [
+                  "too_easy"
+                ]
+              }
+            },
+            {
+              "kind": "scenario",
+              "slots": [
+                20
+              ],
+              "reasons": [
+                "too_easy"
+              ],
+              "current": {
+                "20": [
+                  "too_easy"
+                ]
+              }
+            }
+          ],
+          "accepted_coverage": {
+            "sources": 8,
+            "covered_sources": 8,
+            "document_supported": 21,
+            "planned_topics": 21,
+            "confirmed_topics": 16,
+            "accepted_by_kind": {
+              "multi_choice": {
+                "基础": 6,
+                "应用": 9
+              },
+              "scenario": {
+                "综合": 1
+              },
+              "short_answer": {
+                "应用": 2,
+                "综合": 3
+              }
+            },
+            "target_levels": {
+              "基础": 6,
+              "应用": 11,
+              "综合": 4
+            },
+            "reviewed_levels": {
+              "基础": 9,
+              "应用": 10,
+              "综合": 2
+            }
+          },
+          "event": "paper_round"
+        },
+        {
+          "stage": "generate",
+          "round_number": 2,
+          "concurrency": 3,
+          "batches": 3,
+          "elapsed_ms": 5621,
+          "event": "paper_stage"
+        },
+        {
+          "stage": "review",
+          "round_number": 2,
+          "concurrency": 3,
+          "batches": 3,
+          "elapsed_ms": 3684,
+          "event": "paper_stage"
+        },
+        {
+          "round_number": 2,
+          "expected": 21,
+          "accepted": 20,
+          "fallbacks": 1,
+          "history_repeats": 0,
+          "fallback_levels": [
+            {
+              "slot": 17,
+              "kind": "short_answer",
+              "target": "综合",
+              "observed": "应用"
+            }
+          ],
+          "rejection": null,
+          "quality_gaps": [],
+          "required_ratio": 0.9,
+          "strict": 20,
+          "effective": 21,
+          "outage_mode": false,
+          "strict_ratio": 0.9524,
+          "comprehensive": 3,
+          "comprehensive_target": 4,
+          "comprehensive_floor": 2,
+          "confirmed_slots": 20,
+          "comprehensive_hits": 3,
+          "degraded": 0,
+          "gaps": [],
+          "accepted_coverage": {
+            "sources": 8,
+            "covered_sources": 8,
+            "document_supported": 21,
+            "planned_topics": 21,
+            "confirmed_topics": 20,
+            "accepted_by_kind": {
+              "multi_choice": {
+                "基础": 6,
+                "应用": 9
+              },
+              "scenario": {
+                "综合": 1
+              },
+              "short_answer": {
+                "应用": 2,
+                "综合": 3
+              }
+            },
+            "target_levels": {
+              "基础": 6,
+              "应用": 11,
+              "综合": 4
+            },
+            "reviewed_levels": {
+              "基础": 6,
+              "应用": 12,
+              "综合": 3
+            }
+          },
+          "event": "paper_round"
+        },
+        {
+          "actual": 21,
+          "partial": false,
+          "quality_gaps": [],
+          "strict": 20,
+          "effective": 21,
+          "outage_mode": false,
+          "expected": 21,
+          "strict_ratio": 0.9524,
+          "comprehensive": 3,
+          "comprehensive_target": 4,
+          "comprehensive_floor": 2,
+          "downgraded": 1,
+          "degraded": 0,
+          "event": "paper_acceptance"
+        },
+        {
+          "operation": "generate",
+          "elapsed_ms": 25913,
+          "stages": {
+            "generate": {
+              "calls": 7,
+              "failed": 0,
+              "prompt_tokens": 47864,
+              "completion_tokens": 9840,
+              "total_tokens": 57704,
+              "missing_usage": 0,
+              "call_ms": 46754
+            },
+            "review": {
+              "calls": 10,
+              "failed": 0,
+              "prompt_tokens": 78052,
+              "completion_tokens": 828,
+              "total_tokens": 78880,
+              "missing_usage": 0,
+              "call_ms": 14811
+            },
+            "grade": {
+              "calls": 0,
+              "failed": 0,
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0,
+              "missing_usage": 0,
+              "call_ms": 0
+            }
+          },
+          "calls": 17,
+          "failed": 0,
+          "prompt_tokens": 125916,
+          "completion_tokens": 10668,
+          "total_tokens": 136584,
+          "missing_usage": 0,
+          "call_ms": 61565,
+          "failure_rate": 0,
+          "event": "practice_model_usage"
+        }
+      ]
+    },
+    {
+      "kind": "paper",
+      "name": "practice2",
+      "count": 21,
+      "distinct": 21,
+      "focuses": 21,
+      "repeat": 0,
+      "hidden": true
+    },
+    {
+      "kind": "job",
+      "name": "practice2",
+      "path": "submit",
+      "seconds": 12.33,
+      "status": "failed",
+      "error": 50003,
+      "events": [
+        {
+          "operation": "submit",
+          "elapsed_ms": 12294,
+          "stages": {
+            "generate": {
+              "calls": 0,
+              "failed": 0,
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0,
+              "missing_usage": 0,
+              "call_ms": 0
+            },
+            "review": {
+              "calls": 0,
+              "failed": 0,
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0,
+              "missing_usage": 0,
+              "call_ms": 0
+            },
+            "grade": {
+              "calls": 7,
+              "failed": 0,
+              "prompt_tokens": 5556,
+              "completion_tokens": 2091,
+              "total_tokens": 7647,
+              "missing_usage": 0,
+              "call_ms": 21006
+            }
+          },
+          "calls": 7,
+          "failed": 0,
+          "prompt_tokens": 5556,
+          "completion_tokens": 2091,
+          "total_tokens": 7647,
+          "missing_usage": 0,
+          "call_ms": 21006,
+          "failure_rate": 0,
+          "event": "practice_model_usage"
+        }
+      ]
+    },
+    {
+      "kind": "interrupted",
+      "name": "exam",
+      "stage": "review",
+      "cause": "local_outbound_guard",
+      "metering": "incomplete"
+    },
+    {
+      "kind": "job",
+      "name": "exam",
+      "path": "chapter-exam",
+      "seconds": 33.23,
+      "status": "failed",
+      "error": 50002,
+      "events": [
+        {
+          "stage": "generate",
+          "round_number": 1,
+          "concurrency": 3,
+          "batches": 4,
+          "elapsed_ms": 15623,
+          "event": "paper_stage"
+        },
+        {
+          "stage": "review",
+          "round_number": 1,
+          "concurrency": 3,
+          "batches": 4,
+          "elapsed_ms": 3735,
+          "event": "paper_stage"
+        },
+        {
+          "round_number": 1,
+          "expected": 26,
+          "accepted": 20,
+          "fallbacks": 2,
+          "history_repeats": 0,
+          "fallback_levels": [
+            {
+              "slot": 21,
+              "kind": "short_answer",
+              "target": "综合",
+              "observed": "应用"
+            },
+            {
+              "slot": 24,
+              "kind": "short_answer",
+              "target": "综合",
+              "observed": "应用"
+            }
+          ],
+          "rejection": "shortfall",
+          "quality_gaps": [
+            "ratio",
+            "comprehensive"
+          ],
+          "required_ratio": 0.95,
+          "strict": 20,
+          "effective": 22,
+          "outage_mode": false,
+          "strict_ratio": 0.7692,
+          "comprehensive": 1,
+          "comprehensive_target": 5,
+          "comprehensive_floor": 3,
+          "confirmed_slots": 20,
+          "comprehensive_hits": 1,
+          "degraded": 0,
+          "gaps": [
+            {
+              "kind": "multi_choice",
+              "slots": [
+                8,
+                9
+              ],
+              "reasons": [
+                "invalid_evidence",
+                "reference_mismatch"
+              ],
+              "current": {
+                "8": [
+                  "reference_mismatch"
+                ],
+                "9": [
+                  "invalid_evidence"
+                ]
+              }
+            },
+            {
+              "kind": "short_answer",
+              "slots": [
+                21,
+                22,
+                23,
+                24
+              ],
+              "reasons": [
+                "ambiguous",
+                "too_easy",
+                "unsupported"
+              ],
+              "current": {
+                "21": [
+                  "too_easy"
+                ],
+                "22": [
+                  "ambiguous"
+                ],
+                "23": [
+                  "unsupported"
+                ],
+                "24": [
+                  "too_easy"
+                ]
+              }
+            }
+          ],
+          "accepted_coverage": {
+            "sources": 8,
+            "covered_sources": 8,
+            "document_supported": 18,
+            "planned_topics": 22,
+            "confirmed_topics": 20,
+            "accepted_by_kind": {
+              "multi_choice": {
+                "基础": 8,
+                "应用": 10
+              },
+              "scenario": {
+                "综合": 1
+              },
+              "short_answer": {
+                "应用": 1,
+                "综合": 2
+              }
+            },
+            "target_levels": {
+              "基础": 8,
+              "应用": 11,
+              "综合": 3
+            },
+            "reviewed_levels": {
+              "基础": 8,
+              "应用": 13,
+              "综合": 1
+            }
+          },
+          "event": "paper_round"
+        },
+        {
+          "stage": "generate",
+          "round_number": 2,
+          "concurrency": 3,
+          "batches": 2,
+          "elapsed_ms": 11348,
+          "event": "paper_stage"
+        },
+        {
+          "stage": "review",
+          "round_number": 2,
+          "concurrency": 3,
+          "batches": 2,
+          "elapsed_ms": 2067,
+          "event": "paper_stage"
+        },
+        {
+          "round_number": 2,
+          "expected": 26,
+          "accepted": 22,
+          "fallbacks": 2,
+          "history_repeats": 0,
+          "fallback_levels": [
+            {
+              "slot": 23,
+              "kind": "short_answer",
+              "target": "综合",
+              "observed": "应用"
+            },
+            {
+              "slot": 24,
+              "kind": "short_answer",
+              "target": "综合",
+              "observed": "应用"
+            }
+          ],
+          "rejection": "shortfall",
+          "quality_gaps": [
+            "ratio",
+            "comprehensive"
+          ],
+          "required_ratio": 0.95,
+          "strict": 22,
+          "effective": 24,
+          "outage_mode": false,
+          "strict_ratio": 0.8462,
+          "comprehensive": 2,
+          "comprehensive_target": 5,
+          "comprehensive_floor": 3,
+          "confirmed_slots": 22,
+          "comprehensive_hits": 2,
+          "degraded": 0,
+          "gaps": [
+            {
+              "kind": "multi_choice",
+              "slots": [
+                9
+              ],
+              "reasons": [
+                "unsupported"
+              ],
+              "current": {
+                "9": [
+                  "unsupported"
+                ]
+              }
+            },
+            {
+              "kind": "short_answer",
+              "slots": [
+                22,
+                23,
+                24
+              ],
+              "reasons": [
+                "ambiguous",
+                "too_easy",
+                "unsupported"
+              ],
+              "current": {
+                "22": [
+                  "ambiguous"
+                ],
+                "23": [
+                  "too_easy"
+                ],
+                "24": [
+                  "too_easy"
+                ]
+              }
+            }
+          ],
+          "accepted_coverage": {
+            "sources": 8,
+            "covered_sources": 8,
+            "document_supported": 20,
+            "planned_topics": 24,
+            "confirmed_topics": 22,
+            "accepted_by_kind": {
+              "multi_choice": {
+                "基础": 8,
+                "应用": 11
+              },
+              "scenario": {
+                "综合": 1
+              },
+              "short_answer": {
+                "应用": 1,
+                "综合": 3
+              }
+            },
+            "target_levels": {
+              "基础": 8,
+              "应用": 12,
+              "综合": 4
+            },
+            "reviewed_levels": {
+              "基础": 8,
+              "应用": 14,
+              "综合": 2
+            }
+          },
+          "event": "paper_round"
+        },
+        {
+          "operation": "generate",
+          "elapsed_ms": 33098,
+          "stages": {
+            "generate": {
+              "calls": 6,
+              "failed": 0,
+              "prompt_tokens": 29545,
+              "completion_tokens": 11664,
+              "total_tokens": 41209,
+              "missing_usage": 0,
+              "call_ms": 56102
+            },
+            "review": {
+              "calls": 9,
+              "failed": 0,
+              "prompt_tokens": 55764,
+              "completion_tokens": 968,
+              "total_tokens": 56732,
+              "missing_usage": 0,
+              "call_ms": 11594
+            },
+            "grade": {
+              "calls": 0,
+              "failed": 0,
+              "prompt_tokens": 0,
+              "completion_tokens": 0,
+              "total_tokens": 0,
+              "missing_usage": 0,
+              "call_ms": 0
+            }
+          },
+          "calls": 15,
+          "failed": 0,
+          "prompt_tokens": 85309,
+          "completion_tokens": 12632,
+          "total_tokens": 97941,
+          "missing_usage": 0,
+          "call_ms": 67696,
+          "failure_rate": 0,
+          "event": "practice_model_usage"
+        }
+      ]
+    }
+  ]
+}
