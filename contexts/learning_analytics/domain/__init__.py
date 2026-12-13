@@ -2,7 +2,18 @@
 
 from __future__ import annotations
 
+from contexts.learning_analytics.domain.events import (
+    AnalyticsEvent,
+    AnswerGraded,
+    CourseEnrolled,
+    StudentSeen,
+    TutoringAnswered,
+    TutoringAsked,
+    VideoAvailable,
+    VideoCompleted,
+)
 from contexts.learning_analytics.domain.models import (
+    AnalyticsSample,
     AnalyticsSnapshot,
     AnswerFact,
     LearningProfile,
@@ -23,12 +34,21 @@ from contexts.learning_analytics.domain.statistics import (
 )
 
 __all__ = [
+    "AnalyticsEvent",
+    "AnalyticsSample",
     "AnalyticsSnapshot",
+    "AnswerGraded",
     "AnswerFact",
+    "CourseEnrolled",
     "LearningProfile",
     "MasteryTrendPoint",
     "StudentAnalyticsReport",
+    "StudentSeen",
+    "TutoringAnswered",
+    "TutoringAsked",
     "TypeStat",
+    "VideoAvailable",
+    "VideoCompleted",
     "WeakPoint",
     "accuracy",
     "fallback",

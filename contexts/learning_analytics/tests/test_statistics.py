@@ -42,6 +42,7 @@ def answer(
     when: datetime = datetime(2026, 12, 9, 10, 0),
     chapter_id: str | None = "cha-1",
     chapter_title: str | None = "Go 基础",
+    question_text: str | None = None,
 ) -> AnswerFact:
     """构造一条作答事实，减少每个测试重复写完整字段。
 
@@ -60,6 +61,7 @@ def answer(
         answered_at=when,
         chapter_id=chapter_id,
         chapter_title=chapter_title,
+        question_text=question_text,
     )
 
 
@@ -278,6 +280,32 @@ def test_weak_reason_contains_type_detail_and_ordered_plan() -> None:
     assert "先梳理概念区别" in point.reason
     assert point.type_stats[0].question_type == "multi_choice"
     assert point.recent_count == 3
+
+
+def test_weak_reason_uses_course_specific_topics() -> None:
+    """不同课程错题主题应进入薄弱点，并改变离线兜底建议。"""
+    transformer = weak(
+        [
+            answer(
+                correct=False,
+                question_text="Transformer 自注意力中的 Query、Key、Value 如何计算？",
+            )
+        ]
+    )[0]
+    go = weak(
+        [
+            answer(
+                correct=False,
+                question_text="goroutine 与 channel 的阻塞和关闭规则是什么？",
+            )
+        ]
+    )[0]
+
+    assert "自注意力" in " ".join(transformer.topics)
+    assert "goroutine" in " ".join(go.topics)
+    assert transformer.reason != go.reason
+    assert "Query" in transformer.reason
+    assert "goroutine" in go.reason
 
 
 def test_report_contains_three_blocks() -> None:

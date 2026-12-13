@@ -29,6 +29,15 @@ DEFAULT_SCORE_THRESHOLD = 0.35
 #: 低置信度 / 无命中时的固定兜底话术（06 任务卡 §4.2）
 FALLBACK_ANSWER = "抱歉，我目前无法根据课件内容回答这个问题，请换个问法或联系老师补充资料。"
 
+#: 二级检索阈值：一级（主阈值）无命中时的候选下限，交给 LLM 裁决是否相关
+FALLBACK_SCORE_THRESHOLD = 0.30
+
+#: 程序摘录兜底时，单条片段的最大展示字数
+EXTRACT_MAX_CHARS = 300
+
+#: 程序摘录兜底（LLM 不可用）时的说明前缀，让用户知道答案未经模型润色
+EXTRACT_NOTICE = "（大模型暂时不可用，以下为课件原文摘录）"
+
 #: 多轮上下文：注入 prompt 的最近消息条数上限
 HISTORY_LIMIT = 6
 

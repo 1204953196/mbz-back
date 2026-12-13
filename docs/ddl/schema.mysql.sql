@@ -8,6 +8,42 @@
 --   CREATE DATABASE mbz DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 --
 
+CREATE TABLE admin_audit_logs (
+	id VARCHAR(36) NOT NULL COMMENT 'aud_xxx', 
+	admin_id VARCHAR(36) NOT NULL COMMENT '操作人（adm_xxx）', 
+	action VARCHAR(64) NOT NULL COMMENT '动作键，如 document.upload / index.activate', 
+	target_type VARCHAR(32) NOT NULL COMMENT 'document / chunk / index / setting / user', 
+	target_id VARCHAR(36) COMMENT '操作对象 ID', 
+	result VARCHAR(16) NOT NULL COMMENT 'auditResult 枚举', 
+	detail JSON COMMENT '元信息（不含资料正文、不含密钥）', 
+	created_at DATETIME NOT NULL COMMENT '创建时间', 
+	PRIMARY KEY (id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+CREATE INDEX ix_admin_audit_logs_action ON admin_audit_logs (action);
+
+CREATE INDEX ix_admin_audit_logs_admin_id ON admin_audit_logs (admin_id);
+
+CREATE INDEX ix_admin_audit_logs_created_at ON admin_audit_logs (created_at);
+
+
+
+CREATE TABLE admin_users (
+	id VARCHAR(36) NOT NULL COMMENT 'adm_xxx', 
+	username VARCHAR(64) NOT NULL COMMENT '登录名', 
+	password_hash VARCHAR(255) NOT NULL COMMENT '口令哈希（永不出接口）', 
+	display_name VARCHAR(64) NOT NULL COMMENT '展示名', 
+	permissions JSON NOT NULL COMMENT 'adminPermission 键数组', 
+	is_active BOOL NOT NULL COMMENT '停用后不可登录' DEFAULT '1', 
+	last_login_at DATETIME COMMENT '最近登录时间（存 UTC）', 
+	created_at DATETIME NOT NULL COMMENT '创建时间', 
+	updated_at DATETIME NOT NULL COMMENT '更新时间', 
+	PRIMARY KEY (id), 
+	UNIQUE (username)
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+
+
 CREATE TABLE chapters (
 	id VARCHAR(32) NOT NULL COMMENT '外部透传：上游 chapterId', 
 	course_id VARCHAR(32) NOT NULL COMMENT '所属课程（外部透传，学情按课程聚合用）', 
@@ -51,6 +87,71 @@ CREATE TABLE documents (
 	source_path VARCHAR(512) NOT NULL COMMENT 'data/docs/xxx.md', 
 	created_at DATETIME NOT NULL COMMENT '创建时间', 
 	PRIMARY KEY (id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+
+
+CREATE TABLE kb_documents (
+	id VARCHAR(36) NOT NULL COMMENT 'kbd_xxx', 
+	kb_type VARCHAR(16) NOT NULL COMMENT 'kbType 枚举 sales/teaching', 
+	title VARCHAR(255) NOT NULL COMMENT '展示标题', 
+	file_name VARCHAR(512) NOT NULL COMMENT '原始文件名', 
+	file_ext VARCHAR(16) NOT NULL COMMENT 'fileExt 枚举 pdf/md/txt', 
+	file_size BIGINT NOT NULL COMMENT '字节', 
+	storage_path VARCHAR(512) NOT NULL COMMENT '落盘相对路径', 
+	course_id VARCHAR(32) COMMENT '外部透传（仅 teaching，可选绑定）', 
+	chapter_id VARCHAR(32) COMMENT '外部透传（仅 teaching，可选绑定）', 
+	page_count INTEGER NOT NULL COMMENT 'PDF 页数' DEFAULT '0', 
+	chunk_count INTEGER NOT NULL COMMENT '切片数' DEFAULT '0', 
+	status VARCHAR(16) NOT NULL COMMENT 'documentStatus 枚举', 
+	error_message TEXT COMMENT '失败原因', 
+	is_enabled BOOL NOT NULL COMMENT '是否参与检索' DEFAULT '1', 
+	created_by VARCHAR(36) COMMENT '上传管理员 ID（adm_xxx）', 
+	reviewed_by VARCHAR(36) COMMENT '审核管理员 ID（adm_xxx）', 
+	reviewed_at DATETIME COMMENT '审核时间（存 UTC）', 
+	review_comment TEXT COMMENT '审核意见', 
+	created_at DATETIME NOT NULL COMMENT '创建时间', 
+	updated_at DATETIME NOT NULL COMMENT '更新时间', 
+	PRIMARY KEY (id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+CREATE INDEX ix_kb_documents_kb_type ON kb_documents (kb_type);
+
+CREATE INDEX ix_kb_documents_status ON kb_documents (status);
+
+
+
+CREATE TABLE kb_index_versions (
+	id VARCHAR(36) NOT NULL COMMENT 'kbi_xxx', 
+	kb_type VARCHAR(16) NOT NULL COMMENT 'kbType 枚举', 
+	version_no INTEGER NOT NULL COMMENT '递增', 
+	index_dir VARCHAR(512) NOT NULL COMMENT 'data/kb/{kbType}/index/{versionNo}', 
+	model_name VARCHAR(255) NOT NULL COMMENT '建库时的 embedding 模型', 
+	dim INTEGER NOT NULL COMMENT '向量维度', 
+	chunk_count INTEGER NOT NULL COMMENT '切片数', 
+	doc_count INTEGER NOT NULL COMMENT '资料数', 
+	build_seconds NUMERIC(10, 3) NOT NULL COMMENT '建库耗时（秒）', 
+	is_active BOOL NOT NULL COMMENT '当前生效（每库唯一）' DEFAULT '0', 
+	built_at DATETIME NOT NULL COMMENT '建库时间', 
+	created_at DATETIME NOT NULL COMMENT '创建时间', 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_kb_index_versions_kb_type_version_no UNIQUE (kb_type, version_no)
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+CREATE INDEX ix_kb_index_versions_kb_type ON kb_index_versions (kb_type);
+
+
+
+CREATE TABLE kb_retrieval_settings (
+	id VARCHAR(36) NOT NULL COMMENT 'kbs_xxx', 
+	kb_type VARCHAR(16) NOT NULL COMMENT 'kbType 枚举（每库一行）', 
+	threshold NUMERIC(4, 3) NOT NULL COMMENT '检索阈值 0~1', 
+	top_k INTEGER NOT NULL COMMENT '召回条数 1~20', 
+	updated_by VARCHAR(36) NOT NULL COMMENT '修改人（adm_xxx）', 
+	updated_at DATETIME NOT NULL COMMENT '更新时间', 
+	created_at DATETIME NOT NULL COMMENT '创建时间', 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_kb_retrieval_settings_kb_type UNIQUE (kb_type)
 )ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 
@@ -251,4 +352,26 @@ CREATE TABLE videos (
 CREATE INDEX ix_videos_chapter_id ON videos (chapter_id);
 
 CREATE INDEX ix_videos_course_id ON videos (course_id);
+
+
+
+CREATE TABLE kb_chunks (
+	id VARCHAR(36) NOT NULL COMMENT 'kbc_xxx', 
+	document_id VARCHAR(36) NOT NULL COMMENT '所属资料（kbd_xxx）', 
+	kb_type VARCHAR(16) NOT NULL COMMENT 'kbType 枚举（冗余，加速按库筛选）', 
+	seq INTEGER NOT NULL COMMENT '文档内顺序', 
+	text LONGTEXT NOT NULL COMMENT '切片正文（可人工编辑）', 
+	heading_path VARCHAR(512) COMMENT '标题路径', 
+	page_no INTEGER COMMENT 'PDF 页码', 
+	char_count INTEGER NOT NULL COMMENT '字数（编辑后重算）', 
+	is_enabled BOOL NOT NULL COMMENT '人工禁用后不进索引' DEFAULT '1', 
+	created_at DATETIME NOT NULL COMMENT '创建时间', 
+	updated_at DATETIME NOT NULL COMMENT '更新时间', 
+	PRIMARY KEY (id), 
+	CONSTRAINT fk_kb_chunks_document_id FOREIGN KEY(document_id) REFERENCES kb_documents (id) ON DELETE CASCADE
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+CREATE INDEX ix_kb_chunks_document_id ON kb_chunks (document_id);
+
+CREATE INDEX ix_kb_chunks_kb_type ON kb_chunks (kb_type);
 

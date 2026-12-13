@@ -20,9 +20,35 @@ learning_analytics/
 | `domain` | 仅 Python 标准库 + pydantic | import infra/interface/application/shared.infrastructure | 实体、值对象、业务规则、端口定义 |
 | `infrastructure` | domain, shared | 反向依赖 interface | Repository 实现、Adapter 实现、LLM/DB/检索具体接入 |
 
-## 端口
+## 事件驱动链路
 
-- 端口契约见 `domain/ports.py`（组长 D1 冻结，勿私自改动）
+学情分析是下游消费者，不在 application 或 interface 中直接查询上游表：
+
+```
+练习 / 批改 / 答疑事实
+        ↓
+EventSource（infrastructure，可替换适配器）
+        ↓ AnalyticsEvent
+AnalyticsEventPort（domain 统一事件端口）
+        ↓
+AnalyticsProjector（application 消费者）
+        ↓ 幂等消费 event_id
+学情投影 AnalyticsSnapshot
+        ↓
+GetAnalytics + LLM 薄弱点归因
+        ↓
+API
+```
+
+- `domain/events.py`：学情自己的事件契约，不 import 其他 context。
+- `application/project.py`：消费事件、去重并生成学情投影。
+- `infrastructure/event_source.py`：当前把已持久化事实重放为领域事件；
+  接入统一事件总线后，新增一个实现 `AnalyticsEventPort` 的 adapter 即可。
+- `infrastructure/repository.py`：只组装事件订阅和投影读取，不再直接拼 SQL。
+- `interface/dependencies.py`：为请求装配事件源、消费者、投影和归因端口。
+
+答疑事件类型作为未来扩展保留，但 FR-022～FR-024 不使用答疑数据，因此当前
+事件源不读取 `teaching_messages`，也不与组员 3 的表结构耦合。
 
 ## API 端点
 

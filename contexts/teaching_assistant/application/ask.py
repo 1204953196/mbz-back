@@ -6,7 +6,10 @@ from contexts.teaching_assistant.domain.constants import (
     COLLECTION_NAME,
     DEFAULT_SCORE_THRESHOLD,
     DEFAULT_TOP_K,
+    EXTRACT_MAX_CHARS,
+    EXTRACT_NOTICE,
     FALLBACK_ANSWER,
+    FALLBACK_SCORE_THRESHOLD,
     HISTORY_LIMIT,
     HISTORY_ROLES,
 )
@@ -15,7 +18,7 @@ from contexts.teaching_assistant.domain.models import AnswerResult, Conversation
 from contexts.teaching_assistant.domain.ports import ConversationRepositoryPort
 from contexts.teaching_assistant.domain.prompts import build_answer_messages
 from contexts.teaching_assistant.domain.query import build_retrieval_query
-from shared.common.exception.base import BadRequestException
+from shared.common.exception.base import BadRequestException, LLMUnavailableException
 from shared.common.util.id_util import new_message_id
 from shared.infrastructure.llm.port import LLMPort, request_json
 from shared.infrastructure.observability.logging import get_logger
@@ -36,6 +39,7 @@ class AnswerQuestionUseCase:
         collection: str = COLLECTION_NAME,
         top_k: int = DEFAULT_TOP_K,
         threshold: float | None = DEFAULT_SCORE_THRESHOLD,
+        fallback_threshold: float | None = FALLBACK_SCORE_THRESHOLD,
     ) -> None:
         self._llm = llm
         self._retrieval = retrieval
@@ -43,6 +47,12 @@ class AnswerQuestionUseCase:
         self._collection = collection
         self._top_k = max(1, top_k)
         self._threshold = threshold
+        self._fallback_threshold = fallback_threshold
+        # 本次执行的诊断信息（仅供调试台展示，不进接口契约）
+        self.last_reason = "ok"
+        self.last_retrieval_query = ""
+        self.last_history_count = 0
+        self.last_retrieval_pass = "primary"
 
     def execute(self, *, conversation_id: str, student_id: str, question: str) -> AnswerResult:
         """回答一个问题，并把 user + assistant 两条消息落库。"""
@@ -56,8 +66,12 @@ class AnswerQuestionUseCase:
         if not question:
             raise BadRequestException("问题不能为空")
 
+        self.last_reason = "ok"
+        self.last_retrieval_pass = "primary"
         history = self._load_history(conversation_id, student_id)
         retrieval_query = build_retrieval_query(question, history)
+        self.last_retrieval_query = retrieval_query
+        self.last_history_count = len(history)
         if retrieval_query != question:
             logger.info(
                 "event=teaching_query_rewritten",
@@ -65,7 +79,20 @@ class AnswerQuestionUseCase:
                 student_id=student_id,
             )
         chunks = self._retrieve(retrieval_query)
+        if not chunks and self._should_run_second_pass():
+            # 一级阈值没命中时，用更低阈值取"候选片段"交给 LLM 裁决是否相关
+            chunks = self._retrieve(retrieval_query, threshold=self._fallback_threshold)
+            if chunks:
+                self.last_retrieval_pass = "fallback"
+                logger.info(
+                    "event=teaching_retrieval_second_pass",
+                    conversation_id=conversation_id,
+                    student_id=student_id,
+                    candidate_count=len(chunks),
+                )
+
         if not chunks:
+            self.last_reason = "no_chunks"
             result = self._fallback()
             self._save_turn(conversation_id, student_id, question, result)
             logger.info(
@@ -76,18 +103,30 @@ class AnswerQuestionUseCase:
             )
             return result
 
-        payload = request_json(
-            self._llm,
-            build_answer_messages(question, chunks, history),
-            temperature=0.1,
-            max_tokens=800,
-            response_format="json_object",
-            required_keys=["answer"],
-        )
-        if payload is None:
-            result, reason = self._fallback(), "llm_parse_failed"
+        try:
+            payload = request_json(
+                self._llm,
+                build_answer_messages(question, chunks, history),
+                temperature=0.1,
+                max_tokens=800,
+                response_format="json_object",
+                required_keys=["answer"],
+            )
+        except LLMUnavailableException as exc:
+            # LLM 挂了不能让整轮失败：退化为课件原文摘录（确定性、可溯源）
+            logger.error(
+                "event=teaching_llm_unavailable",
+                conversation_id=conversation_id,
+                student_id=student_id,
+                error_type=type(exc).__name__,
+            )
+            result, reason = self._extractive_result(chunks), "llm_unavailable"
         else:
-            result, reason = self._build_result(payload, chunks)
+            if payload is None:
+                result, reason = self._extractive_result(chunks), "llm_parse_failed"
+            else:
+                result, reason = self._build_result(payload, chunks)
+        self.last_reason = reason
 
         if result.answered:
             logger.info(
@@ -124,12 +163,19 @@ class AnswerQuestionUseCase:
             return []
         return [message for message in messages if message.role in HISTORY_ROLES]
 
-    def _retrieve(self, question: str) -> list[SourceRef]:
+    def _should_run_second_pass(self) -> bool:
+        """是否需要跑二级（低阈值）检索；未配置或阈值没更低时跳过。"""
+        if self._fallback_threshold is None or self._fallback_threshold <= 0:
+            return False
+        return self._threshold is None or self._fallback_threshold < self._threshold
+
+    def _retrieve(self, question: str, threshold: float | None = None) -> list[SourceRef]:
+        effective = self._threshold if threshold is None else threshold
         raw = self._retrieval.search(
             question,
             top_k=self._top_k,
             collection=self._collection,
-            threshold=self._threshold,
+            threshold=effective,
         )
         chunks: list[SourceRef] = []
         for item in raw:
@@ -142,7 +188,7 @@ class AnswerQuestionUseCase:
                 score = float(item.get("score") or 0.0)
             except (TypeError, ValueError):
                 continue
-            if self._threshold is not None and score < self._threshold:
+            if effective is not None and score < effective:
                 continue
             metadata = item.get("metadata")
             if not isinstance(metadata, dict):
@@ -157,6 +203,21 @@ class AnswerQuestionUseCase:
                 )
             )
         return chunks[: self._top_k]
+
+    def _extractive_result(self, chunks: list[SourceRef]) -> AnswerResult:
+        """LLM 不可用 / 输出不可解析时的确定性兜底：直接摘录最相关片段原文。"""
+        if not chunks:
+            return self._fallback()
+        best = chunks[0]
+        text = best.text.strip()
+        if len(text) > EXTRACT_MAX_CHARS:
+            text = text[:EXTRACT_MAX_CHARS].rstrip() + "…"
+        basis = best.heading_path or best.title or "课件片段"
+        return AnswerResult(
+            answer=f"{EXTRACT_NOTICE}\n{text}\n（依据：{basis}）",
+            sources=[best],
+            answered=True,
+        )
 
     def _build_result(self, payload: dict, chunks: list[SourceRef]) -> tuple[AnswerResult, str]:
         answer = payload.get("answer")

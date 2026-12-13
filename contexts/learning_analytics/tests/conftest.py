@@ -26,6 +26,10 @@ from shared.infrastructure.db.models.students import Student
 from shared.infrastructure.db.models.videos import Video
 
 #: 学情查询实际依赖的表。只重建这些表，避免影响测试库中的其他业务表。
+DEFAULT_TEST_DATABASE_URL = (
+    "mysql+pymysql://mbz:mbzpass@127.0.0.1:3306/mysql_test?charset=utf8mb4"
+)
+
 TABLES = [
     Student.__table__,
     StudentCourse.__table__,
@@ -45,9 +49,7 @@ def engine():
     TEST_DATABASE_URL 必须在执行 pytest 时提供，例如数据库名 mysql_test。
     测试开始和结束都会只删除上述表，不操作开发库。
     """
-    url = os.environ.get("TEST_DATABASE_URL")
-    if not url:
-        pytest.fail("请通过 TEST_DATABASE_URL 指定 mysql_test 测试库")
+    url = os.environ.get("TEST_DATABASE_URL", DEFAULT_TEST_DATABASE_URL)
 
     test_engine = create_engine(url, future=True, pool_pre_ping=True)
     Base.metadata.drop_all(bind=test_engine, tables=TABLES)

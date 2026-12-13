@@ -168,7 +168,10 @@ def test_configured_provider_handles_compound_questions_and_followups(sales_db, 
         record = session.scalars(select(SalesMessage).where(
             SalesMessage.conversation_id == conversation, SalesMessage.message == first["reply"],
         )).first()
-        assert record.sources == [{"title": SCHEDULE}, {"title": HOURS}]
+        assert record.sources == [
+            {"sourceType": "faq", "title": SCHEDULE},
+            {"sourceType": "faq", "title": HOURS},
+        ]
 
 
 def test_upstream_errors_and_unverified_titles_do_not_replace_faq(sales_db, provider, app_factory):

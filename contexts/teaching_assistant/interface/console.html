@@ -208,6 +208,14 @@
   var state = { messages: [], selected: null, busy: false };
   var samples = ["什么是知识图谱？", "MCP 是什么？", "LangGraph 是什么？", "什么是 MVC 架构？", "它有什么优点？"];
 
+  var REASON_TEXT = {
+    no_chunks: "检索未命中：该问法得分低于阈值",
+    llm_fallback: "模型判定课件片段不足以回答",
+    llm_parse_failed: "模型输出不可解析，已用课件原文摘录",
+    llm_unavailable: "大模型不可用，已用课件原文摘录",
+    empty_answer: "模型返回了空答案"
+  };
+
   var $ = function (id) { return document.getElementById(id); };
   var chat = $("chat");
   var input = $("input");
@@ -270,6 +278,15 @@
       if (typeof meta.sourceCount === "number") m.appendChild(el("span", "", "sources " + meta.sourceCount));
       if (typeof meta.threshold === "number") {
         m.appendChild(el("span", "", "阈值 " + meta.threshold + " · topK " + meta.topK));
+      }
+      if (meta.reason && meta.reason !== "ok") {
+        m.appendChild(el("span", "tag warn", "原因 " + (REASON_TEXT[meta.reason] || meta.reason)));
+      }
+      if (meta.retrievalPass === "fallback") {
+        m.appendChild(el("span", "tag", "二级检索（低阈值候选）"));
+      }
+      if (meta.retrievalQuery) {
+        m.appendChild(el("span", "", "检索词 " + meta.retrievalQuery));
       }
       if (meta.traceId) m.appendChild(el("span", "", "traceId " + meta.traceId));
       if (meta.code !== undefined && meta.code !== 0) m.appendChild(el("span", "tag bad", "code=" + meta.code));
@@ -341,13 +358,24 @@
     }
 
     var idx = status.index || {};
+    var kb = status.kb || {};
     var chip = $("chip-index");
     var dot = $("dot-idx");
-    if (idx.manifestPresent) {
-      chip.textContent = idx.chunkCount + " 块 / " + idx.pageCount + " 页";
+    if (kb.activeVersionNo) {
+      // 实际检索源：后台发布的 teaching_kb 生效版本
+      chip.textContent = "teaching_kb v" + kb.activeVersionNo + " · " + kb.chunkCount + " 块";
+      chip.title = "实际检索源：后台发布的 teaching_kb 生效版本" +
+        (kb.modelName ? "（" + kb.modelName + "）" : "");
+      dot.className = "dot ok";
+    } else if (idx.manifestPresent) {
+      // teaching_kb 还没有生效版本，检索暂用既有 PDF 索引（回落路径）
+      chip.textContent = "旧 PDF 索引 " + idx.chunkCount + " 块";
+      chip.title = "teaching_kb 尚无生效版本，检索暂用既有 PDF 索引；" +
+        "请执行 scripts/import_teaching_corpus.py 把课程语料迁入资料库";
       dot.className = "dot warn";
     } else {
       chip.textContent = "索引缺失";
+      chip.title = "teaching_kb 未发布版本，且既有 PDF 索引也不可用";
       dot.className = "dot bad";
     }
     var hist = $("chip-hist");
@@ -390,8 +418,16 @@
       if (body.code !== 0) {
         $("probe").textContent = "探测失败：" + (body.message || body.code);
         $("dot-idx").className = "dot bad";
+      } else if (d.kb && d.kb.available) {
+        $("probe").textContent = "teaching_kb 可用 · v" + d.kb.activeVersionNo +
+          " · " + d.kb.chunkCount + " 块";
+        $("dot-idx").className = "dot ok";
+      } else if (d.kb && !d.kb.available) {
+        $("probe").textContent = "teaching_kb 不可用（" + (d.kb.reason || "-") +
+          "）· 将返回固定兜底";
+        $("dot-idx").className = "dot bad";
       } else if (d.available) {
-        $("probe").textContent = "索引可用 · " + d.chunkCount + " 块 · 加载 " + d.elapsedMs + " ms";
+        $("probe").textContent = "旧 PDF 索引可用 · " + d.chunkCount + " 块 · 加载 " + d.elapsedMs + " ms";
         $("dot-idx").className = "dot ok";
       } else {
         $("probe").textContent = "索引不可用（" + (d.reason || "-") + "）· 将返回固定兜底";
@@ -461,6 +497,10 @@
         threshold: thr,
         topK: topk,
         traceId: body.traceId,
+        reason: body.debug ? body.debug.reason : "",
+        retrievalPass: body.debug ? body.debug.retrievalPass : "",
+        retrievalQuery: body.debug && body.debug.retrievalQuery &&
+          body.debug.retrievalQuery !== text ? body.debug.retrievalQuery : "",
         sources: sources,
         index: idx,
         raw: body

@@ -65,8 +65,7 @@ def _execute(tasks: PracticeTasks, task: dict, usage: PracticeUsage) -> None:
             return
         with tasks.factory() as session:
             repo = PracticeRepository(
-                session,
-                guard=lambda transaction: tasks.guard(transaction, task),
+                session, guard=lambda transaction: tasks.guard(transaction, task),
                 on_reserve=lambda transaction, practice_id: tasks.bind_reservation(
                     transaction, task, practice_id
                 ),

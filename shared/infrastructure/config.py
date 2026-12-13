@@ -76,6 +76,35 @@ class Settings(BaseSettings):
     retrieval_threshold: float = 0.35
     chunks_file: str = "data/chunks.jsonl"
 
+    # --- 后台资料库（D-18 / D-19）---
+    #: embedding 模型：本地离线跑，不做真实 Milvus/BGE-M3 部署（D-12）
+    kb_embedding_model: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+    #: 是否允许运行时联网下载模型权重；默认关闭，保证生产可离线、可复现
+    kb_embedding_allow_download: bool = False
+    #: 索引与上传文件的根目录（相对仓库根）
+    kb_index_root: str = "data/kb"
+    #: 切块口径：上限 800 字、相邻块重叠 50 字
+    kb_chunk_max_chars: int = 800
+    kb_chunk_overlap_chars: int = 50
+    #: 单文件上限 50MB
+    kb_max_file_size: int = 50 * 1024 * 1024
+    #: 检索配置默认值（可在后台按库改，改后读时生效）
+    kb_default_threshold: float = 0.35
+    kb_default_top_k: int = 5
+    kb_max_top_k: int = 20
+    #: 后台登录令牌有效期（秒）
+    admin_token_ttl_seconds: int = 8 * 60 * 60
+
+    # --- 向量库（D-12：Milvus 是可选增强，接口不变）---
+    #: 检索底座：local（本地 .npy，默认，可离线）| milvus（向量库）
+    kb_vector_store: Literal["local", "milvus"] = "local"
+    #: Milvus 地址（kb_vector_store=milvus 时必填），例如 http://milvus:19530
+    milvus_uri: str = ""
+    #: Milvus 鉴权口令（完整版 Milvus 用；只从环境变量读，不写日志）
+    milvus_token: str | None = Field(default=None, repr=False)
+    #: Milvus 连接与调用超时（秒）
+    milvus_timeout: float = 60.0
+
     # --- CORS ---
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 

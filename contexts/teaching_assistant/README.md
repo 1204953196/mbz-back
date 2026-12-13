@@ -33,17 +33,27 @@ teaching_assistant/
 
 ## 已实现口径
 
-- **切块**：按 `#` / `##` / `###` 标题层级切分，保留 `headingPath`；单块 ≤ 800 字；相邻块 50 字重叠；每块含 `chunkId` / `text` / `headingPath` / `chapterId` / `docId` / `title`。
-- **检索**：走 `shared.infrastructure.retrieval.port.RetrievalPort`，HTTP / CLI 默认使用 `VectorRetrievalImpl`（本地 PDF 向量索引，集合名 `teaching_assistant_pdfs`）。
+- **切块（Markdown）**：按 `#` / `##` / `###` 标题层级切分，保留 `headingPath`；单块 ≤ 800 字（`CHUNK_MAX_CHARS`）；相邻块 50 字重叠（`CHUNK_OVERLAP_CHARS`）；每块含 `chunkId` / `text` / `headingPath` / `chapterId` / `docId` / `title`。
+- **切块（PDF 课件）**：`infrastructure/pdf_ingest.py` 按页抽取后滑窗切块，默认 `max_chars=800`、`overlap=80`；embedding 用本地 `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`（CPU + `local_files_only=True`），产物落 `docs/vector_index/`（`chunks.jsonl` / `embeddings.npy` / `manifest.json`）。**两套切块参数彼此独立**：Markdown 重叠 50、PDF 重叠 80。
+- **检索**：走 `shared.infrastructure.retrieval.port.RetrievalPort`，HTTP / CLI 默认使用 `VectorRetrievalImpl`（本地 PDF 向量索引，集合名 `teaching_assistant_pdfs`）；默认 `threshold=0.45`（`VECTOR_SCORE_THRESHOLD`，HTTP 固定取 `max(RETRIEVAL_THRESHOLD, 0.45)`）、`topK=5`。
+- **二级检索（fallback）**：一级阈值 0.45 一个片段都没命中、且 `fallback_threshold=0.30`（`FALLBACK_SCORE_THRESHOLD`）确实更低时，自动降到 0.30 再检索一次，把候选片段交给 LLM 裁决相关性。命中时记 `retrievalPass=fallback` + `event=teaching_retrieval_second_pass`，正常路径为 `retrievalPass=primary`。0.30 只是"候选下限"而非回答阈值——无关问题常落在 0.26~0.37，最终是否回答仍由 LLM 依据片段判定，避免把噪音当答案。
 - **检索不可用时的降级**：索引缺失或 embedding 模型加载失败 → `get_vector_retrieval` 打 **ERROR** 日志并返回 `UnavailableRetrieval`（一律空结果）。**刻意不退回 `data/chunks.jsonl` 等通用语料**——那是别的课程内容，混用会答非所问。
-- **低置信度兜底**：无有效片段或 LLM 输出解析失败时，返回固定话术 `FALLBACK_ANSWER`，`answered=false`，`sources=[]`，绝不编造课件外内容。
+- **无命中兜底**：两级检索都为空 → 固定话术 `FALLBACK_ANSWER`，`answered=false`、`sources=[]`，不调 LLM，`reason=no_chunks`，绝不编造课件外内容。
+- **LLM 不可用 / 输出不可解析兜底**：检索命中但 LLM 抛 `LLMUnavailableException`，或 `request_json` 重试 1 次后仍返回 `None` → **不报错**，直接返回最相关片段的课件原文摘录：`EXTRACT_NOTICE` + 片段（超 `EXTRACT_MAX_CHARS=300` 字截断加 `…`）+ `（依据：headingPath/title）`，`answered=true`、`sources=[该片段]`，`reason=llm_unavailable` / `llm_parse_failed`。摘录确定、可溯源，`answered=true` 表示"有内容可看"。
 - **多轮上下文**：答疑前读取同会话最近 `HISTORY_LIMIT` 条消息（`list_recent_messages`），注入 prompt 用于理解指代与追问；历史只用于理解，不作为课件依据。读历史失败自动降级为单轮问答。
-- **追问补全（短期记忆的关键）**：`domain/query.py` 是纯函数——问句以「它/这个/刚才…」开头或含指代词时，把上一轮用户问题拼进检索查询（`build_retrieval_query`），否则原样使用。不调用 LLM 改写，结果确定可单测。命中后日志记 `event=teaching_query_rewritten`。
+- **追问补全（短期记忆的关键）**：`domain/query.py` 是纯函数。判据是"去掉虚词与提问套话后还剩不剩实义内容"（`residual_content`）：
+  1. 指代词开头（它/该/此/刚才…）→ 追问；
+  2. 含指代标记（这个/那个/上一条…）→ 追问；
+  3. 去虚词后不剩实义（`有什么作用`、`优点呢`、`怎么用`）→ 追问；
+  4. 仍剩主题词（`MVC架构有什么优点` 剩 `MVC架构`）→ 自带主题，不补全。
+
+  追问时把**最近一条自带主题的提问**（`topic_anchor`，跳过本身也是追问的句子）拼进检索查询（`build_retrieval_query`）；历史里没有主题句时不拼接。不调用 LLM 改写，结果确定可单测；命中后日志记 `event=teaching_query_rewritten`。
+- **短期记忆的归属与边界**：按 `conversationId + studentId` 归属（**不按时间**），取最近 `HISTORY_LIMIT=6` 条；时间只用于排序，目前**没有过期时间窗**（换 `conversationId` 即视为新会话）。
 - **会话记录**：每轮落 `user` + `assistant` 两条到 `teaching_messages`。按 D-17 **分表存储，无 `source` 列**；assistant 的 `sources` 存 JSON 数组（camelCase：`chapterId/title/headingPath/text/score`）。
 - **落库失败不丢答案**：仓库把 `SQLAlchemyError` 包成 `ConversationStoreException`；写失败时用例记 `event=teaching_persist_failed` 并**照常返回答案**（token 已花，不因落库失败丢掉结果）。
 - **权限**：本期只校验 `studentId` 非空（不允许游客）；登录 token / 课程答疑权限校验待后续接入。
 - **历史分页**：`ConversationRepositoryPort` 提供 `list_messages` / `list_conversations` / `list_recent_messages`（后者仅供多轮上下文内部使用），**不新增 HTTP 路由**（02 文档冻结的 9 个接口里没有历史接口）。
-- **top_k / 阈值**：默认值在 `domain/constants.py`，用例构造参数可覆盖；接入时可由 `Settings.retrieval_threshold` 等配置注入。
+- **top_k / 阈值**：全部集中在 `domain/constants.py`（主阈值 0.45、二级阈值 0.30、`topK=5`），用例构造参数可覆盖；`fallback_threshold=None` 可关闭二级检索，`Settings.retrieval_threshold` 只会把主阈值抬高（与 0.45 取大）。
 
 ## 切块 CLI
 
@@ -92,7 +102,7 @@ http://127.0.0.1:8000/api/v1/teaching/console
 - 「预热索引」按钮：`POST /console/probe` 真实加载一次索引与 embedding 模型，返回 `available` 与耗时（首次约 8~10 秒，点过之后首个提问就快了）；
 - 对话区：逐轮提问，展示 `answer`、`answered`、耗时、`traceId`、原始 JSON；
 - 溯源面板：`chapterId` / `headingPath` / `score`（带比例条）/ 片段原文，逐条可展开；
-- `answered=false` 会标黄并提示“固定兜底”，一眼区分“没检索到”与“模型瞎编”。
+- `answered=false` 会标黄并提示“固定兜底”，一眼区分“没检索到”与“模型瞎编”；走二级检索时打「二级检索（低阈值候选）」标签；LLM 不可用/不可解析的原文摘录 `answered=true`，但 `reason` 会直接写明“已用课件原文摘录”。
 
 配套接口（均 `include_in_schema=False`，`app_env=prod/production` 时返回 404）：
 
@@ -101,12 +111,17 @@ http://127.0.0.1:8000/api/v1/teaching/console
 | GET | `/api/v1/teaching/console` | 调试台页面 |
 | GET | `/api/v1/teaching/console/status` | provider / 阈值 / 索引统计 / 会话表可用性 |
 | POST | `/api/v1/teaching/console/probe` | 加载索引并返回可用性与耗时 |
-| POST | `/api/v1/teaching/console/ask?threshold=&topK=` | 同契约的答疑，但可临时覆盖阈值与 topK（页面上的「阈值」「topK」输入框） |
+| POST | `/api/v1/teaching/console/ask?threshold=&topK=&fallbackThreshold=` | 同契约的答疑，但可临时覆盖主阈值、topK 与二级阈值 |
 
-排查提示：`answered=false` 且 `sources=[]` 有两种完全不同的原因，看服务端日志的 `reason`：
+排查提示：`/console/ask` 响应里的 `debug.reason` 会直接给出本轮真实原因（页面也会显示「原因 …」），`debug.retrievalPass` 说明有没有走二级检索：
 
-- `reason=no_chunks`：检索真的没命中（调低阈值或换课件里的说法复测）；
-- `reason=llm_parse_failed`：检索命中了，但 LLM 输出没解析出 `answer`（例如 `LLM_PROVIDER=fake` 时 FakeLLM 默认返回 `{}`）。这种情况把 provider 切到 `deepseek` 即可。
+- `reason=no_chunks`：两级检索都没命中（耗时通常 < 100 ms，因为没调 LLM），`answered=false`、`sources=[]`——调低阈值或换课件里的说法复测；
+- `reason=llm_fallback`：检索命中了、LLM 也调用了，但模型判定片段不足以回答，返回固定话术，`answered=false`（耗时通常 0.5~1.5 s）；
+- `reason=llm_unavailable`：检索命中了，但 LLM 调用不可用，**已退化为课件原文摘录**，`answered=true`、`sources=[命中的片段]`；
+- `reason=llm_parse_failed`：检索命中了，但 LLM 输出没解析出 `answer`（例如 `LLM_PROVIDER=fake` 时 FakeLLM 默认返回 `{}`），同样退化为原文摘录，`answered=true`；
+- `reason=empty_answer`：模型返回空白 `answer`，退回固定话术，`answered=false`。
+
+`debug` 里还带 `retrievalQuery`（追问补全后真正用于检索的句子）、`historyCount`（读到几条历史）、`retrievalPass`（`primary` / `fallback`）以及 `threshold` / `fallbackThreshold` / `topK`，是排查"为什么没命中"最快的入口。
 
 页面同源，不需要额外前端工程或 CORS 配置；`LLM_PROVIDER=fake` 时页面会提示“回答是假数据，检索与落库是真的”。
 
@@ -206,9 +221,12 @@ def ask(
 ```
 
 - `test_chunking.py`：标题层级 / 800 字 / 50 重叠 / headingPath / 确定性 ID。
-- `test_ask_usecase.py`：Fake LLM + Fake 检索 + 内存仓库，覆盖无命中、低置信、LLM 解析失败、引用解析、空参数、多轮历史注入与截断、历史读失败降级、落库失败不丢答案。
+- `test_pdf_chunking.py` / `test_build_vector_index.py`：PDF 滑窗切块（800 字 / 80 重叠）与索引构建（注入假 embedder，不碰真实模型）。
+- `test_query.py`：追问补全纯函数（指代、虚词、主题锚点）。
+- `test_ask_usecase.py`：Fake LLM + Fake 检索 + 内存仓库，覆盖无命中、二级检索摘回低分候选、LLM 不可用摘录、LLM 解析失败摘录、低置信固定话术、引用解析、空参数、多轮历史注入与截断、历史读失败降级、落库失败不丢答案。
 - `test_repository.py`：真实 MySQL 8（复用根 `tests/conftest.py` 的 `db_session`），覆盖写入、按学员过滤、会话分组、分页、最近消息、读写异常包装。
 - `test_vector_retrieval.py`：注入假 embedder 的余弦检索，以及索引缺失 / 模型加载失败时返回 `UnavailableRetrieval` 的两条降级分支。
+- `test_console_route.py`：调试台状态 / probe / ask，含 `debug.reason` 与阈值覆盖。
 - `test_chunk_cli.py`：切块 CLI 产物可被 `LocalRetrievalImpl` 检索。
 - `test_cli.py`：答疑 CLI 的 dry-run、JSON 输出、低置信度兜底。
 - `test_presenter.py`：camelCase 溯源字段。

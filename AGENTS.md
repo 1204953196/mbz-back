@@ -26,6 +26,9 @@ AGENTS.md
 | `contexts/sales_assistant/` | 意图识别、多轮分类引导、课程推荐、FAQ 问答、线索留资、会话记录 | 组员 2 |
 | `contexts/teaching_assistant/` | 课件切块、向量化建库、检索问答、溯源定位、会话记录 | 组员 3 |
 | `contexts/learning_analytics/` | 学习画像、掌握度趋势、薄弱点归因（只读消费） | 组员 4 |
+| `contexts/admin_console/` | 后台管理（D-18）：资料上传 / 切块 / 审核 / 建库 / 版本切换、账号权限、审计、检索配置、索引健康、营销会话线索只读 | 组长（契约与 DDL）＋ 后台实现方 |
+| `api/contracts/admin.py`、`api/routes/admin.py` | 后台接口契约与路由聚合位 | 组长 |
+| DB 表 `kb_documents` / `kb_chunks` / `kb_index_versions` / `kb_retrieval_settings` / `admin_users` / `admin_audit_logs` | 后台 6 张新表（DDL 走 Alembic 唯一出口） | 组长（DDL）＋ 后台实现方（写入） |
 | DB 表 `leads` | 销售线索落库，组员 2 独占写入 | 组员 2 |
 | DB 表 `practice_sessions` / `practice_questions` / `practice_answers` | 练习会话、题目、作答记录落库，组员 1 独占写入 | 组员 1 |
 | DB 表 `sales_messages` | 营销客服会话消息落库，**组员 2 独占写入**（D-17 分表，无 `source` 列） | 组员 2 |
@@ -35,6 +38,10 @@ AGENTS.md
 | `.importlinter`、`pyproject.toml` | 四条依赖契约、pytest/覆盖率/ruff 配置（本地门禁，本期不接 CI） | 组长 |
 
 组内功能与需求编号对照：组长 = 全域契约与公共层；组员 1 = FR-010~FR-021、FR-036~FR-040（练习与考试）；组员 2 = FR-001~FR-006（营销客服）；组员 3 = FR-008~FR-009（答疑助教）；组员 4 = FR-022~FR-024（学情分析）。
+
+**D-18**：后台管理范围 —— `admin_console` 只做两个资料库管理与 9 个运维模块，不做 FR-025~FR-035 与课程 / 题目 / 线索 / 学生 CRUD；不得依赖其他 context，其他 context 也不得依赖它。
+**D-19**：检索统一走 `shared` 的 `RetrievalPort`，按集合（`sales_kb` / `teaching_kb`）+ active 版本加载，版本切换即失效重载；索引不可用时显式空检索 + ERROR 日志。
+**D-20**：营销侧双通道 —— 保留已审核 FAQ 直答（逐字校验不变），新增 kb 向量通道，`sales_messages.sources` 元素加 `sourceType`（`faq` / `kb`），不改表结构。
 
 **D-17**：会话消息分表 —— 营销落 `sales_messages`（组员 2 独占写入）、助教落 `teaching_messages`（组员 3 独占写入）；**无 `source` 列、无 `conversationSource` 枚举**，表名即归属。ORM 模型文件在 `shared/infrastructure/db/models/`（组长维护），写入权限按上表划分。
 
@@ -63,7 +70,7 @@ Start-Service MySQL80        # 未启动时执行
 
 ## 本仓库的硬约束（摘要，细则见 ../../AGENTS.md）
 
-- **依赖**：四条 import-linter 契约 —— `shared-isolated`、`contexts-independent`、`producers-one-way`、`domain-pure`。`domain` 层不得 import `sqlalchemy` / `fastapi` / `httpx` / `openai` / `langchain*`，也不得 import 任何其他 context。
+- **依赖**：四条 import-linter 契约 —— `shared-isolated`、`contexts-independent`、`producers-one-way`、`domain-pure`。`contexts-independent` 需纳入 D-18 新增的 `admin_console`（P1 同步 `.importlinter`）。`domain` 层不得 import `sqlalchemy` / `fastapi` / `httpx` / `openai` / `langchain*`，也不得 import 任何其他 context。
 - **协作方式**：跨上下文只能走端口 + 领域事件。端口定义在 `contexts/self_practice/domain/ports.py`，生产者 `exam_paper_generation` / `exam_grading` 单向实现；学情分析只读消费，不反向依赖。
 - **LLM**：唯一入口 `shared.infrastructure.llm.port.LLMPort`；测试用 `FakeLLMAdapter`，禁止真实调用；输出解析失败重试 1 次后丢弃该题并记 `event=llm_parse_failed`。
 - **字段**：DB `snake_case` ↔ API `camelCase` 只在 Pydantic `alias_generator` 转换；外部 ID（`courseId`/`chapterId`/`videoId`/`studentId`）一律字符串透传；`duration` 是浮点秒不取整；时间字段 `xxxAt`、库内存 UTC。

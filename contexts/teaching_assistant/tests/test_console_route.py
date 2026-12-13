@@ -41,7 +41,7 @@ def test_console_status_reports_provider_and_index():
     assert data["provider"] == "fake"
     assert data["threshold"] == 0.45
     assert data["topK"] == 5
-    assert data["collection"] == "teaching_assistant_pdfs"
+    assert data["collection"] == "teaching_kb"
     assert data["index"]["manifestPresent"] is True
     assert data["index"]["chunkCount"] > 0
     assert "***" in data["databaseUrl"] or "mysql" in data["databaseUrl"]
@@ -123,10 +123,15 @@ def test_console_ask_honours_threshold_override(monkeypatch):
         "message": "问题",
     }
 
-    low = client.post(f"{PREFIX}/console/ask?threshold=0.4", json=payload).json()["data"]
-    high = client.post(f"{PREFIX}/console/ask?threshold=0.6", json=payload).json()["data"]
+    low_body = client.post(f"{PREFIX}/console/ask?threshold=0.4", json=payload).json()
+    high_body = client.post(
+        f"{PREFIX}/console/ask?threshold=0.6&fallbackThreshold=0.6", json=payload
+    ).json()
 
-    assert low["answered"] is True
-    assert len(low["sources"]) == 1
-    assert high["answered"] is False
-    assert high["sources"] == []
+    assert low_body["data"]["answered"] is True
+    assert len(low_body["data"]["sources"]) == 1
+    assert low_body["debug"]["reason"] == "ok"
+    assert low_body["debug"]["threshold"] == 0.4
+    assert high_body["data"]["answered"] is False
+    assert high_body["data"]["sources"] == []
+    assert high_body["debug"]["reason"] == "no_chunks"

@@ -4,6 +4,27 @@ Pydantic 模型统一用 alias_generator=to_camel 输出 camelCase，
 禁止在业务代码里手写两套字段名。
 """
 
+from api.contracts.admin import (
+    AdminIdentityResponse,
+    AdminLoginRequest,
+    AdminLoginResponse,
+    AdminProfile,
+    KbChunkDTO,
+    KbDocumentDTO,
+    KbIndexVersionDTO,
+    KbOverviewDTO,
+    KbRebuildRequest,
+    KbRebuildResponse,
+    KbReviewRequest,
+    KbReviewResponse,
+    KbSearchHitDTO,
+    KbSearchTestRequest,
+    KbSearchTestResponse,
+    KbSettingsDTO,
+    KbSettingsUpdateRequest,
+    KbTaskDTO,
+    KbUploadResponse,
+)
 from api.contracts.analytics import AnalyticsBoardResponse, MasteryTrendPoint, StudentProfile, WeakPoint
 from api.contracts.common import (
     GradeResultDTO,
@@ -29,11 +50,30 @@ from api.contracts.sales import SalesChatRequest, SalesChatResponse, SalesContex
 from api.contracts.teaching import SourceRef, TeachingAskRequest, TeachingAskResponse
 
 __all__ = [
+    "AdminIdentityResponse",
+    "AdminLoginRequest",
+    "AdminLoginResponse",
+    "AdminProfile",
     "AnalyticsBoardResponse",
     "AvailableVideo",
     "AvailableVideosResponse",
     "ChapterExamRequest",
     "GradeResultDTO",
+    "KbChunkDTO",
+    "KbDocumentDTO",
+    "KbIndexVersionDTO",
+    "KbOverviewDTO",
+    "KbRebuildRequest",
+    "KbRebuildResponse",
+    "KbReviewRequest",
+    "KbReviewResponse",
+    "KbSearchHitDTO",
+    "KbSearchTestRequest",
+    "KbSearchTestResponse",
+    "KbSettingsDTO",
+    "KbSettingsUpdateRequest",
+    "KbTaskDTO",
+    "KbUploadResponse",
     "MasteryTrendPoint",
     "PageResult",
     "PracticeAnswerInput",
