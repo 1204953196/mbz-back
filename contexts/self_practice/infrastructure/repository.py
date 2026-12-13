@@ -1,10 +1,12 @@
 """练习仓储。沿用组长维护的 ORM 与数据库事务。"""
 
+import json
 from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from hashlib import sha256
 from os import getenv
+from pathlib import Path
 
 from sqlalchemy import delete, exists, func, or_, select
 from sqlalchemy.orm import Session
@@ -105,7 +107,16 @@ class PracticeRepository:
     @staticmethod
     def _daily_limit(session_type: str) -> int:
         limit = DAILY_LIMITS[session_type]
-        # 只由隔离库的本地启动器设置，正式应用保留冻结限额。
+        # 本地联调可通过被 Git 忽略的 .local-limits.json 临时调整，无需重启服务。
+        path = Path(getenv("MBZ_LOCAL_LIMITS_FILE", ".local-limits.json"))
+        if path.is_file():
+            try:
+                override = json.loads(path.read_text(encoding="utf-8")).get(session_type)
+            except (OSError, ValueError):
+                override = None
+            if type(override) is int and override >= 0:
+                return override
+        # 兼容隔离库启动器使用的环境变量覆盖。
         if session_type == "practice":
             limit = int(getenv("MBZ_LOCAL_PRACTICE_DAILY_LIMIT", str(limit)))
         return limit
