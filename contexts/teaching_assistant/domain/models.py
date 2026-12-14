@@ -84,5 +84,7 @@ class ConversationSummary(BaseModel):
     conversation_id: str
     student_id: str | None = None
     message_count: int
+    #: 该会话第一条用户提问，前端用作用户可读的历史标题
+    first_question: str | None = None
     started_at: datetime | None = None
     last_message_at: datetime | None = None

@@ -120,17 +120,52 @@ class SqlAlchemyConversationRepository:
             rows = self._session.execute(statement).all()
         except SQLAlchemyError as exc:
             raise ConversationStoreException("助教会话记录读取失败") from exc
+        first_questions = self._first_questions(
+            student_id, [row.conversation_id for row in rows]
+        )
         summaries = [
             ConversationSummary(
                 conversation_id=row.conversation_id,
                 student_id=row.user_id,
                 message_count=int(row.message_count),
+                first_question=first_questions.get(row.conversation_id),
                 started_at=row.started_at,
                 last_message_at=row.last_message_at,
             )
             for row in rows
         ]
         return summaries, int(total)
+
+    def _first_questions(
+        self, student_id: str, conversation_ids: list[str]
+    ) -> dict[str, str]:
+        """批量取每个会话的第一条用户提问，作为历史列表标题。
+
+        用一次 IN 查询聚合，避免列表接口对每条会话各查一次（N+1）。
+        """
+        if not conversation_ids:
+            return {}
+        statement = (
+            select(TeachingMessage.conversation_id, TeachingMessage.message)
+            .where(
+                TeachingMessage.user_id == student_id,
+                TeachingMessage.role == "user",
+                TeachingMessage.conversation_id.in_(conversation_ids),
+            )
+            .order_by(
+                TeachingMessage.conversation_id.asc(),
+                TeachingMessage.created_at.asc(),
+                TeachingMessage.id.asc(),
+            )
+        )
+        try:
+            rows = self._session.execute(statement).all()
+        except SQLAlchemyError as exc:
+            raise ConversationStoreException("助教会话记录读取失败") from exc
+        questions: dict[str, str] = {}
+        for conversation_id, message in rows:
+            questions.setdefault(str(conversation_id), str(message))
+        return questions
 
     @staticmethod
     def _to_row(message: ConversationMessage) -> TeachingMessage:

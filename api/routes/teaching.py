@@ -31,6 +31,7 @@ from contexts.teaching_assistant.infrastructure.vector_retrieval import (
     get_vector_retrieval,
 )
 from contexts.teaching_assistant.interface.presenter import to_payload
+from contexts.teaching_assistant.interface.routes import router as history_router
 from shared.common.exception.base import NotFoundException
 from shared.infrastructure.config import Settings, get_settings
 from shared.infrastructure.db.session import get_session_factory
@@ -43,6 +44,9 @@ from shared.infrastructure.retrieval.port import RetrievalPort
 from shared.infrastructure.web.response import ok
 
 router = APIRouter(tags=["teaching"])
+
+# 历史会话只读接口（列表 + 详情），实体在 contexts/teaching_assistant/interface/routes.py
+router.include_router(history_router)
 
 #: 接口归属与实现方（D1 契约冻结记录）
 OWNER = "组员3（teaching_assistant）"
