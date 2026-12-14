@@ -32,11 +32,12 @@ depends_on = None
 
 def upgrade() -> None:
     bind = op.get_bind()
-    tasks.create(bind)
-    checkpoints.create(bind)
+    # 两个重复的练习任务迁移可能同时存在于历史链中；建表必须幂等。
+    tasks.create(bind, checkfirst=True)
+    checkpoints.create(bind, checkfirst=True)
 
 
 def downgrade() -> None:
     bind = op.get_bind()
-    checkpoints.drop(bind)
-    tasks.drop(bind)
+    checkpoints.drop(bind, checkfirst=True)
+    tasks.drop(bind, checkfirst=True)
