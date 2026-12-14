@@ -7,8 +7,30 @@ from __future__ import annotations
 
 from typing import Any
 
-from contexts.admin_console.domain.models import SearchHit, TaskState
+from contexts.admin_console.domain.models import (
+    ConversationMessage,
+    ConversationSummary,
+    SearchHit,
+    TaskState,
+)
 from shared.common.util.date_util import to_iso
+
+
+def admin_user_payload(row: dict[str, Any]) -> dict[str, Any]:
+    """admin_users -> 账号 DTO（绝不下发 password_hash）。"""
+    permissions = row.get("permissions") or []
+    if isinstance(permissions, str):
+        permissions = [permissions]
+    return {
+        "adminId": str(row.get("id") or ""),
+        "username": str(row.get("username") or ""),
+        "displayName": str(row.get("display_name") or ""),
+        "permissions": [str(item) for item in permissions],
+        "isActive": bool(row.get("is_active")),
+        "lastLoginAt": to_iso(row.get("last_login_at")),
+        "createdAt": to_iso(row.get("created_at")),
+        "updatedAt": to_iso(row.get("updated_at")),
+    }
 
 
 def document_payload(row: dict[str, Any]) -> dict[str, Any]:
@@ -108,4 +130,31 @@ def settings_payload(row: dict[str, Any]) -> dict[str, Any]:
         "topK": int(row.get("topK") or row.get("top_k") or 0),
         "updatedBy": str(row.get("updatedBy") or row.get("updated_by") or ""),
         "updatedAt": to_iso(row.get("updatedAt") or row.get("updated_at")),
+    }
+
+
+def conversation_payload(item: ConversationSummary) -> dict[str, Any]:
+    """会话摘要 -> DTO（camelCase）。"""
+    return {
+        "conversationId": item.conversation_id,
+        "assistantType": item.assistant_type,
+        "userId": item.user_id,
+        "messageCount": int(item.message_count),
+        "firstQuestion": item.first_question,
+        "lastActiveAt": to_iso(item.last_active_at),
+        "createdAt": to_iso(item.started_at),
+    }
+
+
+def message_payload(item: ConversationMessage) -> dict[str, Any]:
+    """会话消息 -> DTO（camelCase）。"""
+    return {
+        "messageId": item.message_id,
+        "conversationId": item.conversation_id,
+        "assistantType": item.assistant_type,
+        "userId": item.user_id,
+        "role": item.role,
+        "message": item.message,
+        "sources": [dict(source) for source in item.sources] if item.sources else None,
+        "createdAt": to_iso(item.created_at),
     }

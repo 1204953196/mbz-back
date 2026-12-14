@@ -9,11 +9,20 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
+from sqlalchemy.orm import aliased
 
-from contexts.admin_console.domain.constants import STATUS_PUBLISHED
+from contexts.admin_console.domain.constants import (
+    ASSISTANT_TYPE_SALES,
+    ASSISTANT_TYPE_TEACHING,
+    CONVERSATION_ROLE_USER,
+    STATUS_PUBLISHED,
+)
+from contexts.admin_console.domain.models import ConversationMessage, ConversationSummary
+from shared.common.exception.base import BusinessRuleViolationException
 from shared.common.util.date_util import utcnow
 from shared.common.util.id_util import (
+    new_admin_id,
     new_audit_id,
     new_kb_chunk_id,
     new_kb_index_version_id,
@@ -26,6 +35,8 @@ from shared.infrastructure.db.models.kb import (
     KbIndexVersion,
     KbRetrievalSetting,
 )
+from shared.infrastructure.db.models.sales_messages import SalesMessage
+from shared.infrastructure.db.models.teaching_messages import TeachingMessage
 
 
 def _row(model: Any, instance: Any) -> dict[str, Any]:
@@ -320,6 +331,59 @@ class SqlAdminUserRepository:
             instance = session.get(AdminUser, admin_id)
             return _row(AdminUser, instance) if instance is not None else None
 
+    def list(
+        self,
+        *,
+        keyword: str | None = None,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> tuple[list[dict[str, Any]], int]:
+        with self._factory() as session:
+            statement = select(AdminUser)
+            if keyword:
+                pattern = f"%{keyword}%"
+                statement = statement.where(
+                    AdminUser.username.like(pattern)
+                    | AdminUser.display_name.like(pattern)
+                )
+            total = session.scalar(
+                select(func.count()).select_from(statement.subquery())
+            ) or 0
+            statement = statement.order_by(
+                AdminUser.created_at.desc(), AdminUser.id.desc()
+            )
+            statement = statement.offset((page - 1) * page_size).limit(page_size)
+            items = [_row(AdminUser, item) for item in session.scalars(statement)]
+            return items, int(total)
+
+    def add(self, user: dict[str, Any]) -> dict[str, Any]:
+        payload = dict(user)
+        payload["id"] = payload.get("id") or new_admin_id()
+        with self._factory() as session:
+            instance = AdminUser(**payload)
+            session.add(instance)
+            session.commit()
+            return _row(AdminUser, instance)
+
+    def update(self, admin_id: str, **fields: Any) -> dict[str, Any]:
+        with self._factory() as session:
+            instance = session.get(AdminUser, admin_id)
+            if instance is None:
+                raise KeyError(admin_id)
+            for key, value in fields.items():
+                setattr(instance, key, value)
+            instance.updated_at = utcnow()
+            session.commit()
+            return _row(AdminUser, instance)
+
+    def delete(self, admin_id: str) -> None:
+        with self._factory() as session:
+            instance = session.get(AdminUser, admin_id)
+            if instance is None:
+                return
+            session.delete(instance)
+            session.commit()
+
     def touch_login(self, admin_id: str, when: datetime) -> None:
         with self._factory() as session:
             instance = session.get(AdminUser, admin_id)
@@ -358,3 +422,181 @@ class SqlAuditRepository:
                 )
             )
             session.commit()
+
+
+class SqlConversationRepository:
+    """sales_messages / teaching_messages 会话消息读写（D-17 按表名选表）。
+
+    按 assistant_type 选物理表：sales -> SalesMessage，teaching -> TeachingMessage。
+    会话列表按 conversation_id + user_id 分组；首问取该会话第一条 user 消息，
+    关键字匹配走 EXISTS 子查询，保证 count/min/max 仍反映整个会话而非命中子集。
+    """
+
+    def __init__(self, session_factory: Any) -> None:
+        self._factory = session_factory
+
+    @staticmethod
+    def _model(assistant_type: str) -> Any:
+        if assistant_type == ASSISTANT_TYPE_SALES:
+            return SalesMessage
+        if assistant_type == ASSISTANT_TYPE_TEACHING:
+            return TeachingMessage
+        raise BusinessRuleViolationException("助手类型只能是 sales 或 teaching")
+
+    @staticmethod
+    def _to_message(row: Any, assistant_type: str) -> ConversationMessage:
+        sources = row.sources
+        return ConversationMessage(
+            message_id=str(row.id),
+            conversation_id=str(row.conversation_id),
+            assistant_type=assistant_type,
+            user_id=row.user_id,
+            role=str(row.role),
+            message=str(row.message),
+            sources=tuple(sources) if sources else None,
+            created_at=row.created_at,
+        )
+
+    def list_conversations(
+        self,
+        *,
+        assistant_type: str,
+        user_id: str | None = None,
+        start_at: datetime | None = None,
+        end_at: datetime | None = None,
+        keyword: str | None = None,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> tuple[list[ConversationSummary], int]:
+        model = self._model(assistant_type)
+        alias = aliased(model)
+        # 归组键是 (conversation_id, user_id)，相关子查询必须按同样的键关联，
+        # 否则同一会话里不同 user_id 的行会互相串首问 / 关键字命中。
+        first_user_msg = (
+            select(alias.message)
+            .where(
+                alias.conversation_id == model.conversation_id,
+                func.coalesce(alias.user_id, "") == func.coalesce(model.user_id, ""),
+                alias.role == CONVERSATION_ROLE_USER,
+            )
+            .order_by(alias.created_at, alias.id)
+            .limit(1)
+            .correlate(model)
+            .scalar_subquery()
+        )
+        with self._factory() as session:
+            statement = select(
+                model.conversation_id,
+                model.user_id,
+                func.count(model.id).label("message_count"),
+                func.min(model.created_at).label("started_at"),
+                func.max(model.created_at).label("last_active_at"),
+                first_user_msg.label("first_question"),
+            )
+            filters: list[Any] = []
+            if user_id:
+                filters.append(model.user_id == user_id)
+            if start_at is not None:
+                filters.append(model.created_at >= start_at)
+            if end_at is not None:
+                filters.append(model.created_at <= end_at)
+            if keyword:
+                kw_alias = aliased(model)
+                filters.append(
+                    select(kw_alias.id)
+                    .where(
+                        kw_alias.conversation_id == model.conversation_id,
+                        func.coalesce(kw_alias.user_id, "") == func.coalesce(model.user_id, ""),
+                        kw_alias.message.like(f"%{keyword}%"),
+                    )
+                    .exists()
+                )
+            if filters:
+                statement = statement.where(*filters)
+            statement = statement.group_by(model.conversation_id, model.user_id)
+            total = session.scalar(select(func.count()).select_from(statement.subquery())) or 0
+            paged = (
+                statement.order_by(func.max(model.created_at).desc(), model.conversation_id)
+                .offset((page - 1) * page_size)
+                .limit(page_size)
+            )
+            rows = session.execute(paged).all()
+            items = [
+                ConversationSummary(
+                    conversation_id=str(row.conversation_id),
+                    assistant_type=assistant_type,
+                    user_id=row.user_id,
+                    message_count=int(row.message_count),
+                    first_question=str(row.first_question or ""),
+                    started_at=row.started_at,
+                    last_active_at=row.last_active_at,
+                )
+                for row in rows
+            ]
+            return items, int(total)
+
+    def list_messages(
+        self,
+        *,
+        assistant_type: str,
+        conversation_id: str,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> tuple[list[ConversationMessage], int]:
+        model = self._model(assistant_type)
+        with self._factory() as session:
+            statement = select(model).where(model.conversation_id == conversation_id)
+            total = session.scalar(
+                select(func.count()).select_from(statement.subquery())
+            ) or 0
+            statement = (
+                statement.order_by(model.created_at, model.id)
+                .offset((page - 1) * page_size)
+                .limit(page_size)
+            )
+            rows = session.scalars(statement).all()
+            return [self._to_message(row, assistant_type) for row in rows], int(total)
+
+    def get_message(self, assistant_type: str, message_id: str) -> ConversationMessage | None:
+        model = self._model(assistant_type)
+        with self._factory() as session:
+            instance = session.get(model, message_id)
+            if instance is None:
+                return None
+            return self._to_message(instance, assistant_type)
+
+    def add_message(self, message: ConversationMessage) -> ConversationMessage:
+        model = self._model(message.assistant_type)
+        with self._factory() as session:
+            session.add(
+                model(
+                    id=message.message_id,
+                    conversation_id=message.conversation_id,
+                    user_id=message.user_id,
+                    role=message.role,
+                    message=message.message,
+                    sources=list(message.sources) if message.sources else None,
+                    created_at=message.created_at,
+                )
+            )
+            session.commit()
+        return message
+
+    def delete_conversation(self, assistant_type: str, conversation_id: str) -> int:
+        model = self._model(assistant_type)
+        with self._factory() as session:
+            result = session.execute(
+                delete(model).where(model.conversation_id == conversation_id)
+            )
+            session.commit()
+            return int(result.rowcount or 0)
+
+    def delete_message(self, assistant_type: str, message_id: str) -> bool:
+        model = self._model(assistant_type)
+        with self._factory() as session:
+            instance = session.get(model, message_id)
+            if instance is None:
+                return False
+            session.delete(instance)
+            session.commit()
+            return True
