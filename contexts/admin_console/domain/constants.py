@@ -10,6 +10,17 @@ KB_TYPE_SALES = "sales"
 KB_TYPE_TEACHING = "teaching"
 KB_TYPES: tuple[str, ...] = (KB_TYPE_SALES, KB_TYPE_TEACHING)
 
+# --- 会话助手类型（D-17 分表：sales_messages / teaching_messages）---
+#: 会话管理按助手类型区分展示与选表；表名即归属，无 source 列。
+ASSISTANT_TYPE_SALES = KB_TYPE_SALES
+ASSISTANT_TYPE_TEACHING = KB_TYPE_TEACHING
+ASSISTANT_TYPES: tuple[str, ...] = (ASSISTANT_TYPE_SALES, ASSISTANT_TYPE_TEACHING)
+
+# --- 会话消息角色（02 文档 §3.2 conversationRole）---
+CONVERSATION_ROLE_USER = "user"
+CONVERSATION_ROLE_ASSISTANT = "assistant"
+CONVERSATION_ROLES: tuple[str, ...] = (CONVERSATION_ROLE_USER, CONVERSATION_ROLE_ASSISTANT)
+
 # --- 检索集合（D-19：两库独立，互不串）---
 COLLECTION_SALES_KB = "sales_kb"
 COLLECTION_TEACHING_KB = "teaching_kb"
@@ -107,6 +118,10 @@ AUDIT_FAILED = "failed"
 # --- 审计动作键 ---
 ACTION_LOGIN = "auth.login"
 ACTION_LOGOUT = "auth.logout"
+ACTION_USER_CREATE = "user.create"
+ACTION_USER_UPDATE = "user.update"
+ACTION_USER_DISABLE = "user.disable"
+ACTION_USER_DELETE = "user.delete"
 ACTION_DOCUMENT_UPLOAD = "document.upload"
 ACTION_DOCUMENT_SUBMIT = "document.submit"
 ACTION_DOCUMENT_APPROVE = "document.approve"
@@ -121,6 +136,10 @@ ACTION_CHUNK_DISABLE = "chunk.disable"
 ACTION_INDEX_REBUILD = "index.rebuild"
 ACTION_INDEX_ACTIVATE = "index.activate"
 ACTION_SETTING_UPDATE = "setting.update"
+ACTION_CONVERSATION_CREATE = "conversation.create"
+ACTION_CONVERSATION_APPEND = "conversation.append"
+ACTION_CONVERSATION_DELETE = "conversation.delete"
+ACTION_CONVERSATION_MESSAGE_DELETE = "conversation.message_delete"
 
 # --- 索引不可用原因 -> 给用户看的中文提示 ---
 #: 回滚到历史版本时索引数据已经不在，提示里要给出可执行的下一步。

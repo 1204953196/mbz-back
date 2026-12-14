@@ -14,7 +14,9 @@ from fastapi import Depends, Header
 from sqlalchemy.exc import SQLAlchemyError
 
 from contexts.admin_console.application.auth_service import AdminAuthService
+from contexts.admin_console.application.conversation_service import ConversationService
 from contexts.admin_console.application.kb_service import KnowledgeBaseService
+from contexts.admin_console.application.user_service import AdminUserService
 from contexts.admin_console.domain.models import AdminIdentity
 from contexts.admin_console.infrastructure.index_builder import LocalIndexBuilder
 from contexts.admin_console.infrastructure.milvus_index_builder import MilvusIndexBuilder
@@ -24,6 +26,7 @@ from contexts.admin_console.infrastructure.repositories import (
     SqlAdminUserRepository,
     SqlAuditRepository,
     SqlChunkRepository,
+    SqlConversationRepository,
     SqlDocumentRepository,
     SqlIndexVersionRepository,
     SqlRetrievalSettingRepository,
@@ -123,6 +126,15 @@ def get_kb_service() -> KnowledgeBaseService:
     )
 
 
+def get_conversation_service() -> ConversationService:
+    """会话管理用例（营销 + 助教，D-17 分表）。"""
+    factory = get_session_factory()
+    return ConversationService(
+        conversations=SqlConversationRepository(factory),
+        audits=SqlAuditRepository(factory),
+    )
+
+
 def recover_interrupted_kb_documents() -> list[str]:
     """启动自愈：把上次重启打断的资料重新排队（失败只留痕，不挡服务启动）。
 
@@ -149,6 +161,16 @@ def get_auth_service() -> AdminAuthService:
         tokens=_token_store,
         hasher=_password_hasher,
         token_ttl_seconds=settings.admin_token_ttl_seconds,
+    )
+
+
+def get_user_service() -> AdminUserService:
+    """后台账号管理用例。"""
+    factory = get_session_factory()
+    return AdminUserService(
+        users=SqlAdminUserRepository(factory),
+        audits=SqlAuditRepository(factory),
+        hasher=_password_hasher,
     )
 
 

@@ -2625,7 +2625,12 @@
     {
       "name": "adminPermission",
       "values": "kb.sales / kb.teaching / kb.review / kb.chunks / kb.settings / kb.overview / audit / users / sales.conversations / sales.leads",
-      "note": "后台功能权限键"
+      "note": "后台功能权限键；会话管理登录后可用，不做功能权限校验"
+    },
+    {
+      "name": "assistantType",
+      "values": "sales / teaching",
+      "note": "会话助手类型（D-17 分表）"
     },
     {
       "name": "fileExt",
