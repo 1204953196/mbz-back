@@ -8,9 +8,10 @@ from structlog.testing import capture_logs
 
 from contexts.exam_paper_generation.domain.blueprint import ability_levels, coverage, question_key, stem_key
 from contexts.exam_paper_generation.infrastructure.adapter import QuestionGenerationAdapter, output_example
+from contexts.exam_paper_generation.infrastructure.workflows import _finish
 from contexts.exam_paper_generation.sample_model import SampleBatchModel
 from contexts.self_practice.domain.ports import QuestionPlan
-from shared.common.exception.base import LLMInvalidOutputException
+from shared.common.exception.base import LLMInvalidOutputException, LLMUnavailableException
 
 
 def item(index: int) -> dict:
@@ -188,3 +189,72 @@ def test_same_stem_scenario_with_different_background_is_not_duplicate():
     first = {"question_type": "scenario", "stem": "请给出选型建议。", "scenario": "团队 A 的约束"}
     second = {"question_type": "scenario", "stem": "请给出选型建议。", "scenario": "团队 B 的约束"}
     assert stem_key(first) != stem_key(second)
+
+
+def _accepted_question(stem: str, *, evidence: bool = True, semantic: bool = True) -> dict:
+    return {
+        "question_type": "multi_choice",
+        "video_id": "v1",
+        "stem": stem,
+        "options": [{"label": "A", "text": "甲"}, {"label": "B", "text": "乙"}],
+        "reference_answer": {"indexes": [0]},
+        "teaching": {
+            "evidence_verified": evidence,
+            "source_refs": [{"id": "S1", "video_id": "v1"}] if evidence else [],
+            "semantic_verified": semantic,
+            "observed": "基础",
+        },
+        "review_degraded": False,
+        "blanks": [],
+        "code": None,
+        "scenario": None,
+        "explanation": "解析",
+    }
+
+
+def _finish_state(accepted: list[dict], *, exam: bool, failures: dict | None = None) -> dict:
+    return {
+        "accepted": accepted,
+        "exam": exam,
+        "failures": failures or {},
+        "material": [("v1", "正文")],
+        "plan": QuestionPlan(multi_choice=len(accepted)).model_dump(),
+        "code_planned": False,
+    }
+
+
+def test_finish_issues_degraded_practice_instead_of_failing_whole_paper():
+    state = _finish_state(
+        [
+            _accepted_question("有效题"),
+            _accepted_question("缺证据题", evidence=False),
+        ],
+        exam=False,
+    )
+    result = _finish(state)
+    flags = {question["stem"]: question["review_degraded"] for question in result["final_questions"]}
+    assert flags == {"有效题": False, "缺证据题": True}
+
+
+def test_finish_exam_review_outage_without_verified_still_fails():
+    state = _finish_state(
+        [_accepted_question("未语义核题", semantic=False)],
+        exam=True,
+        failures={"review_unavailable": 1},
+    )
+    with pytest.raises(LLMUnavailableException):
+        _finish(state)
+
+
+def test_finish_exam_keeps_verified_and_degrades_incomplete_question():
+    state = _finish_state(
+        [
+            _accepted_question("有效题", semantic=True),
+            _accepted_question("未语义核题", semantic=False),
+        ],
+        exam=True,
+        failures={"review_unavailable": 1},
+    )
+    result = _finish(state)
+    flags = {question["stem"]: question["review_degraded"] for question in result["final_questions"]}
+    assert flags == {"有效题": False, "未语义核题": True}

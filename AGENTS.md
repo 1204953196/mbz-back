@@ -84,3 +84,11 @@ Start-Service MySQL80        # 未启动时执行
 - [ ] 没动别人的目录；改契约的已找组长并标注版本
 - [ ] `pytest` 全绿 + 覆盖率 ≥ 80% + `lint-imports` 通过 + `ruff check` 无错
 - [ ] 没提交 `.env` / 密钥；没引入 SQLite 替身；没新增本期范围外的功能
+
+## 生产部署（必须同时运行 API 和 Worker）
+
+- 本地开发：`APP_ENV=dev`，API 自动内联练习 Worker
+- 生产：`APP_ENV=prod`，内联 Worker 会被强制关闭
+- 生产必须由进程管理器同时启动 API 和至少一个 `python -m api.practice_worker`
+- systemd 模板：`deploy/systemd/`；步骤：`deploy/DEPLOY.md`
+- 只启动 API 会让练习任务一直 `queued`，禁止这样做
