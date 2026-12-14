@@ -89,6 +89,8 @@ class AnalyticsProjector:
             chapter_title=event.chapter_title,
             question_text=event.question_text,
             session_type=event.session_type,
+            course_id=event.course_id,
+            course_title=event.course_title,
         )
         self.state.answers[event.answer_id] = (event.event_id, fact)
 

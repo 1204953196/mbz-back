@@ -41,11 +41,5 @@ QUESTION_TYPE_LABELS = {
 #: 兜底文案判定“样本过少”的作答数下限。
 FALLBACK_MIN_SAMPLE = 3
 
-#: 兜底文案中单个错题主题的截断长度，避免一句话撑破前端卡片。
-FALLBACK_TOPIC_CHARS = 12
-
-#: 兜底文案最多引用的错题主题数。
-FALLBACK_TOPIC_LIMIT = 2
-
 #: 最近正确率比整体低该差值时，兜底文案提示近期下滑。
 FALLBACK_RECENT_DROP = 0.15

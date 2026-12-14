@@ -31,11 +31,13 @@ from shared.common.exception.base import InternalErrorException, UnauthorizedExc
 DEFAULT_BASE_URL = "https://www.mbz-edu.cn"
 
 #: 单次上游请求超时。学情是整页接口，宁可降级到本地缓存也不要拖住页面。
-REQUEST_TIMEOUT_SECONDS = 8.0
+REQUEST_TIMEOUT_SECONDS = 5.0
 
-#: 整份目录的总预算。课程多时逐门拉课件，超预算就返回已拿到的部分，
-#: 避免把一次学情请求拖到几十秒。
-CATALOG_BUDGET_SECONDS = 25.0
+#: 整份目录的总预算（课程列表翻页 + 每门课课件翻页共用）。超预算就返回
+#: 已拿到的部分，避免把一次学情请求拖到几十秒。
+#: 正常账号 1~2 秒即可完成，这里只是极端情况（课程极多或上游变慢）的兜底，
+#: 必须远小于看板请求本身的超时，才能保证降级发生在页面断开之前。
+CATALOG_BUDGET_SECONDS = 12.0
 
 #: 上游已购课程与课件列表接口，分页参数直接拼在路径里。
 COURSES_PATH = "/eduservice/coursefront/getUsersCourseList/{page}/{size}"
@@ -127,12 +129,18 @@ class CourseCatalogClient(CourseCatalogPort):
         self.identity_cache = identity_cache
 
     def load(self, student_id: str) -> CourseCatalog:
-        """读取已购课程与课件，并按首次出现顺序给章节编号。"""
+        """读取已购课程与课件，并按首次出现顺序给章节编号。
+
+        课程列表翻页与每门课的课件翻页共享同一个截止时间：上游变慢或课程
+        极多时，任何一步超出预算都立刻停止，返回已读到的部分。宁可少算几门
+        课的课件，也不能让看板请求落到前端超时之后（那样是整页报错，
+        比少算数据严重得多）。
+        """
         self._ensure_owner(student_id)
-        started = monotonic()
+        deadline = monotonic() + CATALOG_BUDGET_SECONDS
         courses: list[CatalogCourse] = []
         seen_courses: set[str] = set()
-        for row in self._pages(COURSES_PATH, 8, with_body=True):
+        for row in self._pages(COURSES_PATH, 8, with_body=True, deadline=deadline):
             course = self._course(row)
             if course is None or course.course_id in seen_courses:
                 continue
@@ -141,10 +149,10 @@ class CourseCatalogClient(CourseCatalogPort):
 
         videos: list[CatalogVideo] = []
         for course in courses:
-            if monotonic() - started > CATALOG_BUDGET_SECONDS:
+            if monotonic() > deadline:
                 # 课程过多时保留已读到的部分，宁可少算课件也不让页面超时。
                 break
-            videos.extend(self._videos(course.course_id))
+            videos.extend(self._videos(course.course_id, deadline))
         return CourseCatalog(courses=tuple(courses), videos=tuple(videos))
 
     def member_id(self) -> str:
@@ -221,7 +229,7 @@ class CourseCatalogClient(CourseCatalogPort):
             title = ""
         return CatalogCourse(course_id=course_id, title=title or course_id)
 
-    def _videos(self, course_id: str) -> list[CatalogVideo]:
+    def _videos(self, course_id: str, deadline: float | None = None) -> list[CatalogVideo]:
         """读取一门课的课件，并按章节首次出现顺序编号。
 
         上游只返回 `chapterId`，没有章节名。用「第 N 章」作为展示名，与练习页
@@ -234,7 +242,7 @@ class CourseCatalogClient(CourseCatalogPort):
         order: list[str] = []
         explicit: dict[str, str] = {}
         rows: list[dict] = []
-        for record in self._pages(path, 15):
+        for record in self._pages(path, 15, deadline=deadline):
             try:
                 if _external_id(record.get("courseId")) != course_id:
                     raise ValueError("mismatched source course")
@@ -248,7 +256,13 @@ class CourseCatalogClient(CourseCatalogPort):
                 title = self._chapter_title(record)
                 if title:
                     explicit[chapter_id] = title
-            rows.append({"video_id": video_id, "chapter_id": chapter_id})
+            rows.append(
+                {
+                    "video_id": video_id,
+                    "chapter_id": chapter_id,
+                    "title": self._video_title(record),
+                }
+            )
 
         index = {chapter_id: position for position, chapter_id in enumerate(order, start=1)}
         result: list[CatalogVideo] = []
@@ -263,9 +277,19 @@ class CourseCatalogClient(CourseCatalogPort):
                     course_id=course_id,
                     chapter_id=chapter_id,
                     chapter_title=title,
+                    title=row["title"],
                 )
             )
         return result
+
+    @staticmethod
+    def _video_title(record: dict) -> str | None:
+        """取课件标题作为知识点展示名；缺失或非法时返回 None。"""
+        try:
+            text = _text(record.get("title") or "").strip()
+        except ValueError:
+            return None
+        return text or None
 
     @staticmethod
     def _chapter_id(record: dict) -> str | None:
@@ -284,17 +308,29 @@ class CourseCatalogClient(CourseCatalogPort):
                 return " ".join(value.split())[:40]
         return ""
 
-    def _pages(self, template: str, page_size: int, with_body: bool = False) -> Iterator[dict]:
+    def _pages(
+        self,
+        template: str,
+        page_size: int,
+        with_body: bool = False,
+        deadline: float | None = None,
+    ) -> Iterator[dict]:
         """按上游分页协议读取记录，遇到异常形状立即失败。
 
         已购课程接口要求 `Content-Type: application/json` 加空对象 body，
         缺任意一项上游都会直接 500（实测），所以 `with_body` 必须显式传入；
         课件列表接口反过来不接受 body。
 
-        只做边界校验，不重试、不重新登录：重试会把 8 秒超时叠加成页面卡顿。
+        `deadline` 是整份目录的截止时间：每翻一页前检查一次，超时就直接
+        结束迭代并保留已读到的记录。没有这个检查时，课程列表最多能翻 50 页，
+        上游一慢就会把请求拖到前端超时之后。
+
+        只做边界校验，不重试、不重新登录：重试会把单次超时叠加成页面卡顿。
         """
         page = 1
         while page <= 50:
+            if deadline is not None and monotonic() > deadline:
+                return
             url = template.format(page=page, size=page_size)
             try:
                 response = self.client.post(

@@ -44,6 +44,8 @@ def answer(
     chapter_id: str | None = "cha-1",
     chapter_title: str | None = "Go 基础",
     question_text: str | None = None,
+    course_id: str | None = "course-1",
+    course_title: str | None = "Go 实战",
 ) -> AnswerFact:
     """构造一条作答事实，减少每个测试重复写完整字段。
 
@@ -63,6 +65,8 @@ def answer(
         chapter_id=chapter_id,
         chapter_title=chapter_title,
         question_text=question_text,
+        course_id=course_id,
+        course_title=course_title,
     )
 
 
@@ -190,6 +194,82 @@ def test_trend_groups_and_sorts() -> None:
     ]
 
 
+def test_trend_carries_module_for_grouping() -> None:
+    """趋势点必须自带模块归属，前端才能按「模块切换按钮」分组。
+
+    三门课各有两个知识点，同一天作答：分组按课程走，同一课程内再按知识点
+    区分。模块名缺失时退化为空串，前端归入「未归属」，不能因为取不到课程名
+    就把趋势点丢掉。
+    """
+    facts = [
+        answer(
+            when=datetime(2026, 12, 9, 10, 0),
+            chapter_id="v-a1",
+            chapter_title="课程A · 知识点1",
+            course_id="course-a",
+            course_title="课程A",
+        ),
+        answer(
+            correct=False,
+            when=datetime(2026, 12, 9, 10, 5),
+            chapter_id="v-a2",
+            chapter_title="课程A · 知识点2",
+            course_id="course-a",
+            course_title="课程A",
+        ),
+        answer(
+            when=datetime(2026, 12, 9, 11, 0),
+            chapter_id="v-b1",
+            chapter_title="课程B · 知识点1",
+            course_id="course-b",
+            course_title="课程B",
+        ),
+        answer(
+            when=datetime(2026, 12, 9, 12, 0),
+            chapter_id="v-x",
+            chapter_title="孤儿知识点",
+            course_id=None,
+            course_title=None,
+        ),
+    ]
+
+    points = trend(facts)
+
+    assert [(point.course_id, point.course_title, point.chapter_id) for point in points] == [
+        ("", "", "v-x"),
+        ("course-a", "课程A", "v-a1"),
+        ("course-a", "课程A", "v-a2"),
+        ("course-b", "课程B", "v-b1"),
+    ]
+
+
+def test_weak_points_carry_module() -> None:
+    """薄弱点同样带模块归属，卡片才能跟随切换过滤。"""
+    facts = [
+        answer(
+            correct=False,
+            chapter_id="v-a1",
+            chapter_title="课程A · 知识点1",
+            course_id="course-a",
+            course_title="课程A",
+        ),
+        answer(
+            correct=False,
+            chapter_id="v-b1",
+            chapter_title="课程B · 知识点1",
+            course_id="course-b",
+            course_title="课程B",
+        ),
+    ]
+
+    points = weak(facts)
+
+    assert {(point.course_id, point.course_title) for point in points} == {
+        ("course-a", "课程A"),
+        ("course-b", "课程B"),
+    }
+
+
 def test_trend_keeps_latest_days_per_chapter() -> None:
     """每章节只保留最近 30 个自然日，截断必须发生在排序之后。"""
     facts = [
@@ -241,9 +321,9 @@ def test_weak_order_and_limit() -> None:
     assert [point.answer_count for point in weak_points] == [4, 4, 2]
     assert all(point.accuracy < 0.6 for point in weak_points)
     assert weak_points[0].reason == (
-        "章节「A」正确率 25%（4 题答对 1 题），"
+        "知识点「A」正确率 25%（4 题答对 1 题），"
         "其中多选题最弱（25%，4 题对 1 题）。"
-        "建议重看整章内容，再从基础题开始练起。"
+        "建议重看这个知识点的课件，再从基础题开始练起。"
     )
     assert weak_points[0].type_stats[0].accuracy == 0.25
 
@@ -286,7 +366,7 @@ def test_fallback_uses_percentage() -> None:
     assert pct(0.45) == "45%"
     assert pct(0.6667) == "66.7%"
     assert fallback("并发编程", 0.45) == (
-        "章节「并发编程」正确率 45%。建议先回看本章对应课件，再完成 2 道同类题复盘。"
+        "知识点「并发编程」正确率 45%。建议先回看该知识点的课件，再完成 2 道同类题复盘。"
     )
 
 
@@ -301,9 +381,9 @@ def test_weak_reason_uses_required_fallback_template() -> None:
     point = weak(facts)[0]
 
     assert point.reason == (
-        "章节「Go 基础」正确率 0%（3 题答对 0 题），"
+        "知识点「Go 基础」正确率 0%（3 题答对 0 题），"
         "其中多选题最弱（0%，2 题对 0 题）。"
-        "建议重看整章内容，再从基础题开始练起。"
+        "建议重看这个知识点的课件，再从基础题开始练起。"
     )
     assert [item.question_type for item in point.type_stats] == ["multi_choice", "short_answer"]
     objective, subjective = point.type_stats
@@ -351,9 +431,9 @@ def test_fallback_degrades_by_available_detail() -> None:
         recent_count=5,
     )
     assert full == (
-        "章节「并发编程」正确率 45%（18 题答对 8 题，最近 5 题仅 20%）。"
-        "失分集中在多选题（25%，8 题对 2 题），错题涉及 并发调度、通道缓冲。"
-        "建议先回看本章对应课件，再完成 2 道多选题复盘。"
+        "知识点「并发编程」正确率 45%（18 题答对 8 题，最近 5 题仅 20%），"
+        "其中多选题最弱（25%，8 题对 2 题）。"
+        "建议先回看该知识点的课件，再完成 2 道多选题复盘。"
     )
 
     without_topics = fallback(
@@ -364,33 +444,33 @@ def test_fallback_degrades_by_available_detail() -> None:
         type_stats=stats,
     )
     assert without_topics == (
-        "章节「并发编程」正确率 45%（18 题答对 8 题），"
+        "知识点「并发编程」正确率 45%（18 题答对 8 题），"
         "其中多选题最弱（25%，8 题对 2 题）。"
-        "建议先回看本章对应课件，再完成 2 道多选题复盘。"
+        "建议先回看该知识点的课件，再完成 2 道多选题复盘。"
     )
 
     only_total = fallback("并发编程", 0.45, answer_count=18, correct_count=8)
     assert only_total == (
-        "章节「并发编程」正确率 45%（18 题答对 8 题）。"
-        "建议先回看本章对应课件，再完成 2 道同类题复盘。"
+        "知识点「并发编程」正确率 45%（18 题答对 8 题）。"
+        "建议先回看该知识点的课件，再完成 2 道同类题复盘。"
     )
 
     too_few = fallback("并发编程", 0.0, answer_count=2, correct_count=0)
     assert too_few == (
-        "章节「并发编程」正确率 0%（仅 2 题）。样本太少，暂不能判断真实掌握度，"
+        "知识点「并发编程」正确率 0%（仅 2 题）。样本太少，暂不能判断真实掌握度，"
         "建议先认真、完整地观看本章内容，再做一组练习积累数据。"
     )
 
 
 def test_fallback_advice_follows_accuracy_band() -> None:
     """动作强度随正确率分档：越薄弱越靠前，临界区才做错题复盘。"""
-    assert fallback("章节", 0.2).endswith("建议重看整章内容，再从基础题开始练起。")
-    assert fallback("章节", 0.45).endswith("建议先回看本章对应课件，再完成 2 道同类题复盘。")
-    assert fallback("章节", 0.55).endswith("建议先做错题复盘，再完成 1 组本章练习。")
+    assert fallback("章节", 0.2).endswith("建议重看这个知识点的课件，再从基础题开始练起。")
+    assert fallback("章节", 0.45).endswith("建议先回看该知识点的课件，再完成 2 道同类题复盘。")
+    assert fallback("章节", 0.55).endswith("建议先做错题复盘，再完成 1 组同知识点练习。")
 
 
 def test_weak_points_keep_truncated_topics_for_attribution() -> None:
-    """错题主题既留给 LLM 归因，也进入兜底文案；过长主题必须截断。"""
+    """错题主题仍保留在接口字段里供 LLM 归因，但不再拼进兜底文案。"""
     transformer = weak(
         [
             answer(
@@ -412,10 +492,10 @@ def test_weak_points_keep_truncated_topics_for_attribution() -> None:
 
     assert "自注意力" in " ".join(transformer.topics)
     assert "goroutine" in " ".join(go.topics)
-    # 主题不同，兜底文案随之不同，但都必须在引用处截断。
-    assert transformer.reason != go.reason
-    assert "错题涉及" in transformer.reason and "…" in transformer.reason
-    assert "错题涉及" in go.reason and "…" in go.reason
+    # 题干不是主题词，写进文案会出现半句话，因此 reason 只由确定性统计拼装。
+    assert "错题涉及" not in transformer.reason
+    assert "错题涉及" not in go.reason
+    assert "…" not in transformer.reason
     assert len(transformer.reason) < 120
 
 

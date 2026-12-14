@@ -24,7 +24,7 @@ def point(
         reason=(
             "章节「Go 基础」正确率 40%（5 题答对 2 题），"
             "其中多选题最弱（40%，5 题对 2 题）。"
-            "建议先回看本章对应课件，再完成 2 道多选题复盘。"
+            "建议先回看该知识点的课件，再完成 2 道多选题复盘。"
         ),
         answer_count=5,
         recent_accuracy=recent_accuracy,

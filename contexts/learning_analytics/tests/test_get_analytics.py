@@ -128,7 +128,7 @@ def test_blank_reason_keeps_fallback() -> None:
 
     reason = result.weak_points[0].reason
     assert reason == (
-        "章节「基础」正确率 0%（仅 1 题）。样本太少，暂不能判断真实掌握度，"
+        "知识点「基础」正确率 0%（仅 1 题）。样本太少，暂不能判断真实掌握度，"
         "建议先认真、完整地观看本章内容，再做一组练习积累数据。"
     )
 
@@ -155,7 +155,7 @@ def test_llm_failure_keeps_profile_and_trend() -> None:
     assert len(result.weak_points) == 1
     reason = result.weak_points[0].reason
     assert reason == (
-        "章节「并发」正确率 0%（仅 1 题）。样本太少，暂不能判断真实掌握度，"
+        "知识点「并发」正确率 0%（仅 1 题）。样本太少，暂不能判断真实掌握度，"
         "建议先认真、完整地观看本章内容，再做一组练习积累数据。"
     )
 

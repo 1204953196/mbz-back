@@ -239,7 +239,7 @@ class EventSource:
     def _answers(
         self,
         student_id: str,
-        videos: Mapping[str, CatalogVideo],
+        videos: Mapping[str, tuple[CatalogVideo, str]],
     ) -> list[AnalyticsEvent]:
         """只把已提交练习中的已判分结果转换为 AnswerGraded 事件。
 
@@ -256,10 +256,13 @@ class EventSource:
                 PracticeAnswer.score,
                 PracticeAnswer.answered_at,
                 Video.chapter_id,
+                Video.title,
                 Chapter.title,
                 PracticeQuestion.content,
                 PracticeQuestion.video_id,
                 PracticeSession.chapter_id,
+                PracticeSession.course_id,
+                PracticeSession.course_title,
             )
             .join(
                 PracticeSession,
@@ -290,18 +293,41 @@ class EventSource:
             score,
             answered_at,
             cached_chapter_id,
+            cached_video_title,
             cached_chapter_title,
             content,
             video_id,
             session_chapter_id,
+            session_course_id,
+            session_course_title,
         ) in rows:
-            video = videos.get(video_id) if video_id else None
+            entry = videos.get(video_id) if video_id else None
+            video, course_title = entry if entry else (None, "")
+            # 模块归属：看板按模块（课程）切换展示，所以每条作答都要能回答
+            # 「属于哪门已购课程」。真实课件目录最权威，练习会话记录的课程
+            # 作为兜底，两者都缺时置空并在前端归入未归属分组。
+            course_id = (video.course_id if video else None) or session_course_id or ""
+            course_title = course_title or session_course_title or ""
+            # 按课件（知识点）聚合：上游整门课往往只有一个 chapterId，按章节聚合
+            # 会把所有课件并成一块，趋势与薄弱点无法对应到具体内容。
             chapter_id = (
-                (video.chapter_id if video else None)
+                (video.video_id if video else None)
+                or video_id
                 or cached_chapter_id
                 or session_chapter_id
             )
-            chapter_title = (video.chapter_title if video else None) or cached_chapter_title
+            title = (
+                (video.title if video else None)
+                or (video.chapter_title if video else None)
+                or cached_video_title
+                or cached_chapter_title
+            )
+            # 多门课程经常出现同名课件（例如两门课都有「变量与数据类型」），
+            # 只显示课件名会让趋势图例和薄弱点卡片出现两条一样的标签。
+            # 有课程名时统一拼成「课程 · 课件」，缺失时退回原标题。
+            chapter_title = (
+                f"{course_title} · {title}" if course_title and title else title
+            )
             events.append(
                 AnswerGraded(
                     event_id=f"answer:{answer_id}",
@@ -316,12 +342,18 @@ class EventSource:
                     chapter_id=chapter_id,
                     chapter_title=chapter_title,
                     question_text=_stem(content),
+                    course_id=course_id,
+                    course_title=course_title,
                 )
             )
         return events
 
 
-def _video_index(catalog: CourseCatalog) -> dict[str, CatalogVideo]:
-    """按 videoId 索引真实课件，供作答事件补齐章节归属。"""
-    return {video.video_id: video for video in catalog.videos}
+def _video_index(catalog: CourseCatalog) -> dict[str, tuple[CatalogVideo, str]]:
+    """按 videoId 索引真实课件，并带上课程名用于区分同名课件。"""
+    titles = {course.course_id: course.title for course in catalog.courses}
+    return {
+        video.video_id: (video, titles.get(video.course_id, ""))
+        for video in catalog.videos
+    }
 

@@ -54,6 +54,8 @@ def to_dto(result: StudentAnalyticsReport) -> AnalyticsBoardResponse:
                 chapter_title=point.chapter_title,
                 date=point.date,
                 accuracy=point.accuracy,
+                course_id=point.course_id,
+                course_title=point.course_title,
             )
             for point in result.trend
         ],
@@ -63,6 +65,8 @@ def to_dto(result: StudentAnalyticsReport) -> AnalyticsBoardResponse:
                 chapter_title=point.chapter_title,
                 accuracy=point.accuracy,
                 reason=point.reason,
+                course_id=point.course_id,
+                course_title=point.course_title,
                 answer_count=point.answer_count,
                 correct_count=point.correct_count,
                 recent_accuracy=point.recent_accuracy,
