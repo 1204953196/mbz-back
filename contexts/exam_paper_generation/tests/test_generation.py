@@ -6,7 +6,7 @@ from collections import Counter
 import pytest
 from structlog.testing import capture_logs
 
-from contexts.exam_paper_generation.domain.blueprint import ability_levels, coverage
+from contexts.exam_paper_generation.domain.blueprint import ability_levels, coverage, question_key, stem_key
 from contexts.exam_paper_generation.infrastructure.adapter import QuestionGenerationAdapter, output_example
 from contexts.exam_paper_generation.sample_model import SampleBatchModel
 from contexts.self_practice.domain.ports import QuestionPlan
@@ -159,3 +159,32 @@ def test_coverage_counts_sources_and_observed_levels():
     )
     assert stats["sources"] == 2 and stats["covered_sources"] == 1
     assert stats["observed_levels"] == {"基础": 1}
+
+
+def test_same_stem_with_different_options_is_duplicate():
+    first = {
+        "question_type": "multi_choice",
+        "stem": "在 seq2seq 模型中，编码器的主要作用是什么？",
+        "options": [
+            {"label": "A", "text": "编码为固定长度上下文向量"},
+            {"label": "B", "text": "生成输出序列"},
+        ],
+        "reference_answer": {"indexes": [0]},
+    }
+    second = {
+        "question_type": "multi_choice",
+        "stem": "在 seq2seq 模型中，编码器的主要作用是什么？",
+        "options": [
+            {"label": "A", "text": "直接生成目标文本"},
+            {"label": "B", "text": "编码为固定长度上下文向量"},
+        ],
+        "reference_answer": {"indexes": [1]},
+    }
+    assert stem_key(first) == stem_key(second)
+    assert question_key(first) != question_key(second)
+
+
+def test_same_stem_scenario_with_different_background_is_not_duplicate():
+    first = {"question_type": "scenario", "stem": "请给出选型建议。", "scenario": "团队 A 的约束"}
+    second = {"question_type": "scenario", "stem": "请给出选型建议。", "scenario": "团队 B 的约束"}
+    assert stem_key(first) != stem_key(second)
