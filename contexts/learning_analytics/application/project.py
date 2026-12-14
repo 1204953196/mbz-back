@@ -14,8 +14,6 @@ from contexts.learning_analytics.domain.events import (
     AnswerGraded,
     CourseEnrolled,
     StudentSeen,
-    TutoringAnswered,
-    TutoringAsked,
     VideoAvailable,
     VideoCompleted,
 )
@@ -40,9 +38,6 @@ class ProjectionState:
     videos: dict[str, str] = field(default_factory=dict)
     done: dict[str, datetime] = field(default_factory=dict)
     answers: dict[str, tuple[str, AnswerFact]] = field(default_factory=dict)
-    asked: set[str] = field(default_factory=set)
-    answered: set[str] = field(default_factory=set)
-    last_tutoring_at: datetime | None = None
 
 
 class AnalyticsProjector:
@@ -80,18 +75,8 @@ class AnalyticsProjector:
             )
         elif isinstance(event, AnswerGraded):
             self._answer(event)
-        elif isinstance(event, TutoringAsked):
-            self.state.asked.add(event.message_id)
-            self.state.last_tutoring_at = self._later(
-                self.state.last_tutoring_at,
-                event.asked_at,
-            )
-        elif isinstance(event, TutoringAnswered):
-            self.state.answered.add(event.message_id)
-            self.state.last_tutoring_at = self._later(
-                self.state.last_tutoring_at,
-                event.answered_at,
-            )
+        # 答疑事件（TutoringAsked / TutoringAnswered）属于预留契约：
+        # FR-022～FR-024 不使用答疑数据，这里显式忽略，不维护任何状态。
 
     def _answer(self, event: AnswerGraded) -> None:
         """保存一条已判分事实，并保留事件 ID 作为稳定排序的第二关键字。"""
@@ -106,11 +91,6 @@ class AnalyticsProjector:
             session_type=event.session_type,
         )
         self.state.answers[event.answer_id] = (event.event_id, fact)
-
-    @staticmethod
-    def _later(current: datetime | None, candidate: datetime) -> datetime:
-        """返回较晚时间，供答疑活跃时间等后续扩展使用。"""
-        return candidate if current is None else max(current, candidate)
 
     def snapshot(self) -> AnalyticsSnapshot | None:
         """把事件投影转换为领域统计快照。

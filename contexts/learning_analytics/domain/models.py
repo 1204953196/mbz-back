@@ -73,12 +73,17 @@ class MasteryTrendPoint:
 
 @dataclass(frozen=True, slots=True)
 class TypeStat:
-    """一个章节中某题型的确定性统计，只供内部诊断和 LLM 提示使用。"""
+    """一个章节中某题型的确定性统计。
+
+    正确率与平均分在这里一次算好，接口层只做字段转名，不再重复实现统计口径。
+    """
 
     question_type: str
     right: int
     total: int
     score_sum: float
+    accuracy: float
+    average_score: float
 
 
 @dataclass(frozen=True, slots=True)

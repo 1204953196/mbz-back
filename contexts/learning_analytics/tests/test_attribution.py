@@ -2,20 +2,33 @@
 
 from __future__ import annotations
 
+import time
+from time import monotonic
+
 from contexts.learning_analytics.domain.models import WeakPoint
 from contexts.learning_analytics.infrastructure.attribution import LLMAttribution
 from shared.common.exception.base import LLMUnavailableException
 from shared.infrastructure.llm.fake import FakeLLMAdapter
 
 
-def point(chapter_id: str = "cha-a") -> WeakPoint:
+def point(
+    chapter_id: str = "cha-a",
+    *,
+    recent_accuracy: float | None = None,
+) -> WeakPoint:
     """构造一个带兜底文案的薄弱点。"""
     return WeakPoint(
         chapter_id=chapter_id,
         chapter_title="Go 基础",
         accuracy=0.4,
-        reason="章节「Go 基础」正确率 40%，建议回看对应视频并加强练习",
+        reason=(
+            "章节「Go 基础」正确率 40%（5 题答对 2 题），"
+            "其中多选题最弱（40%，5 题对 2 题）。"
+            "建议先回看本章对应课件，再完成 2 道多选题复盘。"
+        ),
         answer_count=5,
+        recent_accuracy=recent_accuracy,
+        recent_count=4 if recent_accuracy is not None else 0,
         topics=("变量作用域", "函数返回值"),
     )
 
@@ -48,14 +61,29 @@ def test_cached_reason_skips_second_llm_call() -> None:
     assert llm.call_count == 1
 
 
-def test_invalid_json_does_not_retry() -> None:
-    """输出不是 JSON 时只调用一次，并返回空映射交给应用层兜底。"""
-    llm = FakeLLMAdapter(["这不是 JSON"])
+def test_invalid_json_retries_once_before_giving_up() -> None:
+    """解析失败必须按 01 文档 §6.2 重试一次，第二次成功则正常返回。"""
+    llm = FakeLLMAdapter(
+        [
+            "这不是 JSON",
+            '{"items":[{"chapterId":"cha-a","reason":"多选题先复习变量作用域。"}]}',
+        ]
+    )
+
+    result = LLMAttribution(llm).attribute([point()])
+
+    assert result == {"cha-a": "多选题先复习变量作用域。"}
+    assert llm.call_count == 2
+
+
+def test_invalid_json_twice_returns_empty_mapping() -> None:
+    """两次都解析失败就丢弃该条建议，返回空映射交给应用层兜底。"""
+    llm = FakeLLMAdapter(["这不是 JSON", "还是不是 JSON"])
 
     result = LLMAttribution(llm).attribute([point()])
 
     assert result == {}
-    assert llm.call_count == 1
+    assert llm.call_count == 2
 
 
 def test_llm_failure_returns_empty_mapping() -> None:
@@ -68,6 +96,30 @@ def test_llm_failure_returns_empty_mapping() -> None:
     result = LLMAttribution(FailingLLM()).attribute([point()])
 
     assert result == {}
+
+
+def test_items_must_be_a_list() -> None:
+    """模型把 items 写成字符串时按无效输出处理，不影响看板。"""
+    llm = FakeLLMAdapter(['{"items":"不是数组"}'])
+
+    assert LLMAttribution(llm).attribute([point()]) == {}
+
+
+def test_malformed_items_are_skipped() -> None:
+    """非对象条目和非字符串建议被跳过，合法条目仍然生效。"""
+    llm = FakeLLMAdapter(
+        [
+            '{"items":['
+            '"bad",'
+            '{"chapterId":"cha-a","reason":42},'
+            '{"chapterId":"cha-a","reason":"多选题先复习变量作用域。"}'
+            "]}"
+        ]
+    )
+
+    assert LLMAttribution(llm).attribute([point()]) == {
+        "cha-a": "多选题先复习变量作用域。"
+    }
 
 
 def test_unknown_chapter_and_blank_reason_are_ignored() -> None:
@@ -93,6 +145,15 @@ def test_conflicting_percentage_is_rejected() -> None:
     assert LLMAttribution(llm).attribute([point()]) == {}
 
 
+def test_conflicting_percentage_with_type_fact_is_rejected() -> None:
+    """引用了题型事实但百分比与统计不符时同样拒绝。"""
+    llm = FakeLLMAdapter(
+        ['{"items":[{"chapterId":"cha-a","reason":"多选题正确率 80%，先复习变量作用域。"}]}']
+    )
+
+    assert LLMAttribution(llm).attribute([point()]) == {}
+
+
 def test_matching_percentage_is_allowed() -> None:
     """建议中引用与统计一致的正确率时允许正常返回。"""
     llm = FakeLLMAdapter(
@@ -102,6 +163,34 @@ def test_matching_percentage_is_allowed() -> None:
     result = LLMAttribution(llm).attribute([point()])
 
     assert result == {"cha-a": "当前正确率 40%，多选题建议复习变量作用域。"}
+
+
+def test_recent_accuracy_percentage_is_allowed() -> None:
+    """提示词给出的最近正确率也是事实，模型可以引用。"""
+    llm = FakeLLMAdapter(
+        ['{"items":[{"chapterId":"cha-a","reason":"最近 4 题正确率 25%，多选题先复习变量作用域。"}]}']
+    )
+
+    result = LLMAttribution(llm).attribute([point(recent_accuracy=0.25)])
+
+    assert result == {"cha-a": "最近 4 题正确率 25%，多选题先复习变量作用域。"}
+
+
+def test_slow_model_falls_back_within_budget() -> None:
+    """模型超过等待预算时立即回落兜底，不拖住整页看板。"""
+
+    class SlowLLM(FakeLLMAdapter):
+        def chat(self, messages, **kwargs):
+            time.sleep(0.4)
+            return super().chat(messages, **kwargs)
+
+    adapter = LLMAttribution(SlowLLM(), timeout=0.05)
+    started = monotonic()
+
+    result = adapter.attribute([point()])
+
+    assert result == {}
+    assert monotonic() - started < 0.3
 
 
 def test_prompt_contains_course_specific_topics() -> None:

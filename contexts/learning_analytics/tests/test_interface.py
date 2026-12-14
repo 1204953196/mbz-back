@@ -16,25 +16,22 @@ from contexts.learning_analytics.domain.models import (
     LearningProfile,
     MasteryTrendPoint,
     StudentAnalyticsReport,
+    TypeStat,
     WeakPoint,
 )
 from contexts.learning_analytics.interface.dependencies import get_service
-from shared.common.exception.base import NotFoundException
 from shared.infrastructure.llm.fake import FakeLLMAdapter
 
 
 class Service:
     """模拟应用用例，接口测试只关心 HTTP 转换。"""
 
-    def __init__(self, result: StudentAnalyticsReport | None, *, missing: bool = False) -> None:
+    def __init__(self, result: StudentAnalyticsReport) -> None:
         self.result = result
-        self.missing = missing
+        self.ids: list[str] = []
 
     def run(self, student_id: str) -> StudentAnalyticsReport:
-        if self.missing:
-            raise NotFoundException("学生不存在")
-        assert student_id == "stu_lgs"
-        assert self.result is not None
+        self.ids.append(student_id)
         return self.result
 
 
@@ -81,6 +78,16 @@ def report() -> StudentAnalyticsReport:
                 accuracy=0.5,
                 reason="先复习基础概念。",
                 answer_count=2,
+                type_stats=(
+                    TypeStat(
+                        question_type="multi_choice",
+                        right=1,
+                        total=2,
+                        score_sum=1.0,
+                        accuracy=0.5,
+                        average_score=0.5,
+                    ),
+                ),
             ),
         ),
     )
@@ -100,11 +107,14 @@ def test_dependency_reuses_reason_cache() -> None:
 def test_board_returns_camel_case_contract(api: tuple[TestClient, FastAPI]) -> None:
     """验证统一外层响应、camelCase 字段和带时区的最近活跃时间。"""
     client, test_app = api
-    test_app.dependency_overrides[get_service] = lambda: Service(report())
+    service = Service(report())
+    test_app.dependency_overrides[get_service] = lambda: service
 
     response = client.get("/api/v1/analytics/student/stu_lgs")
 
     assert response.status_code == 200
+    # 路径占位符必须用 studentId 绑定到 student_id
+    assert service.ids == ["stu_lgs"]
     payload: dict[str, Any] = response.json()
     assert payload["code"] == 0
     data = payload["data"]
@@ -113,17 +123,41 @@ def test_board_returns_camel_case_contract(api: tuple[TestClient, FastAPI]) -> N
     assert data["profile"]["lastActiveAt"] == "2026-12-10T19:30:00+08:00"
     assert data["trend"][0]["chapterId"] == "cha-a"
     assert data["weakPoints"][0]["chapterId"] == "cha-a"
+    assert data["weakPoints"][0]["typeStats"] == [
+        {"questionType": "multi_choice", "right": 1, "total": 2, "accuracy": 0.5, "averageScore": 0.5}
+    ]
 
 
-def test_board_returns_404_for_missing_student(api: tuple[TestClient, FastAPI]) -> None:
-    """学生不存在时使用全局异常处理，返回真实 404 和 40400。"""
+def test_board_returns_empty_profile_for_unsynchronized_student(
+    api: tuple[TestClient, FastAPI],
+) -> None:
+    """本地未同步的学生返回 200 + 空画像，由前端显示 empty 态而不是报错。"""
     client, test_app = api
-    test_app.dependency_overrides[get_service] = lambda: Service(None, missing=True)
+    empty = StudentAnalyticsReport(
+        profile=LearningProfile(
+            student_id="stu_new",
+            course_count=0,
+            completed_video_count=0,
+            total_video_count=0,
+            overall_accuracy=None,
+            subjective_avg_score=None,
+            last_active_at=None,
+        )
+    )
+    test_app.dependency_overrides[get_service] = lambda: Service(empty)
 
-    response = client.get("/api/v1/analytics/student/stu_lgs")
+    response = client.get("/api/v1/analytics/student/stu_new")
 
-    assert response.status_code == 404
-    payload = response.json()
-    assert payload["code"] == 40400
-    assert payload["message"] == "学生不存在"
-    assert payload["data"] is None
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["profile"] == {
+        "studentId": "stu_new",
+        "courseCount": 0,
+        "completedVideoCount": 0,
+        "totalVideoCount": 0,
+        "overallAccuracy": None,
+        "subjectiveAvgScore": None,
+        "lastActiveAt": None,
+    }
+    assert data["trend"] == []
+    assert data["weakPoints"] == []

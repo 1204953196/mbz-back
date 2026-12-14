@@ -147,9 +147,15 @@ def seed(db: Session) -> None:
     db.flush()
 
 
-def test_missing_student_returns_none(db_session: Session) -> None:
-    """学生不存在时不伪造空快照，由应用层转换成 404。"""
-    assert AnalyticsRepo(db_session).load("stu_missing") is None
+def test_unsynchronized_student_returns_empty_snapshot(db_session: Session) -> None:
+    """课程平台已登录但本地未同步时，返回空画像而不是 404。"""
+    data = AnalyticsRepo(db_session).load("stu_missing")
+
+    assert data is not None
+    assert data.course_count == 0
+    assert data.completed_video_count == 0
+    assert data.total_video_count == 0
+    assert data.answers == ()
 
 
 def test_load_uses_purchase_scope_and_submitted_answers(db_session: Session) -> None:
