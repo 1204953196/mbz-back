@@ -112,7 +112,14 @@ python -m scripts.build_chunks `
 
 ## 调试台（浏览器，推荐手工验收）
 
-启动服务后直接打开：
+在仓库根目录启动后端（端口按 `8001`，与前端 Vite 代理一致；依赖没装齐会先报 `No module named uvicorn` / `python-multipart`）：
+
+```powershell
+python -m pip install -r requirements-dev.txt
+python -m uvicorn api.main:app --reload --port 8001
+```
+
+启动后直接打开：
 
 ```text
 http://127.0.0.1:8001/api/v1/teaching/console
