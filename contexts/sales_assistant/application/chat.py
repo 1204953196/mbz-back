@@ -16,6 +16,7 @@ from contexts.sales_assistant.domain.catalog_questions import (
 from contexts.sales_assistant.domain.contacts import redact_contacts
 from contexts.sales_assistant.domain.course_details import (
     bare_course_name,
+    course_consultation,
     course_detail_question,
     course_goal,
     course_name_key,
@@ -268,6 +269,15 @@ class SalesChat:
     def _course_inquiry(
         self, turn: ChatTurn, previous: DirectionState, last_course: str | None,
     ) -> ChatReply | None:
+        consultation = course_consultation(turn.message, last_course)
+        if consultation:
+            name, audience, enrollment = consultation
+            detail = self._course_detail(turn, previous, (name, "audience" if audience else "overview", True))
+            if not enrollment or not detail or not detail.courses:
+                return detail
+            # 仅在唯一命中在售课程后追加已审核的报名答复，同一轮保留课程卡和 FAQ 出处。
+            faq = self._answer_faq(turn, detail.state, self._language.classify("报名流程", {}))
+            return replace(faq, courses=detail.courses, reply=f"{detail.reply}\n\n{faq.reply}")
         if not (turn.subject_id or turn.sub_subject_id) and unnamed_course_intro(turn.message):
             if last_course:
                 return self._course_detail(turn, previous, (last_course, "intro", True))
@@ -352,7 +362,7 @@ class SalesChat:
         _, parent, child, card = matches[0]
         duration = card.get("durationMinutes")
         intro = card.get("intro")
-        if field != "duration" and self._course_intro:
+        if field != "duration" and self._course_intro and (field != "overview" or not intro):
             try:
                 original = self._course_intro(card["courseId"], card["courseName"])
             except InternalErrorException:
@@ -363,7 +373,13 @@ class SalesChat:
         elif field == "requirements":
             fact = prerequisite_answer(intro or "")
         else:
-            fact = intro or "的课程简介暂未公布，请联系工作人员了解具体内容。"
+            # 组合咨询优先展示目录中的短简介，先修条件仍查完整原文。
+            summary = card.get("intro") if field in {"overview", "audience"} else None
+            fact = summary or intro or "的课程简介暂未公布，请联系工作人员了解具体内容。"
+            if field == "audience" and intro:
+                requirement = prerequisite_answer(intro).removeprefix("的")
+                if requirement not in fact:
+                    fact += "\n\n" + requirement
         state = DirectionState(parent["subjectId"], parent["subjectName"], child["subSubjectId"],
                                child["subSubjectName"], SalesIntent.COURSE_INTRO, GuideStage.RECOMMENDED)
         return ChatReply(turn.conversation_id, f"《{card['courseName']}》{fact}", state, [card])
