@@ -32,14 +32,15 @@ APP_DESCRIPTION = "码帮智 · 教育智能体平台 —— 后端服务（组�
 
 
 def _inline_worker_enabled(env: str) -> bool:
-    """开发环境默认在 API 进程内跑练习 Worker，避免只启动 uvicorn 时任务永远 queued。"""
+    """内联 Worker 只允许 dev 环境；生产/测试必须使用独立 Worker 进程。"""
     value = os.getenv("PRACTICE_WORKER_INLINE", "").strip().lower()
+    if env.strip().lower() != "dev":
+        if value in {"1", "true", "yes", "on"}:
+            logger.warning("event=practice_worker_inline_ignored", env=env)
+        return False
     if value:
         return value in {"1", "true", "yes", "on"}
-    # 测试会主动领取任务验证并发，内联 Worker 不能混进测试库。
-    if "pytest" in sys.modules or os.getenv("PYTEST_CURRENT_TEST"):
-        return False
-    return env == "dev"
+    return True
 
 
 @asynccontextmanager
@@ -49,7 +50,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[dict]:
     settings = get_settings()
     stop = Event()
     worker: Thread | None = None
-    if _inline_worker_enabled(settings.app_env):
+    testing = "pytest" in sys.modules or bool(os.getenv("PYTEST_CURRENT_TEST"))
+    if not testing and _inline_worker_enabled(settings.app_env):
         from api.practice_worker import run_worker
 
         worker = Thread(target=run_worker, args=(stop,), daemon=True, name="practice-worker")

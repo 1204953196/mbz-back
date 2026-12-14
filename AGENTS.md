@@ -56,7 +56,7 @@ Start-Service MySQL80        # 未启动时执行
 .venv\Scripts\python.exe -m alembic upgrade head
 .venv\Scripts\python.exe -m scripts.seed_data
 .venv\Scripts\python.exe -m uvicorn api.main:app --reload
-.venv\Scripts\python.exe -m api.practice_worker   # 仅生产/多进程：先设 PRACTICE_WORKER_INLINE=false；开发环境由 API 内联启动
+.venv\Scripts\python.exe -m api.practice_worker   # 生产：设 APP_ENV=prod 后由进程管理器启动；开发环境由 API 内联启动
 .venv\Scripts\python.exe -m pytest -q --cov=shared --cov=api --cov=contexts --cov-report=term-missing
 .venv\Scripts\python.exe -m pytest contexts/<你的context> -q
 .venv\Scripts\lint-imports.exe
