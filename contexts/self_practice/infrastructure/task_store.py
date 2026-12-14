@@ -93,6 +93,12 @@ class PracticeTasks:
         try:
             with self.factory.begin() as session:
                 if operation == "generate":
+                    # 真实账号首次发卷时本地同步缓存还没有学生行；先补占位再串行检查。
+                    session.execute(
+                        Student.__table__.insert()
+                        .prefix_with("IGNORE")
+                        .values(id=student_id, name="课程平台学员")
+                    )
                     # 同学员的发起操作串行检查，跨标签页的不同任务键也复用在途任务。
                     student = session.scalar(
                         select(Student.id).where(Student.id == student_id).with_for_update()

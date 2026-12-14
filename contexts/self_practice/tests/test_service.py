@@ -200,7 +200,7 @@ def test_quota_rejection_prevents_model_call(practice_setup, monkeypatch):
 
 def test_percentage_respects_actual_question_count():
     assert percentage([1, 0.5, 0], 3) == 50
-    assert percentage([1], 3) == 33.3
+    assert percentage([1], 3) == 33.5
 
 
 def test_external_course_document_and_summary_flow_to_the_right_use_case(practice_setup):

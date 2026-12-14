@@ -4,6 +4,7 @@ import json
 import re
 from collections import Counter
 from collections.abc import Callable
+from decimal import ROUND_HALF_UP, Decimal
 from hashlib import sha256
 from time import monotonic
 from typing import TYPE_CHECKING
@@ -85,6 +86,13 @@ def _publishable(grade: GradeResult, question: dict, answer: object) -> bool:
     return grade.score in (0, 0.5, 1)
 
 
+def _half_score(value) -> float | None:
+    """旧记录可能在规则调整前落库，读取时统一按 0.5 分粒度展示。"""
+    if value is None:
+        return None
+    return float((Decimal(str(value)) * 2).quantize(Decimal("1"), rounding=ROUND_HALF_UP) / 2)
+
+
 def history_item(practice) -> dict:
     return {
         "practice_id": practice.id,
@@ -92,7 +100,7 @@ def history_item(practice) -> dict:
         "course_title": practice.course_title,
         "started_at": to_iso(practice.started_at),
         "submitted_at": to_iso(practice.submitted_at),
-        "total_score": practice.total_score,
+        "total_score": _half_score(practice.total_score),
         "full_score": practice.full_score,
         "correct_count": practice.correct_count,
         "question_count": practice.question_count,

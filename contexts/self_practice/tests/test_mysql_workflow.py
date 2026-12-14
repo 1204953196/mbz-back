@@ -228,6 +228,26 @@ def test_reserve_creates_student_placeholder_for_upstream_account(mysql_case):
             db.execute(delete(Student).where(Student.id == student))
 
 
+def test_enqueue_creates_student_placeholder_for_upstream_account(mysql_case):
+    factory, *_ = mysql_case
+    student = "203" + str(int(uuid4().hex[:12], 16)).zfill(15)
+    task_id = str(uuid4())
+    try:
+        PracticeTasks(factory).enqueue(
+            task_id,
+            student,
+            "generate",
+            {"action": "start"},
+            {"mode": "practice", "course_id": "course", "chapter_id": "chapter"},
+        )
+        with factory() as db:
+            assert db.get(Student, student).name == "课程平台学员"
+    finally:
+        with factory.begin() as db:
+            db.execute(delete(task_table).where(task_table.c.id == task_id))
+            db.execute(delete(Student).where(Student.id == student))
+
+
 def test_http_course_to_practice_and_exam_with_real_mysql(mysql_case, monkeypatch):
     """以真实路由和数据库验收课程素材、两类试卷、成绩与回顾。"""
     factory, student, course, video, chapter = mysql_case
@@ -892,7 +912,7 @@ def test_provider_402_releases_generation_and_allows_original_submission_retry(m
         assert db.scalar(select(checkpoint_table.c.task_id)) is None
     good = dict(decision="first", first_reason="已说明", second_reason="未推导", feedback="部分正确")
     submitted = run("submit", submission, FakeLLMAdapter(default_response=json.dumps(good)))
-    assert submitted["result"]["totalScore"] == 14.3
+    assert submitted["result"]["totalScore"] == 14.5
     with factory() as db:
         assert db.get(PracticeSession, pid).status == "submitted"
         assert len(PracticeRepository(db).answers(pid)) == 14
