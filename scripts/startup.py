@@ -1,4 +1,4 @@
-"""本地启动入口：迁移 -> 种子数据 -> 练习 Worker -> uvicorn。
+"""本地启动入口：迁移 -> 种子数据 -> uvicorn（开发环境内含练习 Worker）。
 
 一条命令把本地环境拉起来：
 
@@ -7,15 +7,14 @@
 设计要点：
 - 迁移走 Alembic（组长唯一 DDL 出口），不依赖 create_all；
 - 种子数据幂等（按主键覆盖），可重复执行；
-- 练习出题是异步任务，必须同时运行 api.practice_worker；本入口默认拉起 Worker，
-  设置 PRACTICE_WORKER=false 可关闭（改为手动单独启动）；
+- 练习出题是异步任务；开发环境下 API 会在进程内自动启动练习 Worker，
+  无需额外开第二个终端。需要独立 Worker 时设置 PRACTICE_WORKER_INLINE=false；
 - 用 Python 入口而不是 shell 脚本，避免 Windows 开发机上的 CRLF 换行问题。
 """
 
 from __future__ import annotations
 
 import os
-import subprocess
 import sys
 from pathlib import Path
 
@@ -97,20 +96,6 @@ def run_server() -> None:
     )
 
 
-def start_worker() -> subprocess.Popen[str] | None:
-    """启动练习后台 Worker；出题任务需要它才能从 queued 进入生成。"""
-    enabled = os.getenv("PRACTICE_WORKER", "true").strip().lower()
-    if enabled not in {"1", "true", "yes", "on"}:
-        _log("PRACTICE_WORKER 已关闭；请确保另一个终端在运行 api.practice_worker")
-        return None
-    _log("启动练习 Worker：python -m api.practice_worker")
-    return subprocess.Popen(
-        [sys.executable, "-m", "api.practice_worker"],
-        cwd=str(ROOT),
-        env=os.environ.copy(),
-    )
-
-
 def main() -> int:
     os.chdir(ROOT)
 
@@ -130,17 +115,7 @@ def main() -> int:
     if seed_flag in {"1", "true", "yes", "on"}:
         run_seed()
 
-    worker = start_worker()
-    try:
-        run_server()
-    finally:
-        if worker is not None and worker.poll() is None:
-            _log("停止练习 Worker")
-            worker.terminate()
-            try:
-                worker.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                worker.kill()
+    run_server()
     return 0
 
 

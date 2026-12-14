@@ -5,8 +5,11 @@
 
 from __future__ import annotations
 
+import os
+import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from threading import Event, Thread
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -28,14 +31,37 @@ APP_VERSION = "0.1.0"
 APP_DESCRIPTION = "码帮智 · 教育智能体平台 —— 后端服务（组长维护 shared/ + api/）"
 
 
+def _inline_worker_enabled(env: str) -> bool:
+    """开发环境默认在 API 进程内跑练习 Worker，避免只启动 uvicorn 时任务永远 queued。"""
+    value = os.getenv("PRACTICE_WORKER_INLINE", "").strip().lower()
+    if value:
+        return value in {"1", "true", "yes", "on"}
+    # 测试会主动领取任务验证并发，内联 Worker 不能混进测试库。
+    if "pytest" in sys.modules or os.getenv("PYTEST_CURRENT_TEST"):
+        return False
+    return env == "dev"
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[dict]:
-    """应用生命周期：启动时自愈被打断的资料入库，关闭时释放 LLM 底层连接池。"""
+    """应用生命周期：启动时自愈被打断的资料入库，关闭时停止内置 Worker 并释放 LLM 连接池。"""
     recover_interrupted_kb_documents()
+    settings = get_settings()
+    stop = Event()
+    worker: Thread | None = None
+    if _inline_worker_enabled(settings.app_env):
+        from api.practice_worker import run_worker
+
+        worker = Thread(target=run_worker, args=(stop,), daemon=True, name="practice-worker")
+        worker.start()
+        logger.info("event=practice_worker_inline_started")
     try:
         async with sales_lifespan(app) as state:
             yield state
     finally:
+        stop.set()
+        if worker is not None:
+            worker.join(timeout=5)
         close_llm_cache()
         logger.info("event=app_shutdown")
 
