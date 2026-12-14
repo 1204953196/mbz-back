@@ -17,6 +17,7 @@ from contexts.sales_assistant.infrastructure.course_api import (
     match_courses,
     open_course_api,
     read_course_intro,
+    title_groups,
 )
 from contexts.sales_assistant.infrastructure.customer_questions import CustomerLanguage, load_questions
 from contexts.sales_assistant.infrastructure.faq import FaqAnswers
@@ -122,4 +123,5 @@ def get_sales_chat(
         save_turn=ConversationRepository(session).save_turn,
         course_intro=partial(read_course_intro, session),
         course_search=find_courses,
+        title_groups=partial(title_groups, session.get_bind().engine),
     )

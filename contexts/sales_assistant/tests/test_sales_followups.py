@@ -45,6 +45,70 @@ def test_invitation_only_for_confirmed_missing_course(ask, sales_db):
         assert db.scalar(select(Lead)) is None
 
 
+def test_intro_without_a_name_clarifies_then_follows_the_selected_course(ask):
+    for text in ("课程简介", "我想看一下课程简介", "能介绍一下这门课吗？"):
+        prompt = ask(text)
+        assert "课程名" in prompt["reply"] and "联系" not in prompt["reply"]
+        assert not prompt["courses"] and not prompt["leadCaptured"]
+    known = ask("知识图谱")
+    assert "杏林知识图谱" in known["reply"] and len(known["courses"]) == 1
+    assert ask("课程简介")["reply"] == known["reply"]
+    assert ask("课程介绍是什么？")["reply"] == known["reply"]
+
+
+def test_asking_which_courses_exist_is_a_catalog_request(ask):
+    for question in ("课程有哪些？", "能给我介绍一下你们有哪些课程吗？"):
+        overview = ask(question)
+        assert "人工智能" in overview["reply"] and "后端开发" in overview["reply"]
+        assert not overview["courses"]
+    assert "大模型算法开发岗" in ask("介绍一下人工智能方向的课程")["reply"]
+    assert "JavaSE 第一部分" in ask("介绍下Java基础的课程")["reply"]
+
+
+def test_typing_a_course_title_keeps_detail_context_without_selecting_a_job(ask, sales_db):
+    first = ask("  transformer 热身赛？")
+    assert "入门启蒙" in first["reply"]
+    assert "入门启蒙" not in first["courses"][0]["intro"]
+    assert "88 分钟" in ask("这门课多久？")["reply"]
+    assert ask("这门课的简介是什么？")["reply"] == first["reply"]
+    result = ask(CONSENT)
+    with Session(sales_db) as db:
+        row = db.get(Lead, result["leadId"])
+        assert (row.intent_subject, row.intent_position) == (None, None)
+
+
+def test_short_titles_and_ambiguous_technology_names(ask):
+    assert "LoRA" in ask("大模型微调技术")["reply"]
+    assert "LoRA" in ask("第十模块: 大模型微调技术")["reply"]
+    assert "LoRA" in ask("第十模块: 大模型微调技术的课程简介是什么？")["reply"]
+    assert "杏林知识图谱" in ask("杏林知识图谱")["reply"]
+    assert "银行排队" in ask("C++银行排队项目")["reply"]
+    ambiguous = ask("Spring Boot")
+    assert not ambiguous["courses"]
+    assert "SpringBoot精讲" in ambiguous["reply"] and "SpringBoot实战" in ambiguous["reply"]
+    assert "物业管理" in ask("SpringBoot实战项目")["reply"]
+    assert "物业管理" in ask("spring boot 实战项目(物业管理系统)")["reply"]
+    java = ask("Java课程简介")
+    assert "JavaSE" in java["reply"] and "JavaScript" not in java["reply"]
+    assert len(ask("Go 后端")["courses"]) == 2
+    assert "开票" in ask("可以开发票吗？")["reply"]
+
+
+def test_typing_a_topic_with_or_without_the_word_course(ask):
+    multiple = ask("大模型")
+    assert "大模型微调技术" in multiple["reply"] and "大模型工程化" in multiple["reply"]
+    assert multiple["intent"] == "course_intro" and not multiple["courses"]
+    assert "LoRA" in ask("我想了解大模型微调技术课程")["reply"]
+    assert "AI全栈班" in ask("AI")["reply"]
+    assert "SpringBoot实战" in ask("物业管理系统")["reply"]
+    java = ask("Java课程")
+    assert "JavaSE" in java["reply"] and "JavaScript" not in java["reply"]
+    for text in ("Python", "请介绍一下Python课程"):
+        missing = ask(text, text)
+        assert "没有找到" in missing["reply"] and "Python" in missing["reply"]
+        assert missing["intent"] == "course_intro" and not missing["courses"] and not missing["leadCaptured"]
+
+
 @pytest.mark.parametrize("model_routing", [False, True])
 def test_self_study_variants_and_undecided_visitors(model_routing):
     language = CustomerLanguage(OfflineSalesModel(), load_questions(), model_routing=model_routing)

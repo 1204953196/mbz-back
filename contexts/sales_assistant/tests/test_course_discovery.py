@@ -1,3 +1,5 @@
+import json
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
@@ -6,12 +8,15 @@ from sqlalchemy.orm import Session
 
 from contexts.sales_assistant.domain.catalog_questions import prerequisite_answer
 from contexts.sales_assistant.domain.course_details import (
+    bare_course_name,
     course_detail_question,
     course_goal,
     course_relevance,
+    course_title_matches,
 )
+from contexts.sales_assistant.domain.recommendation import sanitize_course_intro
 from contexts.sales_assistant.infrastructure.milvus import get_sales_vectors
-from scripts.seed_data import prepare_sales_catalog
+from scripts.seed_data import COURSE_CATALOG, COURSE_SEED, prepare_sales_catalog
 from shared.infrastructure.db.models import Course
 
 
@@ -50,6 +55,45 @@ def test_polite_followup_preserves_only_a_known_course():
     assert course_detail_question(question, "入门实战") == ("入门实战", "intro", True)
     assert course_detail_question(question) is None
     assert course_detail_question("《入门实战》这门课时长多少分钟？") == ("入门实战", "duration", True)
+
+
+def test_direct_name_matching_respects_word_boundaries_and_contact_details():
+    assert bare_course_name("  Ｃ＋＋银行排队项目？") == "C++银行排队项目"
+    for message in ("可以开发票吗？", "要多少钱", "13812345678", "微信号：qa_student_03", "不要联系我"):
+        assert bare_course_name(message) is None
+    assert course_title_matches("知识图谱", "第九模块：杏林知识图谱", bare=True)
+    assert course_title_matches("vue", "VueJS深度讲解", bare=True)
+    assert course_title_matches("大模型微调技术课程", "第十模块：大模型微调技术", bare=True)
+    assert course_title_matches("第十模块:大模型微调技术课程", "第十模块：大模型微调技术", bare=True)
+    assert course_title_matches("物业管理系统", "SpringBoot实战项目（物业管理系统）", bare=True)
+    assert course_title_matches("入门课", "入门课", bare=True)
+    assert not course_title_matches("ai", "LangChain与Agent全栈实战", bare=True)
+    assert not course_title_matches("go", "Django开发", bare=True)
+    assert not course_title_matches("java", "JavaScript基础", bare=True)
+    assert not course_title_matches("开发", "微服务开发", bare=True)
+
+
+def test_course_name_alone_returns_the_full_intro_in_the_portal_reply(sales_db, app_factory, monkeypatch):
+    with Session(sales_db) as session:
+        prepare_sales_catalog(session)
+
+    search = Mock(return_value=[])
+    monkeypatch.setattr(get_sales_vectors(), "search", search)
+    catalog = json.loads(COURSE_CATALOG.read_text(encoding="utf-8"))
+    with TestClient(app_factory()) as client:
+        for course in [*catalog, *COURSE_SEED]:
+            response = client.post("/api/v1/sales/chat", json={
+                "message": course["name"], "conversationId": f"conv_{uuid4().hex[:12]}",
+            })
+            assert response.status_code == 200
+            result = response.json()["data"]
+            assert result["intent"] == "course_intro", course["name"]
+            assert [item["courseId"] for item in result["courses"]] == [course["id"]]
+            assert result["courses"][0]["intro"]
+            assert sanitize_course_intro(course["intro"]) in result["reply"]
+            assert course["name"] in result["reply"] and "来源" not in result["reply"]
+            assert "sources" not in result and not result["leadCaptured"]
+    search.assert_not_called()
 
 
 def test_discover_by_goal_then_ask_for_details(sales_db, app_factory, monkeypatch):

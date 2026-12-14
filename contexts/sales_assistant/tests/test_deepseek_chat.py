@@ -74,6 +74,9 @@ def test_named_course_and_followup_use_catalog_without_spending_calls(sales_db, 
         prepare_sales_catalog(db)
     with TestClient(standalone_app()) as client:
         cid = f"conv_{uuid4().hex[:12]}"
+        direct = ask(client, cid, "第五模块：Transformer热身赛")
+        assert "入门启蒙" in direct["reply"] and "sources" not in direct
+        assert "LoRA" in ask(client, cid, "大模型微调技术")["reply"]
         known = ask(client, cid, "Transformer热身赛这门课多长时间？")
         assert "88 分钟" in known["reply"] and len(known["courses"]) == 1
         followup = ask(client, cid, "这门课主要讲什么？")

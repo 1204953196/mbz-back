@@ -31,6 +31,10 @@ class CatalogQuery:
     terms: tuple[str, ...] = ()
 
 
+def is_technology_name(name: str) -> bool:
+    return name.casefold() in {"ai", "大模型"} or bool(_TECH.fullmatch(name))
+
+
 def catalog_query(message: str) -> CatalogQuery | None:
     if has_capture_request(message) or declines_contact(message):
         return None
