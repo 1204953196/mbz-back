@@ -1,5 +1,6 @@
 """按题型配额生成试卷。不绑定试卷题位，难度只记录实际分布。"""
 
+import os
 from collections import Counter
 from collections.abc import Callable, Sequence
 from concurrent.futures import FIRST_COMPLETED, wait
@@ -33,6 +34,16 @@ from shared.common.exception.base import (
 from shared.infrastructure.observability.logging import get_logger
 
 logger = get_logger(__name__)
+
+
+def _batch_limit() -> int:
+    try:
+        return max(1, min(10, int(os.getenv("MBZ_BATCH_MAX_QUESTIONS", "3"))))
+    except ValueError:
+        return 3
+
+
+MAX_BATCH_QUESTIONS = _batch_limit()
 MAX_CONCURRENT_BATCHES = 4
 KIND_ORDER = ("multi_choice", "short_answer", "scenario", "code_fill")
 
@@ -193,7 +204,7 @@ def _batches(state: GenerationState) -> dict:
             window_count = base + (1 if index < extra else 0)
             if not window_count:
                 continue
-            capacity = budget.capacity(kind, public_material(rows))
+            capacity = min(budget.capacity(kind, public_material(rows)), MAX_BATCH_QUESTIONS)
             for size in _split(window_count, capacity):
                 pending.append(
                     asdict(

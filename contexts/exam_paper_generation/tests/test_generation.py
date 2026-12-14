@@ -99,7 +99,7 @@ def test_missing_essays_do_not_block_publication():
     paper = QuestionGenerationAdapter(DropTwo(item)).generate(
         "", QuestionPlan(multi_choice=15, short_answer=5, scenario=1), VIDEOS
     )
-    assert Counter(q.question_type for q in paper) == {"multi_choice": 15, "short_answer": 3, "scenario": 1}
+    assert Counter(q.question_type for q in paper) == {"multi_choice": 15, "short_answer": 1, "scenario": 1}
 
 
 def test_missing_scenario_is_not_a_gate():
