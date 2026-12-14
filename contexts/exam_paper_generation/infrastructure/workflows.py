@@ -16,7 +16,12 @@ from langgraph.func import task
 from langgraph.graph import END, START, StateGraph
 from pydantic import Field
 
-from contexts.exam_paper_generation.domain.blueprint import ability_levels, coverage, question_key
+from contexts.exam_paper_generation.domain.blueprint import (
+    ability_levels,
+    coverage,
+    question_key,
+    stem_key,
+)
 from contexts.exam_paper_generation.domain.context import Budget, public_material, windows
 from contexts.exam_paper_generation.domain.material import clean, code_blank
 from contexts.self_practice.domain.ports import Question, QuestionPlan
@@ -247,6 +252,7 @@ def _batches(state: GenerationState) -> dict:
 def _merge(state: GenerationState) -> dict:
     accepted = list(state.get("accepted", []))
     seen = {question_key(q) for q in accepted}
+    seen_stems = {stem_key(q) for q in accepted}
     failures: Counter[str] = Counter(state.get("failures", {}))
     pending = []
     batches = []
@@ -262,12 +268,14 @@ def _merge(state: GenerationState) -> dict:
                 dropped["invalid_question"] += 1
                 continue
             key = question_key(question)
-            if key in seen:
+            stem = stem_key(question)
+            if key in seen or stem in seen_stems:
                 dropped["duplicate"] += 1
             elif not remaining:
                 dropped["over_limit"] += 1
             else:
                 seen.add(key)
+                seen_stems.add(stem)
                 accepted.append(question)
                 remaining -= 1
         if remaining:
