@@ -254,6 +254,32 @@ CREATE INDEX ix_practice_sessions_student_id ON practice_sessions (student_id);
 
 
 
+CREATE TABLE question_pool (
+	id VARCHAR(36) NOT NULL, 
+	course_id VARCHAR(36) NOT NULL, 
+	chapter_id VARCHAR(36) NOT NULL, 
+	question_type VARCHAR(32) NOT NULL, 
+	fingerprint VARCHAR(64) NOT NULL, 
+	video_id VARCHAR(36), 
+	payload JSON NOT NULL, 
+	difficulty VARCHAR(16), 
+	evidence_verified BOOL NOT NULL DEFAULT '0', 
+	semantic_verified BOOL NOT NULL DEFAULT '0', 
+	use_count INTEGER NOT NULL DEFAULT '0', 
+	last_used_at DATETIME, 
+	created_at DATETIME NOT NULL, 
+	PRIMARY KEY (id), 
+	CONSTRAINT uq_question_pool_fingerprint UNIQUE (course_id, chapter_id, question_type, fingerprint)
+)ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+CREATE INDEX ix_question_pool_chapter_id ON question_pool (chapter_id);
+
+CREATE INDEX ix_question_pool_course_id ON question_pool (course_id);
+
+CREATE INDEX ix_question_pool_question_type ON question_pool (question_type);
+
+
+
 CREATE TABLE sales_messages (
 	id VARCHAR(36) NOT NULL COMMENT 'msg_xxx', 
 	conversation_id VARCHAR(36) NOT NULL COMMENT '会话归组（前端生成，conv_ 前缀）', 

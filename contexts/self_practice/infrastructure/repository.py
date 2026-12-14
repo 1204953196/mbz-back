@@ -7,7 +7,6 @@ from datetime import datetime, timedelta
 from hashlib import sha256
 from os import getenv
 from pathlib import Path
-from uuid import uuid4
 
 from sqlalchemy import delete, exists, func, or_, select
 from sqlalchemy.dialects.mysql import insert as mysql_insert
@@ -18,6 +17,7 @@ from contexts.self_practice.infrastructure.task_schema import checkpoints, tasks
 from contexts.self_practice.infrastructure.task_store import PracticeTasks
 from shared.common.exception.base import ConflictException, DailyQuotaExceededException, NotFoundException
 from shared.common.util.date_util import china_today_end_utc, china_today_start_utc, utcnow
+from shared.common.util.id_util import new_id
 from shared.infrastructure.db.models.courses import Course
 from shared.infrastructure.db.models.practice_answers import PracticeAnswer
 from shared.infrastructure.db.models.practice_questions import PracticeQuestion
@@ -62,7 +62,7 @@ class PracticeRepository:
         if not rows:
             return
         values = [
-            {"id": "qp_" + uuid4().hex, "course_id": course_id, "chapter_id": chapter_id, **row}
+            {"id": new_id("qp"), "course_id": course_id, "chapter_id": chapter_id, **row}
             for row in rows
         ]
         with self.session.begin():

@@ -182,9 +182,9 @@ def exporter():
 # 表级
 # --------------------------------------------------------------------------
 def test_contract_tables_match_orm_tables(contract_tables, orm_tables):
-    """契约的 19 张表与 ORM 一一对应，不多不少。"""
+    """契约的 20 张表与 ORM 一一对应，不多不少。"""
     assert set(contract_tables) == set(orm_tables)
-    assert len(contract_tables) == 19
+    assert len(contract_tables) == 20
 
 
 # --------------------------------------------------------------------------
