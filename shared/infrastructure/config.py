@@ -36,7 +36,8 @@ class Settings(BaseSettings):
 
     # --- 应用 ---
     app_name: str = "mbz-back"
-    app_env: str = "dev"
+    # 缺省按生产处理，避免漏配 APP_ENV 时误开内联 Worker；本地 .env 显式写 dev。
+    app_env: str = "prod"
     debug: bool = False
     host: str = "0.0.0.0"
     port: int = 8000
