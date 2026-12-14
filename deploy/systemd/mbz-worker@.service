@@ -1,0 +1,16 @@
+[Unit]
+Description=MBZ practice worker %i
+After=network.target mysql.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/mbz-back
+EnvironmentFile=/opt/mbz-back/.env
+Environment=APP_ENV=prod
+Environment=PRACTICE_WORKER_INLINE=false
+ExecStart=/opt/mbz-back/.venv/bin/python -m api.practice_worker
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

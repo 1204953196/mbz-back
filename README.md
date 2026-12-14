@@ -179,3 +179,8 @@ Invoke-RestMethod http://127.0.0.1:8000/api/v1/health
 - `GET /practice/{practiceId}` 的 `answers[]` 带 `answer`（学生原始作答，回顾页要展示），
   与 `POST /practice/submit` 的 `results[]` 形状不同，分别用 `PracticeAnswerDTO` / `GradeResultDTO`，
   不可混用（依据 02 文档 `6.4）。
+
+## 生产部署
+
+生产必须同时运行 API 和练习 Worker，且设置 `APP_ENV=prod`（内联 Worker 会被强制关闭）。
+systemd 模板与步骤见 `deploy/DEPLOY.md` 和 `deploy/systemd/`。
