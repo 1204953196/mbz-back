@@ -18,6 +18,9 @@ from shared.infrastructure.llm.call_budget import reserve_deepseek_call
 from shared.infrastructure.llm.port import LLMResult
 from shared.infrastructure.observability.logging import get_logger
 
+#: 模块级别名：保留旧测试对 deepseek.sleep 的 monkeypatch 入口
+sleep = time.sleep
+
 logger = get_logger(__name__)
 
 #: 值得重试的上游状态码（限流 / 网关抖动）
@@ -229,6 +232,15 @@ class DeepSeekAdapter:
                     "POST", self._endpoint, headers=self._reserve_request(), json=payload
                 ) as response:
                     response.raise_for_status()
+                    content_type = response.headers.get("content-type", "")
+                    if "text/event-stream" not in content_type:
+                        # 上游返回 200 但不是 SSE（通常是错误 JSON），不能静默当空回答
+                        logger.error(
+                            "event=llm_stream_failed",
+                            provider="deepseek",
+                            error_type="InvalidContentType",
+                        )
+                        raise LLMUnavailableException("大模型服务返回了无效响应，请稍后重试")
                     for line in response.iter_lines():
                         if not line or not line.startswith("data:"):
                             continue

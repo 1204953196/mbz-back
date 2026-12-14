@@ -134,12 +134,8 @@ def _run_ask(
         retrieval=retrieval,
         repository=SqlAlchemyConversationRepository(session),
         collection=COLLECTION,
-        top_k=top_k or DEFAULT_TOP_K,
-        threshold=(
-            threshold
-            if threshold is not None
-            else max(settings.retrieval_threshold, VECTOR_SCORE_THRESHOLD)
-        ),
+        top_k=top_k or effective_top_k,
+        threshold=threshold if threshold is not None else effective_threshold,
         fallback_threshold=fallback_threshold,
     )
     result = use_case.execute(
@@ -158,7 +154,7 @@ def ask(
     retrieval: RetrievalPort = Depends(get_retrieval_dep),
     settings: Settings = Depends(get_settings_dep),
 ) -> dict:
-    """基于 PDF 课件切片的 RAG 答疑（阈值固定 max(RETRIEVAL_THRESHOLD, 0.45)）。"""
+    """基于课件知识库的 RAG 答疑（阈值 / topK 取资料库配置，缺配置用各库默认）。"""
     payload, _ = _run_ask(
         request,
         session=session,
@@ -187,6 +183,7 @@ def console_ask(
 ) -> dict:
     """调试台口径的答疑：可临时覆盖阈值、topK 与二级阈值，并返回兜底原因。"""
     _ensure_console_enabled(settings)
+    effective_threshold, effective_top_k = _effective_config()
     payload, use_case = _run_ask(
         request,
         session=session,
@@ -202,11 +199,9 @@ def console_ask(
         "retrievalPass": use_case.last_retrieval_pass,
         "retrievalQuery": use_case.last_retrieval_query,
         "historyCount": use_case.last_history_count,
-        "threshold": (
-            threshold if threshold is not None else max(settings.retrieval_threshold, VECTOR_SCORE_THRESHOLD)
-        ),
+        "threshold": threshold if threshold is not None else effective_threshold,
         "fallbackThreshold": fallback_threshold,
-        "topK": top_k or DEFAULT_TOP_K,
+        "topK": top_k or effective_top_k,
     }
     return payload
 
