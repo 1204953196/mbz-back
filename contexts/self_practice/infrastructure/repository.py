@@ -7,8 +7,10 @@ from datetime import datetime, timedelta
 from hashlib import sha256
 from os import getenv
 from pathlib import Path
+from uuid import uuid4
 
 from sqlalchemy import delete, exists, func, or_, select
+from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.orm import Session
 
 from contexts.self_practice.domain.rules import DAILY_LIMITS
@@ -20,6 +22,7 @@ from shared.infrastructure.db.models.courses import Course
 from shared.infrastructure.db.models.practice_answers import PracticeAnswer
 from shared.infrastructure.db.models.practice_questions import PracticeQuestion
 from shared.infrastructure.db.models.practice_sessions import PracticeSession
+from shared.infrastructure.db.models.question_pool import QuestionPool
 from shared.infrastructure.db.models.student_courses import StudentCourse
 from shared.infrastructure.db.models.students import Student
 from shared.infrastructure.db.models.videos import Video
@@ -53,6 +56,50 @@ class PracticeRepository:
         """按课程读取本地同步的课件文本与来源元数据。"""
         query = select(Video).where(Video.course_id == course_id)
         return list(self.session.scalars(query.order_by(Video.sort_order, Video.id)))
+
+    def save_pool(self, course_id: str, chapter_id: str, rows: list[dict]) -> None:
+        """保存已审核的候选题，按 fingerprint 去重。"""
+        if not rows:
+            return
+        values = [
+            {"id": "qp_" + uuid4().hex, "course_id": course_id, "chapter_id": chapter_id, **row}
+            for row in rows
+        ]
+        with self.session.begin():
+            statement = mysql_insert(QuestionPool).values(values)
+            statement = statement.on_duplicate_key_update(id=QuestionPool.id)
+            self.session.execute(statement)
+
+    def take_pool(
+        self,
+        course_id: str,
+        chapter_id: str,
+        question_type: str,
+        count: int,
+        exclude: set[str],
+        *,
+        require_semantic: bool,
+    ) -> list[dict]:
+        """随机抽取候选题，只排除本卷已有 fingerprint；不按学生历史过滤。"""
+        if count <= 0:
+            return []
+        query = select(QuestionPool).where(
+            QuestionPool.course_id == course_id,
+            QuestionPool.chapter_id == chapter_id,
+            QuestionPool.question_type == question_type,
+            QuestionPool.evidence_verified.is_(True),
+        )
+        if require_semantic:
+            query = query.where(QuestionPool.semantic_verified.is_(True))
+        if exclude:
+            query = query.where(QuestionPool.fingerprint.notin_(tuple(exclude)))
+        with self.session.begin():
+            rows = list(self.session.scalars(query.order_by(func.rand()).limit(count)))
+            now = utcnow()
+            for row in rows:
+                row.use_count = (row.use_count or 0) + 1
+                row.last_used_at = now
+            return [dict(row.payload) for row in rows]
 
     @staticmethod
     def _bound_generation(student_id: str):
