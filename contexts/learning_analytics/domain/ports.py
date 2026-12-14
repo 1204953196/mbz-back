@@ -10,7 +10,11 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Protocol
 
 from contexts.learning_analytics.domain.events import AnalyticsEvent
-from contexts.learning_analytics.domain.models import AnalyticsSnapshot, WeakPoint
+from contexts.learning_analytics.domain.models import (
+    AnalyticsSnapshot,
+    CourseCatalog,
+    WeakPoint,
+)
 
 
 class AnalyticsEventPort(Protocol):
@@ -18,6 +22,24 @@ class AnalyticsEventPort(Protocol):
 
     def subscribe(self, student_id: str) -> Iterable[AnalyticsEvent]:
         """返回该学生的事件流；没有学生事实时返回空流。"""
+        ...
+
+
+class CourseCatalogPort(Protocol):
+    """读取学生在课程平台上真实的已购课程与课件。
+
+    学情看板不能依赖本地缓存表来回答"买了几门课、有多少课件"：真实部署里
+    这些缓存表没有写入方。实现负责向上游发起只读请求，并且只返回展示与统计
+    所需的字段。
+
+    约定：
+    - 凭证失效必须抛出项目语义的未授权异常，由接口层返回 401；
+    - 其余失败由调用方降级为本地缓存，不能让整页学情失败；
+    - 返回空目录表示"确实没有已购课程"，不是读取失败。
+    """
+
+    def load(self, student_id: str) -> CourseCatalog:
+        """返回该学生的课程目录。"""
         ...
 
 
