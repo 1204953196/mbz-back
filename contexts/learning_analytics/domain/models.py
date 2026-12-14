@@ -35,6 +35,36 @@ class AnalyticsSnapshot:
 
 
 @dataclass(frozen=True, slots=True)
+class CatalogCourse:
+    """课程平台上一个真实的已购课程。"""
+
+    course_id: str
+    title: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogVideo:
+    """课程平台上一个真实课件及其章节归属。
+
+    上游只给 chapterId，不给章节名；`chapter_title` 可能是适配器按顺序推导出的
+    「第 N 章」，因此它只是展示用文案，不能当作上游原始字段。
+    """
+
+    video_id: str
+    course_id: str
+    chapter_id: str | None = None
+    chapter_title: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class CourseCatalog:
+    """一次读取得到的已购课程与课件清单。空元组表示确实没有已购课程。"""
+
+    courses: tuple[CatalogCourse, ...] = field(default_factory=tuple)
+    videos: tuple[CatalogVideo, ...] = field(default_factory=tuple)
+
+
+@dataclass(frozen=True, slots=True)
 class LearningProfile:
     """学习画像计算结果。"""
 

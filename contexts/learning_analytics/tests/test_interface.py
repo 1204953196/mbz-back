@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from api.handlers import register_exception_handlers
 from api.routes.analytics import router
+from contexts.learning_analytics.application.get_analytics import GetAnalytics
 from contexts.learning_analytics.domain.models import (
     LearningProfile,
     MasteryTrendPoint,
@@ -19,6 +20,7 @@ from contexts.learning_analytics.domain.models import (
     TypeStat,
     WeakPoint,
 )
+from contexts.learning_analytics.infrastructure.catalog import CourseCatalogClient
 from contexts.learning_analytics.interface.dependencies import get_service
 from shared.infrastructure.llm.fake import FakeLLMAdapter
 
@@ -93,15 +95,40 @@ def report() -> StudentAnalyticsReport:
     )
 
 
+def build_service(session: Any, llm: Any, token: str | None = None) -> GetAnalytics:
+    """驱动一次依赖装配。
+
+    `get_service` 是 yield 依赖（带 token 时要在请求结束时关闭上游客户端），
+    直接调用得到的是生成器，测试里取第一项后立即关闭即可。
+    """
+    generator = get_service(session, llm, token)
+    try:
+        return next(generator)
+    finally:
+        generator.close()
+
+
 def test_dependency_reuses_reason_cache() -> None:
     """连续两次装配必须共享同一个归因缓存，确保跨请求命中。"""
     session = Mock()
     llm = FakeLLMAdapter()
 
-    first = get_service(session, llm)
-    second = get_service(session, llm)
+    first = build_service(session, llm)
+    second = build_service(session, llm)
 
     assert first.reasoner.cache is second.reasoner.cache
+
+
+def test_dependency_uses_catalog_only_when_token_is_given() -> None:
+    """带课程平台 token 时接真实接口；不带时保持只读本地缓存。"""
+    session = Mock()
+    llm = FakeLLMAdapter()
+
+    offline = build_service(session, llm)
+    online = build_service(session, llm, "course-token")
+
+    assert offline.store.source.catalog is None
+    assert isinstance(online.store.source.catalog, CourseCatalogClient)
 
 
 def test_board_returns_camel_case_contract(api: tuple[TestClient, FastAPI]) -> None:
