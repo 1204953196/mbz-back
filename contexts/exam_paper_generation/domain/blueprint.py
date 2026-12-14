@@ -9,6 +9,18 @@ def _text(value: str) -> str:
     return " ".join(normalize("NFC", value).split())
 
 
+def stem_key(question: dict) -> tuple:
+    """同一试卷内禁止复用题干；同一知识点必须换问法。"""
+    kind = question["question_type"]
+    stem = _text(question["stem"]).rstrip("。？?").rstrip()
+    if kind == "scenario":
+        return kind, stem, _text(question.get("scenario") or "")
+    if kind == "code_fill":
+        code = (question.get("code") or "").replace("\r\n", "\n").replace("\r", "\n").strip("\n")
+        return kind, stem, code
+    return kind, stem
+
+
 def question_key(question: dict) -> tuple:
     """仅用于本卷内已校验的题目。来源、解析、难度不构成新题。"""
     kind = question["question_type"]

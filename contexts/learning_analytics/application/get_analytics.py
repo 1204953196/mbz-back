@@ -20,7 +20,6 @@ from contexts.learning_analytics.domain.ports import (
     WeakPointAttributionPort,
 )
 from contexts.learning_analytics.domain.statistics import report
-from shared.common.exception.base import AppException, NotFoundException
 from shared.infrastructure.observability.logging import get_logger
 
 logger = get_logger(__name__)
@@ -56,7 +55,7 @@ class GetAnalytics:
         """执行学情分析。
 
         执行顺序固定为：
-        1. 读取学生学习事实；
+        1. 读取学生学习事实（未同步的学生按空快照处理，不报 404）；
         2. 用纯函数计算画像、趋势和薄弱点；
         3. 仅当存在薄弱点时请求 LLM 解释；
         4. LLM 失败时保留确定性兜底文案。
@@ -64,12 +63,11 @@ class GetAnalytics:
         统计发生在调用 LLM 之前。即使 LLM 不可用，画像和趋势也不能受影响。
         """
         started = perf_counter()
-        snapshot = self.store.load(student_id)
+        # 学生未同步到本地（课程平台已登录、本地还没有任何事实）不是错误：
+        # 统一返回空画像（计数 0、比率 null），由前端显示 "—" 与 empty 态。
+        # 只有查库失败才会抛异常，由全局异常处理器转换成 5xx。
+        snapshot = self.store.load(student_id) or AnalyticsSnapshot()
         loaded = perf_counter()
-        if snapshot is None:
-            # 学生不存在和“存在但没有学习记录”含义不同：
-            # 前者返回 404，后者返回空画像。
-            raise NotFoundException("学生不存在")
 
         result = report(student_id, snapshot)
         if not result.weak_points:
@@ -121,7 +119,7 @@ class GetAnalytics:
         """
         try:
             return self.reasoner.attribute(points)
-        except (AppException, RuntimeError, ValueError, TimeoutError) as exc:
+        except Exception as exc:  # 归因是可选增强，任何异常都只降级为兜底
             logger.warning(
                 "event=analytics_attribution_failed",
                 error_type=type(exc).__name__,

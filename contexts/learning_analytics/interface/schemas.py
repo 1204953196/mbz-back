@@ -73,16 +73,8 @@ def to_dto(result: StudentAnalyticsReport) -> AnalyticsBoardResponse:
                         question_type=item.question_type,
                         right=item.right,
                         total=item.total,
-                        accuracy=(
-                            round(item.right / item.total, 4)
-                            if item.total
-                            else 0.0
-                        ),
-                        average_score=(
-                            round(item.score_sum / item.total, 4)
-                            if item.total
-                            else 0.0
-                        ),
+                        accuracy=item.accuracy,
+                        average_score=item.average_score,
                     )
                     for item in point.type_stats
                 ],

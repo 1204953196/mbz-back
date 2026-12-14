@@ -6,14 +6,20 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from contexts.learning_analytics.domain.constants import (
-    CHINA_TZ,
+    FALLBACK_MIN_SAMPLE,
+    FALLBACK_RECENT_DROP,
+    FALLBACK_TOPIC_CHARS,
+    FALLBACK_TOPIC_LIMIT,
+    QUESTION_TYPE_LABELS,
     RATIO_DECIMALS,
     SUBJECTIVE_QUESTION_TYPES,
+    TREND_POINT_LIMIT_PER_CHAPTER,
     WEAK_POINT_LIMIT,
     WEAK_POINT_THRESHOLD,
     WEAK_TOPIC_LIMIT,
@@ -28,6 +34,10 @@ from contexts.learning_analytics.domain.models import (
     TypeStat,
     WeakPoint,
 )
+from shared.common.util.date_util import CHINA_TZ
+
+#: 错题主题按“英文术语 / 空白 / 单字”切分，截断时不把英文术语切成两半。
+_TOPIC_TOKEN = re.compile(r"[A-Za-z0-9_.+\-]+|\s+|.", re.S)
 
 
 @dataclass(slots=True)
@@ -276,7 +286,12 @@ def trend(answers: Iterable[AnswerFact]) -> tuple[MasteryTrendPoint, ...]:
 
 
 def _trend(tally: _Tally) -> tuple[MasteryTrendPoint, ...]:
-    """把一次扫描得到的章节日期累计转换成趋势点。"""
+    """把一次扫描得到的章节日期累计转换成趋势点。
+
+    每个章节只保留最近 ``TREND_POINT_LIMIT_PER_CHAPTER`` 个自然日。学完一整年
+    课程的学生会产生上千个「章节 × 日期」点，全量返回会让折线图和响应体一起
+    失控；截断发生在排序之后，保证留下的是最近的日期而不是任意一段。
+    """
     points = [
         MasteryTrendPoint(
             chapter_id=chapter_id,
@@ -288,7 +303,16 @@ def _trend(tally: _Tally) -> tuple[MasteryTrendPoint, ...]:
         if bucket.total > 0
     ]
     # 先按日期排序，再按章节 ID 排序，使相同数据每次返回的顺序一致。
-    return tuple(sorted(points, key=lambda point: (point.date, point.chapter_id)))
+    points.sort(key=lambda point: (point.date, point.chapter_id))
+    series: dict[str, list[MasteryTrendPoint]] = {}
+    for point in points:
+        series.setdefault(point.chapter_id, []).append(point)
+    kept = [
+        point
+        for chapter_points in series.values()
+        for point in chapter_points[-TREND_POINT_LIMIT_PER_CHAPTER:]
+    ]
+    return tuple(sorted(kept, key=lambda point: (point.date, point.chapter_id)))
 
 
 def pct(value: float) -> str:
@@ -301,91 +325,103 @@ def pct(value: float) -> str:
     return f"{percentage:g}%"
 
 
-def fallback(chapter_title: str, rate: float) -> str:
+def fallback(
+    chapter_title: str,
+    rate: float,
+    *,
+    answer_count: int = 0,
+    correct_count: int = 0,
+    type_stats: tuple[TypeStat, ...] = (),
+    topics: tuple[str, ...] = (),
+    recent_accuracy: float | None = None,
+    recent_count: int = 0,
+) -> str:
     """生成不依赖 LLM 的兜底归因。
 
-    LLM 超时或输出不合规时，仍然要告诉学生应怎样改进。该文案是确定性的，
-    因此相同章节和正确率每次都会得到相同结果，便于测试和演示。
+    LLM 超时或输出不合规时，仍然要告诉学生具体差在哪、该怎么补。文案按
+    数据可得性分四档降级，全部由已算好的确定性统计拼装，相同输入必得相同
+    输出，便于测试和演示：
+
+    1. 样本过少（作答数 < ``FALLBACK_MIN_SAMPLE``）：先提示积累数据；
+    2. 有题型明细 + 错题主题：最弱题型、具体错题主题、对应动作；
+    3. 有题型明细无错题主题：最弱题型、对应动作；
+    4. 只有总量：样本量与通用动作。
     """
-    return (
-        f"章节「{chapter_title}」正确率 {pct(rate)}，"
-        "建议回看对应视频并加强练习"
+    head = f"章节「{chapter_title}」正确率 {pct(rate)}"
+    if 0 < answer_count < FALLBACK_MIN_SAMPLE:
+        return (
+            f"{head}（仅 {answer_count} 题）。样本太少，暂不能判断真实掌握度，"
+            "建议先认真、完整地观看本章内容，再做一组练习积累数据。"
+        )
+
+    sample = ""
+    if answer_count:
+        sample = f"（{answer_count} 题答对 {correct_count} 题"
+        if (
+            recent_count >= FALLBACK_MIN_SAMPLE
+            and recent_accuracy is not None
+            and recent_accuracy < rate - FALLBACK_RECENT_DROP
+        ):
+            sample += f"，最近 {recent_count} 题仅 {pct(recent_accuracy)}"
+        sample += "）"
+
+    worst = _weakest_type(type_stats)
+    if worst is None:
+        return f"{head}{sample}。" + _advice(rate, "同类题")
+
+    label = QUESTION_TYPE_LABELS.get(worst.question_type, worst.question_type)
+    detail = f"（{pct(worst.accuracy)}，{worst.total} 题对 {worst.right} 题）"
+    topics_text = _topics_text(topics)
+    if topics_text:
+        body = f"{head}{sample}。失分集中在{label}{detail}，错题涉及 {topics_text}。"
+    else:
+        body = f"{head}{sample}，其中{label}最弱{detail}。"
+    return body + _advice(rate, label)
+
+
+def _weakest_type(stats: tuple[TypeStat, ...]) -> TypeStat | None:
+    """取样本不少于 2 题且正确率最低的题型；并列时优先样本多的，再按题型名排序。"""
+    eligible = [item for item in stats if item.total >= 2]
+    if not eligible:
+        return None
+    return min(
+        eligible,
+        key=lambda item: (item.accuracy, -item.total, item.question_type),
     )
 
 
-_TYPE_NAMES = {
-    "multi_choice": "多选题",
-    "short_answer": "论述题",
-    "scenario": "场景题",
-    "code_fill": "代码填空",
-}
+def _topics_text(topics: tuple[str, ...]) -> str:
+    """压缩错题主题，最多引用两条并截断，避免兜底文案撑破前端卡片。"""
+    picked: list[str] = []
+    for topic in topics[:FALLBACK_TOPIC_LIMIT]:
+        text = " ".join(topic.split())
+        if not text:
+            continue
+        picked.append(_shorten(text, FALLBACK_TOPIC_CHARS))
+    return "、".join(picked)
 
 
-def _detail(stats: tuple[TypeStat, ...]) -> str:
-    """选择一个最有诊断价值的事实。
-
-    先找错误数量最多的题型；客观题输出答错数，主观题输出平均得分。
-    这样兜底建议也能说明具体问题，而不是只有“加强练习”。
-    """
-    if not stats:
-        return ""
-    ordered = sorted(
-        stats,
-        key=lambda item: (
-            item.right / item.total if item.total else 0.0,
-            -(item.total - item.right),
-            item.question_type,
-        ),
-    )
-    focus = ordered[0]
-    name = _TYPE_NAMES.get(focus.question_type, focus.question_type)
-    if focus.question_type in SUBJECTIVE_QUESTION_TYPES:
-        average = focus.score_sum / focus.total if focus.total else 0.0
-        return f"{name}平均得分 {average:g}"
-    return f"{name}答错 {focus.total - focus.right}/{focus.total}"
+def _shorten(text: str, limit: int) -> str:
+    """按“词”截断：英文术语整体保留，不会从中间切断。"""
+    if len(text) <= limit:
+        return text
+    picked: list[str] = []
+    size = 0
+    for token in _TOPIC_TOKEN.findall(text):
+        if size + len(token) > limit:
+            break
+        picked.append(token)
+        size += len(token)
+    return "".join(picked).rstrip() + "…"
 
 
-def _plan(stats: tuple[TypeStat, ...]) -> str:
-    """按最薄弱题型生成有先后顺序的训练计划。"""
-    if not stats:
-        return "先回看对应视频，再完成同类练习"
-    focus = min(
-        stats,
-        key=lambda item: (
-            item.right / item.total if item.total else 0.0,
-            -(item.total - item.right),
-            item.question_type,
-        ),
-    )
-    plans = {
-        "multi_choice": "先梳理概念区别，再完成 2 道同类多选题",
-        "short_answer": "先复述核心知识点并写出 3 条要点，再完成 1 道论述题",
-        "scenario": "先按目标、约束、方案整理答题框架，再重做 1 道场景题",
-        "code_fill": "先逐步理解关键代码，再补全 2 道同类代码题",
-    }
-    return plans.get(focus.question_type, "先回看对应视频，再完成同类练习")
-
-
-def _rich_reason(point: WeakPoint) -> str:
-    """根据内部题型统计生成具体的一句话兜底建议。"""
-    detail = _detail(point.type_stats)
-    plan = (
-        "先回看与上述主题对应的视频片段，再逐题写出判断依据并重做 2 道同类题"
-        if point.topics
-        else _plan(point.type_stats)
-    )
-    middle = f"；{detail}" if detail else ""
-    topics = "、".join(f"「{topic}」" for topic in point.topics)
-    focus = f"；错题主题为{topics}" if topics else ""
-    recent = (
-        f"，最近 {point.recent_count} 题正确率 {pct(point.recent_accuracy)}"
-        if point.recent_accuracy is not None
-        else ""
-    )
-    return (
-        f"章节「{point.chapter_title}」共 {point.answer_count} 题、"
-        f"正确率 {pct(point.accuracy)}{recent}{focus}{middle}；建议{plan}。"
-    )
+def _advice(rate: float, label: str) -> str:
+    """按正确率分档给动作，越薄弱动作越靠前。"""
+    if rate < 0.30:
+        return "建议重看整章内容，再从基础题开始练起。"
+    if rate < 0.50:
+        return f"建议先回看本章对应课件，再完成 2 道{label}复盘。"
+    return "建议先做错题复盘，再完成 1 组本章练习。"
 
 
 def weak(answers: Iterable[AnswerFact]) -> tuple[WeakPoint, ...]:
@@ -401,40 +437,63 @@ def weak(answers: Iterable[AnswerFact]) -> tuple[WeakPoint, ...]:
 
 
 def _weak(tally: _Tally) -> tuple[WeakPoint, ...]:
-    """根据一次扫描得到的章节累计筛选薄弱点。"""
+    """根据一次扫描得到的章节累计筛选薄弱点。
+
+    门槛用未取整的原始比率比较，避免 59.995% 被四舍五入成 60% 后漏判；
+    对外展示的 accuracy 才按 RATIO_DECIMALS 取整。
+    """
     candidates = []
     for chapter_id, bucket in tally.chapters.items():
-        accuracy = (
-            round(bucket.right / bucket.total, RATIO_DECIMALS)
-            if bucket.total
-            else 0.0
+        if bucket.total == 0 or bucket.right / bucket.total >= WEAK_POINT_THRESHOLD:
+            continue
+        title = tally.titles[chapter_id]
+        accuracy = round(bucket.right / bucket.total, RATIO_DECIMALS)
+        stats = tuple(
+            TypeStat(
+                question_type=kind,
+                right=value.right,
+                total=value.total,
+                score_sum=value.score_sum,
+                accuracy=(
+                    round(value.right / value.total, RATIO_DECIMALS)
+                    if value.total
+                    else 0.0
+                ),
+                average_score=(
+                    round(value.score_sum / value.total, RATIO_DECIMALS)
+                    if value.total
+                    else 0.0
+                ),
+            )
+            for kind, value in sorted(bucket.types.items())
         )
-        if accuracy < WEAK_POINT_THRESHOLD:
-            title = tally.titles[chapter_id]
-            stats = tuple(
-                TypeStat(
-                    question_type=kind,
-                    right=value.right,
-                    total=value.total,
-                    score_sum=value.score_sum,
-                )
-                for kind, value in sorted(bucket.types.items())
+        recent = sorted(bucket.recent, key=lambda item: item[0])
+        recent_count = len(recent)
+        recent_accuracy = (
+            round(
+                sum(int(is_correct) for _, is_correct in recent) / recent_count,
+                RATIO_DECIMALS,
             )
-            recent = sorted(bucket.recent, key=lambda item: item[0])
-            recent_count = len(recent)
-            recent_accuracy = (
-                round(
-                    sum(int(is_correct) for _, is_correct in recent) / recent_count,
-                    RATIO_DECIMALS,
-                )
-                if recent_count
-                else None
-            )
-            point = WeakPoint(
+            if recent_count
+            else None
+        )
+        candidates.append(
+            WeakPoint(
                 chapter_id=chapter_id,
                 chapter_title=title,
                 accuracy=accuracy,
-                reason="",
+                # 兜底文案按数据可得性分四档，只用这里已算好的统计拼装；
+                # 题型明细与错题主题同时进入接口的 typeStats/topics 字段。
+                reason=fallback(
+                    title,
+                    accuracy,
+                    answer_count=bucket.total,
+                    correct_count=bucket.right,
+                    type_stats=stats,
+                    topics=tuple(bucket.topics[:WEAK_TOPIC_LIMIT]),
+                    recent_accuracy=recent_accuracy,
+                    recent_count=recent_count,
+                ),
                 answer_count=bucket.total,
                 correct_count=bucket.right,
                 type_stats=stats,
@@ -442,7 +501,7 @@ def _weak(tally: _Tally) -> tuple[WeakPoint, ...]:
                 recent_count=recent_count,
                 topics=tuple(bucket.topics[:WEAK_TOPIC_LIMIT]),
             )
-            candidates.append(replace(point, reason=_rich_reason(point)))
+        )
 
     # 负的答题数用于实现“作答数降序”：数量越大，排序值越小。
     candidates.sort(key=lambda point: (point.accuracy, -point.answer_count, point.chapter_id))

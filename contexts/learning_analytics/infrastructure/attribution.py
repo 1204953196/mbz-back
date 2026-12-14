@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 
 from contexts.learning_analytics.domain.models import WeakPoint
 from contexts.learning_analytics.infrastructure.cache import ReasonCache
-from shared.common.exception.base import AppException
-from shared.common.util.json_util import try_parse_json
-from shared.infrastructure.llm.port import LLMPort
+from shared.common.util.json_util import safe_dumps
+from shared.infrastructure.llm.port import LLMPort, request_json
 from shared.infrastructure.observability.logging import get_logger
 
 logger = get_logger(__name__)
@@ -18,16 +18,45 @@ _PROMPT = """
 你是学习分析助手。根据给定章节的统计事实和错题主题，为每个章节生成一句具体、
 友善、有先后顺序的改进建议。必须引用至少一个具体题型事实；如果提供了 topics，
 还必须点名至少一个错题主题或核心概念。建议必须对应课程内容，不能只套用通用话术。
-给出两个与这些主题直接相关的可执行动作。
+给出两个与这些主题直接相关的可执行动作，整句不超过 60 个字。
 不能改变正确率，不能编造学生没有做过的行为，不要使用空泛的“多加练习”，
-不要提及价格、排名或其他学生。只输出 JSON：
+不要提及价格、排名或其他学生。只输出 JSON，不要任何解释文字：
 {"items":[{"chapterId":"章节ID","reason":"一句话建议"}]}
 """.strip()
 
-_MAX_REASON = 240
+#: 单条建议最多保留的字符数，比提示词要求的 60 字留出余量。
+_MAX_REASON = 160
+
+#: 单次归因的输出预算。3 个薄弱点 × 60 字中文 + JSON 结构，400 tokens 会被截断。
+_MAX_TOKENS = 1200
+
+#: 归因等待预算。学情看板是整页数据，模型慢于该预算就立刻回落确定性文案。
+_TIMEOUT_SECONDS = 6.0
+
+#: 归因调用放到独立线程池，模型 hang 住时不占用请求线程。
+_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="analytics-attribution")
+
 _PERCENT = re.compile(r"\d+(?:\.\d+)?%")
 _BLOCKED = re.compile(r"https?://|www\.|价格|收费|学费|排名|手机号|微信号")
 _CONCRETE = re.compile(r"多选题|论述题|场景题|代码填空|最近")
+
+
+def _percent(value: float) -> str:
+    """把 0～1 比率转成与统计口径一致的百分比文本。"""
+    return f"{round(float(value) * 100, 1):g}%"
+
+
+def _allowed_percents(point: WeakPoint) -> set[str]:
+    """模型允许引用的百分比集合。
+
+    章节正确率、最近若干题正确率和分题型正确率都是提示词里已经给出的事实，
+    引用它们不算改写数据；其他百分比一律视为编造。
+    """
+    allowed = {_percent(point.accuracy)}
+    if point.recent_accuracy is not None:
+        allowed.add(_percent(point.recent_accuracy))
+    allowed.update(_percent(item.accuracy) for item in point.type_stats if item.total)
+    return allowed
 
 
 def _clean(reason: object, point: WeakPoint) -> str | None:
@@ -35,10 +64,11 @@ def _clean(reason: object, point: WeakPoint) -> str | None:
 
     只接受不长的单行文本：
     - 连续空白压缩成一个空格；
-    - 最多保留第一句话；
     - 超过 160 字直接拒绝；
     - 拒绝链接、价格、排名和联系方式；
-    - 如果出现百分比，必须与当前章节正确率一致，防止模型改写事实。
+    - 必须引用题型事实或错题主题，避免空泛套话；
+    - 截断到第一句话；
+    - 出现的百分比必须是提示词里给出过的统计值，防止模型改写事实。
     """
     if not isinstance(reason, str):
         return None
@@ -60,8 +90,8 @@ def _clean(reason: object, point: WeakPoint) -> str | None:
             text = text[: index + 1]
             break
 
-    expected = f"{round(point.accuracy * 100, 1):g}%"
-    if any(value != expected for value in _PERCENT.findall(text)):
+    allowed = _allowed_percents(point)
+    if any(value not in allowed for value in _PERCENT.findall(text)):
         return None
     return text
 
@@ -69,14 +99,22 @@ def _clean(reason: object, point: WeakPoint) -> str | None:
 class LLMAttribution:
     """实现 WeakPointAttributionPort 的 LLM 适配器。
 
-    学情看板需要快速返回整页数据，因此该适配器只在当前请求调用一次模型，
-    不进行重试。调用失败或输出不合法时返回空映射，应用层会自动使用
-    domain 中已经生成的确定性兜底文案。
+    归因是学情看板的增强项，不是必需项：
+    - 输出解析失败由 ``request_json`` 重试一次并记 ``event=llm_parse_failed``；
+    - 超过等待预算、模型报错或输出不合规，一律返回空映射，
+      应用层与领域层已有的确定性文案继续生效，画像和趋势不受影响。
     """
 
-    def __init__(self, llm: LLMPort, cache: ReasonCache | None = None) -> None:
+    def __init__(
+        self,
+        llm: LLMPort,
+        cache: ReasonCache | None = None,
+        *,
+        timeout: float = _TIMEOUT_SECONDS,
+    ) -> None:
         self.llm = llm
         self.cache = cache or ReasonCache()
+        self.timeout = timeout
 
     def attribute(self, points: Sequence[WeakPoint]) -> Mapping[str, str]:
         """生成 chapterId 到一句话建议的映射。
@@ -102,50 +140,27 @@ class LLMAttribution:
         if not missing:
             return reasons
 
-        payload = [
-            {
-                "chapterId": point.chapter_id,
-                "chapterTitle": point.chapter_title,
-                "accuracy": point.accuracy,
-                "answerCount": point.answer_count,
-                "recentAccuracy": point.recent_accuracy,
-                "recentCount": point.recent_count,
-                "topics": list(point.topics),
-                "types": [
-                    {
-                        "type": item.question_type,
-                        "right": item.right,
-                        "total": item.total,
-                        "avgScore": round(item.score_sum / item.total, 4)
-                        if item.total
-                        else 0.0,
-                    }
-                    for item in point.type_stats
-                ],
-            }
-            for point in missing
-        ]
-        messages = [
-            {"role": "system", "content": _PROMPT},
-            {"role": "user", "content": str(payload)},
-        ]
         try:
-            result = self.llm.chat(
-                messages,
-                temperature=0.5,
-                max_tokens=400,
-                response_format="json_object",
+            data = _EXECUTOR.submit(self._ask, list(missing)).result(timeout=self.timeout)
+        except TimeoutError:
+            logger.warning(
+                "event=analytics_attribution_failed",
+                error_type="timeout",
+                timeout_seconds=self.timeout,
+                weak_points=len(missing),
             )
-        except (AppException, OSError, TimeoutError, ValueError) as exc:
+            return reasons
+        except Exception as exc:  # 归因失败不能影响整页看板
             logger.warning(
                 "event=analytics_attribution_failed",
                 error_type=type(exc).__name__,
                 weak_points=len(missing),
             )
             return reasons
+        if data is None:
+            return reasons
 
-        data = try_parse_json(result.content)
-        items = data.get("items") if isinstance(data, dict) else None
+        items = data.get("items")
         if not isinstance(items, list):
             logger.warning(
                 "event=analytics_attribution_failed",
@@ -167,6 +182,43 @@ class LLMAttribution:
                 reasons[chapter_id] = text
                 self.cache.put(self._key(point), text)
         return reasons
+
+    def _ask(self, points: Sequence[WeakPoint]) -> dict | None:
+        """在线程池中完成一次带重试的结构化请求。"""
+        payload = [
+            {
+                "chapterId": point.chapter_id,
+                "chapterTitle": point.chapter_title,
+                "accuracy": point.accuracy,
+                "answerCount": point.answer_count,
+                "recentAccuracy": point.recent_accuracy,
+                "recentCount": point.recent_count,
+                "topics": list(point.topics),
+                "types": [
+                    {
+                        "type": item.question_type,
+                        "right": item.right,
+                        "total": item.total,
+                        "accuracy": item.accuracy,
+                        "avgScore": item.average_score,
+                    }
+                    for item in point.type_stats
+                ],
+            }
+            for point in points
+        ]
+        messages = [
+            {"role": "system", "content": _PROMPT},
+            {"role": "user", "content": safe_dumps(payload) or str(payload)},
+        ]
+        return request_json(
+            self.llm,
+            messages,
+            temperature=0.5,
+            max_tokens=_MAX_TOKENS,
+            response_format="json_object",
+            required_keys=["items"],
+        )
 
     @staticmethod
     def _key(point: WeakPoint) -> str:

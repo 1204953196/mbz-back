@@ -13,7 +13,11 @@ from datetime import datetime
 
 @dataclass(frozen=True, slots=True)
 class StudentSeen:
-    """学生事实已出现，用于区分“学生不存在”和“学生无学习数据”两种情况。"""
+    """学生已进入本域。
+
+    事件源对任何 studentId 都会先投递它（课程平台已登录、本地还没同步也算），
+    因此它的存在只表示“有人来查学情”，不表示本地一定有这个学生的档案。
+    """
 
     event_id: str
     student_id: str

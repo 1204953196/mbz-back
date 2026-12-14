@@ -9,14 +9,19 @@ from contexts.sales_assistant.application.catalog import answer_catalog, iter_co
 from contexts.sales_assistant.application.support_turn import FaqAnswer
 from contexts.sales_assistant.domain.catalog_questions import (
     catalog_query,
+    is_technology_name,
     prerequisite_answer,
     prerequisite_target,
 )
 from contexts.sales_assistant.domain.contacts import redact_contacts
 from contexts.sales_assistant.domain.course_details import (
+    bare_course_name,
     course_detail_question,
     course_goal,
     course_name_key,
+    course_title_matches,
+    course_title_term,
+    unnamed_course_intro,
 )
 from contexts.sales_assistant.domain.direction import (
     DirectionState,
@@ -182,6 +187,7 @@ class SalesChat:
         ],
         course_intro: Callable[[str, str], str | None] | None = None,
         course_search: Callable[[str], list[tuple[str, str, str]]] | None = None,
+        title_groups: Callable[[str], set[tuple[str, str]]] | None = None,
     ) -> None:
         self._language = language
         self._courses = courses
@@ -191,6 +197,7 @@ class SalesChat:
         self._save_turn = save_turn
         self._course_intro = course_intro
         self._course_search = course_search
+        self._title_groups = title_groups
 
     def chat(self, turn: ChatTurn) -> ChatReply:
         key = f"sales:{turn.conversation_id}"
@@ -261,6 +268,13 @@ class SalesChat:
     def _course_inquiry(
         self, turn: ChatTurn, previous: DirectionState, last_course: str | None,
     ) -> ChatReply | None:
+        if not (turn.subject_id or turn.sub_subject_id) and unnamed_course_intro(turn.message):
+            if last_course:
+                return self._course_detail(turn, previous, (last_course, "intro", True))
+            return ChatReply(
+                turn.conversation_id, "您想了解哪门课程？请直接输入课程名，我可以为您介绍课程内容。",
+                replace(previous, intent=SalesIntent.COURSE_INTRO),
+            )
         target = prerequisite_target(turn.message, last_course)
         if target:
             return self._course_detail(turn, previous, (target, "requirements", True))
@@ -284,29 +298,47 @@ class SalesChat:
             answer = answer_catalog(self._courses, inquiry, previous, last_course)
             return ChatReply(turn.conversation_id, answer.reply, answer.state, answer.cards)
         detail = course_detail_question(turn.message, last_course)
-        return self._course_detail(turn, previous, detail) if detail else None
+        if detail:
+            return self._course_detail(turn, previous, detail)
+        name = bare_course_name(turn.message)
+        if not name or not self._title_groups:
+            return None
+        target = course_name_key(name)
+        try:
+            groups = self._title_groups(target)
+            if not groups and not is_technology_name(course_title_term(target)):
+                return None
+            for parent in self._courses.get_all_subject():
+                names = [parent["subjectName"], *(child["subSubjectName"] for child in parent["children"])]
+                if any(course_name_key(label) == target for label in names):
+                    return None
+        except InternalErrorException:
+            return None
+        return self._course_detail(turn, previous, (name, "intro", True), groups=groups)
 
     def _course_detail(
         self, turn: ChatTurn, previous: DirectionState, query: tuple[str, str, bool],
+        *, groups: set[tuple[str, str]] | None = None,
     ) -> ChatReply | None:
         name, field, explicit = query
         target = course_name_key(name)
+        state = replace(previous, intent=SalesIntent.COURSE_INTRO)
         matches = []
         try:
-            for subject, child, card in iter_courses(self._courses):
+            for subject, child, card in iter_courses(self._courses, groups=groups):
                 key = course_name_key(card["courseName"])
-                if key == target or (len(target) >= 4 and target in key):
+                if course_title_matches(target, card["courseName"], bare=groups is not None):
                     matches.append((key == target, subject, child, card))
         except InternalErrorException:
             if explicit:
-                return ChatReply(turn.conversation_id, "课程目录暂时查询失败，请稍后重试。", previous)
+                return ChatReply(turn.conversation_id, "课程目录暂时查询失败，请稍后重试。", state)
             return None
         exact = [item for item in matches if item[0]]
         matches = exact or matches
         if not matches:
-            if explicit:
+            if explicit or (field == "intro" and is_technology_name(course_title_term(target))):
                 reply = f"没有找到《{name}》。请核对课程全名。" + CONTACT_OPTION
-                return ChatReply(turn.conversation_id, reply, previous)
+                return ChatReply(turn.conversation_id, reply, state)
             return None
         if len(matches) > 1:
             options = []
@@ -316,7 +348,7 @@ class SalesChat:
                 options.append(f"{title}（{direction}）" if direction else title)
             names = "、".join(options)
             reply = f"有多门课程符合您提供的名称，包括{names}。请问您想了解哪一门？"
-            return ChatReply(turn.conversation_id, reply, previous)
+            return ChatReply(turn.conversation_id, reply, state)
         _, parent, child, card = matches[0]
         duration = card.get("durationMinutes")
         intro = card.get("intro")
@@ -324,7 +356,7 @@ class SalesChat:
             try:
                 original = self._course_intro(card["courseId"], card["courseName"])
             except InternalErrorException:
-                return ChatReply(turn.conversation_id, "课程简介暂时查询失败，请稍后重试。", previous)
+                return ChatReply(turn.conversation_id, "课程简介暂时查询失败，请稍后重试。", state)
             intro = sanitize_course_intro(original) or intro
         if field == "duration":
             fact = f"的课程时长为 {duration} 分钟。" if duration else "的时长待确认，请联系工作人员核实。"

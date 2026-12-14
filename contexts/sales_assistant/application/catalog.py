@@ -26,6 +26,7 @@ class CatalogAnswer:
 
 def iter_courses(
     courses: CourseApiPort, *, within: DirectionState | None = None,
+    groups: set[tuple[str, str]] | None = None,
 ) -> Iterator[tuple[dict, dict, dict]]:
     """仅用当前目录中的成对分类 ID 读课程，每轮都验证选中方向和课程是否仍存在。"""
     for subject in courses.get_all_subject():
@@ -33,6 +34,8 @@ def iter_courses(
             continue
         for child in subject["children"]:
             if within and child["subSubjectId"] != within.sub_subject_id:
+                continue
+            if groups is not None and (subject["subjectId"], child["subSubjectId"]) not in groups:
                 continue
             cards = courses.get_front_course_list(subject["subjectId"], child["subSubjectId"])
             for card in cards:

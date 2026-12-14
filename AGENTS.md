@@ -56,7 +56,7 @@ Start-Service MySQL80        # 未启动时执行
 .venv\Scripts\python.exe -m alembic upgrade head
 .venv\Scripts\python.exe -m scripts.seed_data
 .venv\Scripts\python.exe -m uvicorn api.main:app --reload
-.venv\Scripts\python.exe -m api.practice_worker   # 仅生产/多进程：先设 PRACTICE_WORKER_INLINE=false；开发环境由 API 内联启动
+.venv\Scripts\python.exe -m api.practice_worker   # 生产：设 APP_ENV=prod 后由进程管理器启动；开发环境由 API 内联启动
 .venv\Scripts\python.exe -m pytest -q --cov=shared --cov=api --cov=contexts --cov-report=term-missing
 .venv\Scripts\python.exe -m pytest contexts/<你的context> -q
 .venv\Scripts\lint-imports.exe
@@ -84,3 +84,11 @@ Start-Service MySQL80        # 未启动时执行
 - [ ] 没动别人的目录；改契约的已找组长并标注版本
 - [ ] `pytest` 全绿 + 覆盖率 ≥ 80% + `lint-imports` 通过 + `ruff check` 无错
 - [ ] 没提交 `.env` / 密钥；没引入 SQLite 替身；没新增本期范围外的功能
+
+## 生产部署（必须同时运行 API 和 Worker）
+
+- 本地开发：`APP_ENV=dev`，API 自动内联练习 Worker
+- 生产：`APP_ENV=prod`，内联 Worker 会被强制关闭
+- 生产必须由进程管理器同时启动 API 和至少一个 `python -m api.practice_worker`
+- systemd 模板：`deploy/systemd/`；步骤：`deploy/DEPLOY.md`
+- 只启动 API 会让练习任务一直 `queued`，禁止这样做

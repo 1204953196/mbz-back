@@ -16,7 +16,12 @@ from langgraph.func import task
 from langgraph.graph import END, START, StateGraph
 from pydantic import Field
 
-from contexts.exam_paper_generation.domain.blueprint import ability_levels, coverage, question_key
+from contexts.exam_paper_generation.domain.blueprint import (
+    ability_levels,
+    coverage,
+    question_key,
+    stem_key,
+)
 from contexts.exam_paper_generation.domain.context import Budget, public_material, windows
 from contexts.exam_paper_generation.domain.material import clean, code_blank
 from contexts.self_practice.domain.ports import Question, QuestionPlan
@@ -247,6 +252,7 @@ def _batches(state: GenerationState) -> dict:
 def _merge(state: GenerationState) -> dict:
     accepted = list(state.get("accepted", []))
     seen = {question_key(q) for q in accepted}
+    seen_stems = {stem_key(q) for q in accepted}
     failures: Counter[str] = Counter(state.get("failures", {}))
     pending = []
     batches = []
@@ -262,12 +268,14 @@ def _merge(state: GenerationState) -> dict:
                 dropped["invalid_question"] += 1
                 continue
             key = question_key(question)
-            if key in seen:
+            stem = stem_key(question)
+            if key in seen or stem in seen_stems:
                 dropped["duplicate"] += 1
             elif not remaining:
                 dropped["over_limit"] += 1
             else:
                 seen.add(key)
+                seen_stems.add(stem)
                 accepted.append(question)
                 remaining -= 1
         if remaining:
@@ -328,16 +336,27 @@ def _finish(state: GenerationState) -> dict:
     if not state.get("code_planned"):
         planned["code_fill"] = 0
     missing = sum(max(0, planned[kind] - counts[kind]) for kind in KIND_ORDER)
-    # 题量只用于计划、限量和一次补题。非空试卷按实际题目发放和计分。
+    # 题量只用于计划、限量和补题。非空试卷按实际题目发放和计分。
     if not questions:
         raise LLMInvalidOutputException("没有可发放的题目，未占用次数")
-    if any(
-        not q.get("teaching", {}).get("evidence_verified")
-        or not q["teaching"].get("source_refs")
-        or (state["exam"] and (q.get("review_degraded") or not q["teaching"].get("semantic_verified")))
-        for q in questions
-    ):
-        raise LLMInvalidOutputException("来源或审核状态不完整，未发卷")
+
+    def complete(question: dict) -> bool:
+        teaching = question.get("teaching") or {}
+        base = bool(teaching.get("evidence_verified") and teaching.get("source_refs"))
+        if not state["exam"]:
+            return base
+        return base and not question.get("review_degraded") and bool(teaching.get("semantic_verified"))
+
+    verified = [question for question in questions if complete(question)]
+    degraded = [question for question in questions if not complete(question)]
+    # 考试审核整体不可用且没有任何通过语义核题的题目时仍然回滚重试；
+    # 单题缺少来源/证据时不再整卷失败，改为带降级标记发卷。
+    if state["exam"] and failures.get("review_unavailable") and not verified:
+        raise LLMUnavailableException("考试审核服务暂不可用，未发卷且未占用次数，请重试")
+    for question in degraded:
+        question["review_degraded"] = True
+    questions = verified + degraded
+    counts = Counter(question["question_type"] for question in questions)
     questions.sort(key=lambda q: (KIND_ORDER.index(q["question_type"]), q["stem"]))
     distribution = dict(Counter((q.get("teaching") or {}).get("observed", "未知") for q in questions))
     logger.info(
@@ -345,6 +364,8 @@ def _finish(state: GenerationState) -> dict:
         planned=planned,
         actual=dict(counts),
         missing=missing,
+        verified=len(verified),
+        degraded=len(degraded),
         difficulty=distribution,
         exam=state["exam"],
     )

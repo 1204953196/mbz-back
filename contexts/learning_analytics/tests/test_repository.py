@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import Decimal
 
+import pytest
 from sqlalchemy import event
 from sqlalchemy.orm import Session
 
@@ -15,8 +16,14 @@ from contexts.learning_analytics.domain.events import (
     VideoAvailable,
     VideoCompleted,
 )
+from contexts.learning_analytics.domain.models import (
+    CatalogCourse,
+    CatalogVideo,
+    CourseCatalog,
+)
 from contexts.learning_analytics.infrastructure.event_source import EventSource
 from contexts.learning_analytics.infrastructure.repository import AnalyticsRepo
+from shared.common.exception.base import InternalErrorException, UnauthorizedException
 from shared.infrastructure.db.models.chapters import Chapter
 from shared.infrastructure.db.models.practice_answers import PracticeAnswer
 from shared.infrastructure.db.models.practice_questions import PracticeQuestion
@@ -147,9 +154,15 @@ def seed(db: Session) -> None:
     db.flush()
 
 
-def test_missing_student_returns_none(db_session: Session) -> None:
-    """学生不存在时不伪造空快照，由应用层转换成 404。"""
-    assert AnalyticsRepo(db_session).load("stu_missing") is None
+def test_unsynchronized_student_returns_empty_snapshot(db_session: Session) -> None:
+    """课程平台已登录但本地未同步时，返回空画像而不是 404。"""
+    data = AnalyticsRepo(db_session).load("stu_missing")
+
+    assert data is not None
+    assert data.course_count == 0
+    assert data.completed_video_count == 0
+    assert data.total_video_count == 0
+    assert data.answers == ()
 
 
 def test_load_uses_purchase_scope_and_submitted_answers(db_session: Session) -> None:
@@ -235,3 +248,111 @@ def test_source_emits_domain_events_without_context_models(db_session: Session) 
     assert [item.question_type for item in answers] == ["multi_choice", "short_answer"]
     assert answers[0].question_text == "Go 中变量声明使用哪个运算符？"
     assert all(item.practice_id == "pr_done" for item in answers)
+
+
+class FakeCatalog:
+    """固定返回一份课程目录，模拟课程平台真实响应。"""
+
+    def __init__(self, catalog: CourseCatalog) -> None:
+        self.catalog = catalog
+
+    def load(self, student_id: str) -> CourseCatalog:
+        return self.catalog
+
+
+class FailingCatalog:
+    """按需抛出指定异常，验证降级与透传分支。"""
+
+    def __init__(self, error: Exception) -> None:
+        self.error = error
+
+    def load(self, student_id: str) -> CourseCatalog:
+        raise self.error
+
+
+def test_catalog_drives_course_and_video_counts(db_session: Session) -> None:
+    """有真实课程目录时，已购课程数与课件总数必须来自上游而不是缓存表。"""
+    seed(db_session)
+    catalog = CourseCatalog(
+        courses=(
+            CatalogCourse("1947866074820304898", "Transformer 实战"),
+            CatalogCourse("1947866074820304899", "Go 工程实践"),
+        ),
+        videos=tuple(
+            CatalogVideo(
+                video_id=f"20386187147342561{index:02d}",
+                course_id="1947866074820304898",
+                chapter_id="1949536597392482305",
+                chapter_title=f"第{index // 4 + 1}章",
+            )
+            for index in range(8)
+        ),
+    )
+
+    data = AnalyticsRepo(db_session, FakeCatalog(catalog)).load("stu_lgs")
+
+    assert data is not None
+    assert data.course_count == 2
+    assert data.total_video_count == 8
+    # 本地缓存的 course-a / video-a1 不再参与统计，但作答事实仍然保留。
+    assert len(data.answers) == 2
+
+
+def test_catalog_chapter_title_overrides_cached_table(db_session: Session) -> None:
+    """作答的章节名必须用真实课件映射，不能被本地缓存表里的脏标题覆盖。"""
+    seed(db_session)
+    catalog = CourseCatalog(
+        courses=(CatalogCourse("course-a", "Go 工程实践"),),
+        videos=(
+            CatalogVideo(
+                video_id="video-a1",
+                course_id="course-a",
+                chapter_id="chapter-a",
+                chapter_title="Transformer 基础模型",
+            ),
+        ),
+    )
+
+    data = AnalyticsRepo(db_session, FakeCatalog(catalog)).load("stu_lgs")
+
+    assert data is not None
+    assert data.answers[0].chapter_title == "Transformer 基础模型"
+
+
+def test_catalog_failure_degrades_to_cache(db_session: Session) -> None:
+    """课程平台不可用时退回本地缓存，画像不能整页消失。"""
+    seed(db_session)
+
+    data = AnalyticsRepo(
+        db_session,
+        FailingCatalog(InternalErrorException("课程平台接口不可用")),
+    ).load("stu_lgs")
+
+    assert data is not None
+    assert data.course_count == 1
+    assert data.total_video_count == 2
+    assert data.answers[0].chapter_title == "Go 基础"
+
+
+def test_catalog_unauthorized_is_not_swallowed(db_session: Session) -> None:
+    """凭证失效必须向上抛出，由接口层提示重新登录。"""
+    seed(db_session)
+
+    with pytest.raises(UnauthorizedException):
+        AnalyticsRepo(
+            db_session,
+            FailingCatalog(UnauthorizedException("课程平台登录已失效")),
+        ).load("stu_lgs")
+
+
+def test_catalog_without_videos_reports_zero_total(db_session: Session) -> None:
+    """上游课程存在但课件为空时，课件总数就是 0，不能沿用缓存表数字。"""
+    seed(db_session)
+    catalog = CourseCatalog(courses=(CatalogCourse("course-a", "Go 工程实践"),))
+
+    data = AnalyticsRepo(db_session, FakeCatalog(catalog)).load("stu_lgs")
+
+    assert data is not None
+    assert data.course_count == 1
+    assert data.total_video_count == 0
+    assert data.completed_video_count == 0

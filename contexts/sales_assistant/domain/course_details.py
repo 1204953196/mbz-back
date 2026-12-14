@@ -3,6 +3,7 @@
 import re
 import unicodedata
 
+from .catalog_questions import is_technology_name, matches_technology
 from .contacts import declines_contact, has_capture_request, redact_contacts
 
 _INTRO = re.compile(
@@ -10,13 +11,27 @@ _INTRO = re.compile(
     r"(?:介绍|讲解|讲讲|说说|了解(?=一下|《))(?:一下|下)?\s*(?P<name>.*?)\s*(?:吗|呢)?[？?。！!]*"
 )
 _QUESTION = re.compile(
-    r"(?:请问一下|请问|我想了解一下|我想知道|想问一下)?\s*"
+    r"(?:请问一下|请问|我想了解一下|我想知道|想问一下|(?:我)?想看一下)?\s*"
     r"(?P<target>.+?)\s*(?:这门课(?:程)?|这堂课|这门|的课程|的课|课程|的)?\s*"
     r"(?P<field>(?:总?时长(?:是?(?:多少(?:分钟|小时)?|多久|多长))?|(?:一共|总共)?(?:需要|有|要|是)?"
-    r"(?:多长时间|多久|多少分钟|几个小时)|(?:主要|具体)?(?:讲|学)(?:些什么|了什么|什么)"
-    r"|课程简介|简介|课程介绍|课程内容|(?:能不能|可以)?(?:详细)?介绍(?:一下)?))"
+    r"(?:多长时间|多久|多少分钟|几个小时)|(?:主要|具体)?(?:讲|学)了?(?:些什么|什么(?:内容)?|哪些内容)"
+    r"|(?:课程简介|简介|课程介绍|课程内容)(?:是什么|有哪些)?|(?:能不能|可以)?(?:详细)?介绍(?:一下)?))"
     r"(?:啊|呀|呢|吗)?[？?。！!\s]*"
 )
+
+
+def unnamed_course_intro(message: str) -> bool:
+    """只要求简介，未指定课程。由会话层决定追问课名还是沿用上一门课。"""
+    text = unicodedata.normalize("NFKC", message).strip()
+    intro = _INTRO.fullmatch(text)
+    if intro:
+        text = intro["name"].strip()
+        if re.fullmatch(r"(?:你们的?|[这那][门节堂])?课程?", text):
+            return True
+    return bool(re.fullmatch(
+        r"(?:(?:我)?想看(?:一下)?)?(?:[这那][门节堂]课程?的?)?(?:课程)?(?:简介|介绍|详情)"
+        r"(?:是什么)?[?。!]*", text,
+    ))
 
 
 def course_detail_question(message: str, last_course: str | None = None) -> tuple[str, str, bool] | None:
@@ -28,14 +43,16 @@ def course_detail_question(message: str, last_course: str | None = None) -> tupl
     intro = _INTRO.fullmatch(text)
     if intro and not intro["name"].strip():
         return (last_course, "intro", True) if last_course else None
-    if intro and not _QUESTION.fullmatch(text):
+    if intro:
         name = intro["name"].strip()
         if name in {"课", "课程", "课程列表", "课程目录", "课程方向"}:
             return None
-        text = name + "简介"
+        text = name if _QUESTION.fullmatch(name) else name + "简介"
     elif re.fullmatch(r"《[^《》]+》[？?。]*", text):
         text = text.rstrip("？?。") + "简介"
-    if last_course and re.fullmatch(r"(?:(?:主要|具体)?(?:讲|学)什么|课程简介|课程详情)[？?。]*", text):
+    if last_course and re.fullmatch(
+        r"(?:(?:主要|具体)?(?:讲|学)什么|(?:课程)?(?:简介|介绍|详情)(?:是什么)?)[？?。]*", text,
+    ):
         return last_course, "intro", True
     match = _QUESTION.fullmatch(text)
     if not match:
@@ -79,6 +96,45 @@ def course_goal(message: str) -> str | None:
 
 def course_name_key(name: str) -> str:
     return "".join(unicodedata.normalize("NFKC", name).casefold().split())
+
+
+def bare_course_name(message: str) -> str | None:
+    """单独粘贴的文字只作为查名候选，必须命中在售课程才能改变会话。"""
+    text = unicodedata.normalize("NFKC", message).strip().rstrip("。!?").strip()
+    if not re.fullmatch(r"[\w +#&.():/-]{2,255}", text) or not re.search(r"[^\W\d_]", text):
+        return None
+    if re.search(r"(?:吗|呢|什么|怎么办|多久|多少钱|多少元|如何报名)$", text):
+        return None
+    if has_capture_request(text) or declines_contact(text) or redact_contacts(text) != text:
+        return None
+    return re.sub(r"^(?:我)?想了解\s*", "", text) or None
+
+
+def course_title_term(target: str) -> str:
+    """用户常在课名后另加“课程”。保留原名供精确匹配，缩短的词仅用于找候选。"""
+    return re.sub(r"(?:这门|相关|的)?课程?$", "", target) or target
+
+
+def course_title_matches(target: str, title: str, *, bare: bool) -> bool:
+    """完整名称优先。单独输入简称时匹配标题首尾，避免将日常词误作课名。"""
+    key = course_name_key(title)
+    if target == key:
+        return True
+    if bare:
+        target = course_title_term(target)
+        if target == key:
+            return True
+    if is_technology_name(target):
+        if matches_technology(title, target):
+            return True
+        if target in {"java", "go", "golang", "ai"}:
+            return False
+    if len(target) < 4 and target not in {"c++", "git", "vue"}:
+        return False
+    if not bare:
+        return target in key
+    stem = re.sub(r"^第[一二三四五六七八九十百零\d]+模块:?", "", key)
+    return stem.startswith(target) or (len(target) >= 4 and stem.endswith((target, f"({target})")))
 
 
 def _topic_overlap(topic: str, text: str) -> float:

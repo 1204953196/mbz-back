@@ -16,18 +16,25 @@ from contexts.sales_assistant.infrastructure.course_api import (
     LocalCourseApiAdapter,
     open_course_api,
 )
-from scripts.seed_data import COURSE_ID, COURSE_SEED, LEGACY_GO_ID, prepare_sales_catalog, seed_courses
+from scripts.seed_data import (
+    CHAPTER_ID,
+    COURSE_ID,
+    COURSE_SEED,
+    LEGACY_GO_ID,
+    prepare_sales_catalog,
+    seed_courses,
+)
 from shared.common.exception.base import InternalErrorException
 from shared.infrastructure.config import get_settings
+from shared.infrastructure.db.models.chapters import Chapter
 from shared.infrastructure.db.models.courses import Course
 from shared.infrastructure.db.models.student_courses import StudentCourse
-from shared.infrastructure.db.models.students import Student
 
 
 def test_both_startups_can_seed_from_an_empty_mysql_snapshot(sales_db):
     # 保证至少一条课程以外的演练记录也需要首次插入。
     with sales_db.begin() as connection:
-        connection.execute(delete(Student).where(Student.id == "stu_1001"))
+        connection.execute(delete(Chapter).where(Chapter.id == CHAPTER_ID))
     with Session(sales_db) as first, Session(sales_db) as second:
         # 两个入口在任一方提交前都读到了空目录。第二个事务随后继续使用旧快照。
         for session in (first, second):
@@ -35,7 +42,7 @@ def test_both_startups_can_seed_from_an_empty_mysql_snapshot(sales_db):
         assert prepare_sales_catalog(first) == 40
         assert prepare_sales_catalog(second) == 40
         assert second.scalar(select(func.count()).select_from(Course)) == 40
-        assert second.get(Student, "stu_1001") is not None
+        assert second.get(Chapter, CHAPTER_ID) is not None
 
 
 def test_legacy_catalog_upgrade_keeps_go_enrollment_and_newer_course_fields(sales_db):

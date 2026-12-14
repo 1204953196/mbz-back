@@ -38,6 +38,8 @@ htmlcov/
 data/*.db
 data/*.db-journal
 data/chunks.jsonl
+# 本地数据库备份（mysqldump 产物，含真实学员数据，不入库）
+backups/
 # 后台知识库运行时产物：上传原文件与向量索引目录（构建产物，不入库）
 data/kb/
 
@@ -62,3 +64,6 @@ Thumbs.db
 
 
 .codebuddy/
+
+# 本地工作区数据（记忆/缓存），不提交
+.workbuddy/
