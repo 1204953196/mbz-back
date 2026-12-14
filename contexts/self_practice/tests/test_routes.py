@@ -49,7 +49,9 @@ def test_practice_routes_use_frozen_paths_and_fields():
             },
         )
         assert start.json()["data"]["practiceId"] == "pr_test"
-        service.start.assert_called_once_with("stu", "course", ["2038618714734256130"], "教材")
+        service.start.assert_called_once_with(
+            "stu", "course", ["2038618714734256130"], "教材", course_title=None
+        )
         exam = client.post(
             f"{base}/chapter-exam",
             json={

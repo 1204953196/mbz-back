@@ -200,6 +200,34 @@ def test_real_mysql_quota_submit_and_review(mysql_case):
         assert db.scalar(select(func.count()).select_from(PracticeAnswer)) >= 1
 
 
+def test_reserve_creates_student_placeholder_for_upstream_account(mysql_case):
+    factory, *_ = mysql_case
+    student = "203" + str(int(uuid4().hex[:12], 16)).zfill(15)
+    practice_id = "pr_" + uuid4().hex
+    try:
+        with factory() as db:
+            repo = PracticeRepository(db)
+            repo.reserve(
+                repo.new_session(
+                    id=practice_id,
+                    student_id=student,
+                    course_id="course",
+                    course_title="课程",
+                    chapter_id="chapter",
+                    session_type="practice",
+                    video_ids=[],
+                    status="in_progress",
+                    question_count=0,
+                )
+            )
+        with factory() as db:
+            assert db.get(Student, student).name == "课程平台学员"
+    finally:
+        with factory.begin() as db:
+            db.execute(delete(PracticeSession).where(PracticeSession.student_id == student))
+            db.execute(delete(Student).where(Student.id == student))
+
+
 def test_http_course_to_practice_and_exam_with_real_mysql(mysql_case, monkeypatch):
     """以真实路由和数据库验收课程素材、两类试卷、成绩与回顾。"""
     factory, student, course, video, chapter = mysql_case
@@ -210,6 +238,11 @@ def test_http_course_to_practice_and_exam_with_real_mysql(mysql_case, monkeypatc
         if request.url.path == "/educenter/member/getMemberInfo":
             identity = student if request.headers["token"] == "local-session" else "other-student"
             data = {"userInfo": {"id": identity}}
+        elif request.url.path == "/eduservice/coursefront/getUsersCourseList/1/8":
+            data = {
+                "items": [{"courseId": course, "course": {"id": course, "title": "事务测试课程"}}],
+                "pages": 1,
+            }
         else:
             assert request.url.path == f"/eduvod/video/getFrontVideoList/{course}/1/15"
             data = {

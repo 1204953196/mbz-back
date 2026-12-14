@@ -176,6 +176,7 @@ def enqueue_start(
         [video.video_id for video in request.videos],
         request.course_document,
         defer=lambda payload: tasks.enqueue(task_id, student, "generate", fields, payload),
+        course_title=request.course_title,
     )
     if "practice_id" in result:
         return _resumed_response(result)
@@ -202,6 +203,7 @@ def enqueue_exam(
         request.chapter_id,
         [video.model_dump() for video in request.videos],
         defer=lambda payload: tasks.enqueue(task_id, student, "generate", fields, payload),
+        course_title=request.course_title,
     )
     if "practice_id" in result:
         return _resumed_response(result)
@@ -258,6 +260,7 @@ def start(request: PracticeStartRequest, identity: Identity, service: Service) -
         request.course_id,
         [video.video_id for video in request.videos],
         request.course_document,
+        course_title=request.course_title,
     )
     return ok(PracticeStartResponse.model_validate(data))
 
@@ -282,6 +285,7 @@ def chapter_exam(request: ChapterExamRequest, identity: Identity, service: Servi
         request.course_id,
         request.chapter_id,
         [video.model_dump() for video in request.videos],
+        course_title=request.course_title,
     )
     return ok(PracticeStartResponse.model_validate(data))
 
