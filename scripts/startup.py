@@ -1,4 +1,4 @@
-"""本地启动入口：迁移 -> 种子数据 -> uvicorn。
+"""本地启动入口：迁移 -> 种子数据 -> uvicorn（开发环境内含练习 Worker）。
 
 一条命令把本地环境拉起来：
 
@@ -7,6 +7,8 @@
 设计要点：
 - 迁移走 Alembic（组长唯一 DDL 出口），不依赖 create_all；
 - 种子数据幂等（按主键覆盖），可重复执行；
+- 练习出题是异步任务；开发环境下 API 会在进程内自动启动练习 Worker，
+  无需额外开第二个终端。需要独立 Worker 时设置 PRACTICE_WORKER_INLINE=false；
 - 用 Python 入口而不是 shell 脚本，避免 Windows 开发机上的 CRLF 换行问题。
 """
 

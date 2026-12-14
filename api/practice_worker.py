@@ -1,5 +1,6 @@
 """练习专用后台进程。启动：python -m api.practice_worker。"""
 
+from threading import Event
 from time import sleep
 
 from api.contracts.practice import PracticeStartResponse, PracticeSubmitResponse
@@ -102,7 +103,8 @@ def _execute(tasks: PracticeTasks, task: dict, usage: PracticeUsage) -> None:
         tasks.finish(task, error={"code": error.code, "message": error.message})
 
 
-def main() -> None:
+def run_worker(stop: Event | None = None) -> None:
+    """领取并执行练习任务；传入 stop 后可在同一进程内作为后台线程运行。"""
     configure_logging()
     settings = get_settings()
     # 一道主观题可能请求两次，每次都可能触发供应商重试。
@@ -112,7 +114,7 @@ def main() -> None:
     )
     llm = get_llm()
     logger.info("practice_worker_started", lease_seconds=int(tasks.lease_duration.total_seconds()))
-    while True:
+    while stop is None or not stop.is_set():
         try:
             task = tasks.claim()
             if task is not None:
@@ -122,6 +124,10 @@ def main() -> None:
             # 短暂的数据库或进程故障保留检查点；租约到期后由健康工作进程接手。
             logger.error("practice_worker_failed", error_type=type(error).__name__)
         sleep(1)
+
+
+def main() -> None:
+    run_worker()
 
 
 if __name__ == "__main__":

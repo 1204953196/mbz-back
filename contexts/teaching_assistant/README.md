@@ -35,9 +35,14 @@ teaching_assistant/
 
 - **切块（Markdown）**：按 `#` / `##` / `###` 标题层级切分，保留 `headingPath`；单块 ≤ 800 字（`CHUNK_MAX_CHARS`）；相邻块 50 字重叠（`CHUNK_OVERLAP_CHARS`）；每块含 `chunkId` / `text` / `headingPath` / `chapterId` / `docId` / `title`。
 - **切块（PDF 课件）**：`infrastructure/pdf_ingest.py` 按页抽取后滑窗切块，默认 `max_chars=800`、`overlap=80`；embedding 用本地 `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2`（CPU + `local_files_only=True`），产物落 `docs/vector_index/`（`chunks.jsonl` / `embeddings.npy` / `manifest.json`）。**两套切块参数彼此独立**：Markdown 重叠 50、PDF 重叠 80。
-- **检索**：走 `shared.infrastructure.retrieval.port.RetrievalPort`，HTTP / CLI 默认使用 `VectorRetrievalImpl`（本地 PDF 向量索引，集合名 `teaching_assistant_pdfs`）；默认 `threshold=0.45`（`VECTOR_SCORE_THRESHOLD`，HTTP 固定取 `max(RETRIEVAL_THRESHOLD, 0.45)`）、`topK=5`。
-- **二级检索（fallback）**：一级阈值 0.45 一个片段都没命中、且 `fallback_threshold=0.30`（`FALLBACK_SCORE_THRESHOLD`）确实更低时，自动降到 0.30 再检索一次，把候选片段交给 LLM 裁决相关性。命中时记 `retrievalPass=fallback` + `event=teaching_retrieval_second_pass`，正常路径为 `retrievalPass=primary`。0.30 只是"候选下限"而非回答阈值——无关问题常落在 0.26~0.37，最终是否回答仍由 LLM 依据片段判定，避免把噪音当答案。
-- **检索不可用时的降级**：索引缺失或 embedding 模型加载失败 → `get_vector_retrieval` 打 **ERROR** 日志并返回 `UnavailableRetrieval`（一律空结果）。**刻意不退回 `data/chunks.jsonl` 等通用语料**——那是别的课程内容，混用会答非所问。
+- **检索（两条链路）**：
+  1. `teaching_kb` 已发布 active 版本时，HTTP 优先走后台资料库（集合 `teaching_kb`，D-19），底座由 `KB_VECTOR_STORE` 决定：`local`（默认，本地 `.npy`）或 `milvus`（部署用 Milvus Lite；只影响后台资料库链路，PDF 索引链路不动）；
+  2. 没有 active 版本（新环境还没迁库）→ 打 `event=kb_legacy_index_fallback` **ERROR** 日志，回落到既有 PDF 索引 `VectorRetrievalImpl`（集合 `teaching_assistant_pdfs`），日志给出 `scripts/import_teaching_corpus.py` 迁库提示，不做无声降级。
+  阈值 / topK 来自 `kb_retrieval_settings`：助教库阈值下限 `0.45`（`TEACHING_MIN_THRESHOLD`），topK 默认 `5`；后台改配置读时生效。
+- **二级检索（fallback）**：一级阈值（默认 0.45）一个片段都没命中、且 `fallback_threshold=0.30`（`FALLBACK_SCORE_THRESHOLD`）确实更低时，自动降到 0.30 再检索一次，把候选片段交给 LLM 裁决相关性。命中时记 `retrievalPass=fallback` + `event=teaching_retrieval_second_pass`，正常路径为 `retrievalPass=primary`。0.30 只是"候选下限"而非回答阈值——无关问题常落在 0.26~0.37，最终是否回答仍由 LLM 依据片段判定，避免把噪音当答案。
+- **检索不可用时的降级**：
+  - PDF 链路：索引缺失或 embedding 模型加载失败 → `get_vector_retrieval` 打 ERROR 并返回 `UnavailableRetrieval`（空结果），**刻意不退回 `data/chunks.jsonl` 等通用语料**——那是别的课程内容；
+  - `teaching_kb` 链路：有 active 版本但底座（Milvus / 本地索引）不可用 → 显式空检索 + ERROR，**不回落到 PDF 旧索引**（D-19：不静默降级）。
 - **无命中兜底**：两级检索都为空 → 固定话术 `FALLBACK_ANSWER`，`answered=false`、`sources=[]`，不调 LLM，`reason=no_chunks`，绝不编造课件外内容。
 - **LLM 不可用 / 输出不可解析兜底**：检索命中但 LLM 抛 `LLMUnavailableException`，或 `request_json` 重试 1 次后仍返回 `None` → **不报错**，直接返回最相关片段的课件原文摘录：`EXTRACT_NOTICE` + 片段（超 `EXTRACT_MAX_CHARS=300` 字截断加 `…`）+ `（依据：headingPath/title）`，`answered=true`、`sources=[该片段]`，`reason=llm_unavailable` / `llm_parse_failed`。摘录确定、可溯源，`answered=true` 表示"有内容可看"。
 - **多轮上下文**：答疑前读取同会话最近 `HISTORY_LIMIT` 条消息（`list_recent_messages`），注入 prompt 用于理解指代与追问；历史只用于理解，不作为课件依据。读历史失败自动降级为单轮问答。
@@ -53,7 +58,14 @@ teaching_assistant/
 - **落库失败不丢答案**：仓库把 `SQLAlchemyError` 包成 `ConversationStoreException`；写失败时用例记 `event=teaching_persist_failed` 并**照常返回答案**（token 已花，不因落库失败丢掉结果）。
 - **权限**：本期只校验 `studentId` 非空（不允许游客）；登录 token / 课程答疑权限校验待后续接入。
 - **历史分页**：`ConversationRepositoryPort` 提供 `list_messages` / `list_conversations` / `list_recent_messages`（后者仅供多轮上下文内部使用），**不新增 HTTP 路由**（02 文档冻结的 9 个接口里没有历史接口）。
-- **top_k / 阈值**：全部集中在 `domain/constants.py`（主阈值 0.45、二级阈值 0.30、`topK=5`），用例构造参数可覆盖；`fallback_threshold=None` 可关闭二级检索，`Settings.retrieval_threshold` 只会把主阈值抬高（与 0.45 取大）。
+- **top_k / 阈值**：HTTP 走 `_effective_config()` → `load_kb_settings("teaching")`，有配置行用行值、无行用默认（阈值下限 0.45、topK=5）；`/console/ask` 的 `threshold/topK` 参数可临时覆盖。CLI / 用例仍可用 `domain/constants.py` 的 `VECTOR_SCORE_THRESHOLD=0.45`、`FALLBACK_SCORE_THRESHOLD=0.30`、`DEFAULT_TOP_K=5`；`fallback_threshold=None` 可关闭二级检索。
+
+## 资料库与 Milvus（可选底座）
+
+- 迁库：`python -m scripts.import_teaching_corpus`（先 `alembic upgrade head`；后台发布 active 版本后 HTTP 才会优先用 `teaching_kb`）；
+- 选择底座：`KB_VECTOR_STORE=local`（默认，本地 `.npy`）/ `milvus`；Milvus 还需 `MILVUS_URI`（部署用 Milvus Lite，换完整版只改这里）、`MILVUS_TIMEOUT`；
+- 后台建库与线上检索必须同底座，切换后要重建索引；
+- 教学自有 PDF 索引链路不变：`docs/vector_index` + `VectorRetrievalImpl`，不要求 Milvus。
 
 ## 切块 CLI
 
@@ -79,7 +91,7 @@ FAQ 等通用语料可复用同一脚本：
 
 `--doc-id` / `--chapter-id` 缺省时分别生成 `doc_xxx` / `cha_xxx`。产物每行同时包含顶层字段和 `metadata`，可直接被 `LocalRetrievalImpl` 读取。
 
-如果需要在仓库根提供任务卡要求的 `scripts/build_chunks.py`，根脚本只需一行包装（当前改动范围限定在 `contexts/teaching_assistant/**`，故未创建）：
+仓库根已提供任务卡要求的 `scripts/build_chunks.py`，内容是一行转发：
 
 ```python
 from contexts.teaching_assistant.infrastructure.build_chunks import main
@@ -88,18 +100,30 @@ if __name__ == "__main__":
     raise SystemExit(main())
 ```
 
+用法与上面的 `python -m contexts...build_chunks` 完全一致，例如：
+
+```powershell
+python -m scripts.build_chunks `
+  --input data/docs/go-basics.md `
+  --out data/chunks.jsonl `
+  --doc-id doc_demo `
+  --chapter-id cha_demo
+```
+
 ## 调试台（浏览器，推荐手工验收）
 
 启动服务后直接打开：
 
 ```text
-http://127.0.0.1:8000/api/v1/teaching/console
+http://127.0.0.1:8001/api/v1/teaching/console
 ```
+
+> 端口跟随 `uvicorn --port`；前端 Vite 代理固定指向 `8001`。
 
 页面能力：
 
-- 顶部状态条：当前 `LLM_PROVIDER` / 模型名 / 检索阈值 / topK / 向量索引块数与页数（读 `manifest.json`，不触发模型加载）/ 落库库名 / **会话表是否可用**（不可用时页面直接提示先 `alembic upgrade head`，否则没有多轮记忆）；
-- 「预热索引」按钮：`POST /console/probe` 真实加载一次索引与 embedding 模型，返回 `available` 与耗时（首次约 8~10 秒，点过之后首个提问就快了）；
+- 顶部状态条：当前 `LLM_PROVIDER` / 模型名 / 检索阈值 / topK（取 `kb_retrieval_settings`）/ 向量索引块数与页数（读 `manifest.json`，不触发模型加载）/ 落库库名 / **会话表是否可用**（不可用时页面直接提示先 `alembic upgrade head`，否则没有多轮记忆）；
+- 「预热索引」按钮：`POST /console/probe` 真实加载一次索引与 embedding 模型，返回 `available` 与耗时（首次约 10~20 秒，取决于 CPU；点过之后首个提问就快了）；
 - 对话区：逐轮提问，展示 `answer`、`answered`、耗时、`traceId`、原始 JSON；
 - 溯源面板：`chapterId` / `headingPath` / `score`（带比例条）/ 片段原文，逐条可展开；
 - `answered=false` 会标黄并提示“固定兜底”，一眼区分“没检索到”与“模型瞎编”；走二级检索时打「二级检索（低阈值候选）」标签；LLM 不可用/不可解析的原文摘录 `answered=true`，但 `reason` 会直接写明“已用课件原文摘录”。
@@ -127,12 +151,13 @@ http://127.0.0.1:8000/api/v1/teaching/console
 
 ## 答疑 CLI（推荐手工联调）
 
-不连 MySQL、不调用真实大模型，一条命令就能看到答案 + 溯源：
+`--dry-run` 只表示不写 MySQL；是否调用真实模型由 `LLM_PROVIDER` / `--provider` 决定。仓库 `.env` 当前是 `deepseek`，想完全离线请显式加 `--provider fake`：
 
 ```powershell
 python -m contexts.teaching_assistant.cli `
   --question "goroutine 是什么？" `
-  --dry-run
+  --dry-run `
+  --provider fake
 ```
 
 输出形如：
@@ -170,49 +195,28 @@ python -m contexts.teaching_assistant.cli --question "goroutine 是什么？" --
 ```
 
 说明：
-- 默认 `LLM_PROVIDER=fake`，使用 `FakeLLMAdapter` 的离线演示回答，**不调用真实 LLM**；
-- 答疑代码路径本身一定会经过 `LLMPort`，测试里注入的是 Fake；只有设置 `LLM_PROVIDER=deepseek` 且提供 `DEEPSEEK_API_KEY` 才会走真实网络调用；
-- `data/chunks.jsonl` 不存在时会自动回退到 `data/docs/*.md`。
+- `--provider fake` 或环境 `LLM_PROVIDER=fake` 时使用 `FakeLLMAdapter`，**不调用真实 LLM**；
+- 仓库 `.env` 当前是 `LLM_PROVIDER=deepseek`，CLI 不加 `--provider fake` 会走真实 DeepSeek（需要 key、会产生费用）；
+- `--retrieval local` 且 `data/chunks.jsonl` 不存在时会回退到 `data/docs/*.md`；`--retrieval vector` 使用 PDF 向量索引；
+- **CLI 每次都是新进程**，会重新加载 embedding 模型（约 10~20 秒），所以单次 CLI 提问比常驻服务慢很多；常驻服务只有冷启动这一次。
+
+## 耗时与冷启动（排查“LLM 慢”）
+
+- **首次请求 / 每次新进程**：加载 embedding 模型约 10~20 秒（日志 `event=embedder_load` / `Loading SentenceTransformer`），这部分与 DeepSeek 无关；
+- **常驻服务热态**：检索毫秒级 + 一次 DeepSeek 约 1~3 秒；
+- **CLI 每次都是新进程** → 每次都要冷加载；`--reload` 改代码后的首问、`--workers N` 的每个 worker 也会各冷一次；
+- `KB_VECTOR_STORE=milvus` 时若 Milvus 未启动/不可达，会等 `MILVUS_TIMEOUT`（默认 60 秒），比 LLM 慢得多；默认 `local` 不受影响；
+- 排查入口：调试台点「预热索引」，或对比日志里 `HTTP Request: POST https://api.deepseek.com/...` 与 `event=teaching_answer` 的时间差。
 
 ## HTTP 接线
 
-`api/routes/teaching.py` 已接入本用例（`get_llm` / `get_session` / `get_vector_retrieval` 三个依赖），
-等价写法如下（供排查时对照）：
+`api/routes/teaching.py` 的实际接线（契约接口与调试台共用同一套用例）：
 
-```python
-from fastapi import Depends
-from sqlalchemy.orm import Session
+- `get_session`：MySQL 会话；
+- `get_llm`：按 `LLM_PROVIDER` 分派 `FakeLLMAdapter` / `DeepSeekAdapter`；
+- `get_retrieval_dep`：`teaching_kb` 有 active 版本 → 后台资料库检索（`KB_VECTOR_STORE=local|milvus`）；没有 active 版本 → 回落 `get_vector_retrieval()` 的 PDF 索引。
 
-from api.contracts.teaching import TeachingAskRequest
-from api.dependencies import get_llm, get_retrieval, get_session
-from contexts.teaching_assistant.application.ask import AnswerQuestionUseCase
-from contexts.teaching_assistant.infrastructure.repository import SqlAlchemyConversationRepository
-from contexts.teaching_assistant.interface.presenter import to_payload
-from shared.infrastructure.llm.port import LLMPort
-from shared.infrastructure.retrieval.port import RetrievalPort
-from shared.infrastructure.web.response import ok
-
-
-def ask(
-    request: TeachingAskRequest,
-    session: Session = Depends(get_session),
-    llm: LLMPort = Depends(get_llm),
-    retrieval: RetrievalPort = Depends(get_retrieval),
-) -> dict:
-    use_case = AnswerQuestionUseCase(
-        llm=llm,
-        retrieval=retrieval,
-        repository=SqlAlchemyConversationRepository(session),
-    )
-    result = use_case.execute(
-        conversation_id=request.conversation_id,
-        student_id=request.student_id,
-        question=request.message,
-    )
-    return ok(to_payload(result)).to_payload()
-```
-
-响应 `data` 与 02 文档 §6.4 逐字一致：`{answer, sources, answered}`。
+路由内 `_run_ask` 统一构造 `AnswerQuestionUseCase`，阈值/topK 由 `_effective_config()` 从 `kb_retrieval_settings` 读取。响应 `data` 与 02 文档 §6.4 逐字一致：`{answer, sources, answered}`。
 
 ## 测试
 

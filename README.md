@@ -69,7 +69,7 @@ mysql -uroot -p -e "CREATE DATABASE mbz DEFAULT CHARACTER SET utf8mb4 COLLATE ut
 # 6) 种子数据（本地离线可跑通全链路）
 .venv\Scripts\python.exe -m scripts.seed_data
 
-# 7) 起服务
+# 7) 起服务（开发环境会自动在 API 进程内启动练习 Worker）
 .venv\Scripts\python.exe -m uvicorn api.main:app --reload
 
 # 8) 自检
@@ -93,11 +93,13 @@ Invoke-RestMethod http://127.0.0.1:8000/api/v1/health
 | 组件 | 访问地址 | 启动方式 |
 |---|---|---|
 | 后端 | <http://127.0.0.1:8000> | `.venv\Scripts\python.exe -m uvicorn api.main:app --reload` |
+| 练习 Worker | 无端口 | 开发环境由 API 内联启动；仅生产/多进程时设 `PRACTICE_WORKER_INLINE=false` 后单独运行 `.venv\Scripts\python.exe -m api.practice_worker` |
 | 前端 | <http://127.0.0.1:5173> | `npm run dev`（`/api` 由 vite 代理转发到后端 8000） |
 | 数据库 | `localhost:3306` | 本机 MySQL 8 原生服务（`Get-Service MySQL80`） |
 
 迁移 + 种子 + 起服务也可以一条命令走 `scripts/startup.py`：
 `.venv\Scripts\python.exe -m scripts.startup`。
+开发环境下 API 会自动内联启动练习 Worker；生产/多进程部署设置 `PRACTICE_WORKER_INLINE=false` 后，再单独运行 `api.practice_worker`。
 
 详见 `docs/部署手册.md`。
 
