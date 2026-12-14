@@ -496,7 +496,18 @@ def _weak(tally: _Tally) -> tuple[WeakPoint, ...]:
 
     # 负的答题数用于实现“作答数降序”：数量越大，排序值越小。
     candidates.sort(key=lambda point: (point.accuracy, -point.answer_count, point.chapter_id))
-    return tuple(candidates[:WEAK_POINT_LIMIT])
+
+    # 按课程分组各取前 WEAK_POINT_LIMIT，而不是全局只取前三个：看板按模块
+    # 切换展示，全局截断会让某门课的薄弱点排不进总榜前 3，切到该模块时右侧
+    # 空白，还误显示「没有薄弱点」的表扬空态。分组后每门课都保有自己的薄弱点。
+    per_course: dict[str, list[WeakPoint]] = {}
+    for point in candidates:
+        per_course.setdefault(point.course_id, []).append(point)
+    grouped = sorted(per_course.values(), key=lambda group: group[0].accuracy)
+    selected: list[WeakPoint] = []
+    for group in grouped:
+        selected.extend(group[:WEAK_POINT_LIMIT])
+    return tuple(selected)
 
 
 def report(student_id: str, snapshot: AnalyticsSnapshot) -> StudentAnalyticsReport:

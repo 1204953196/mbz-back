@@ -345,6 +345,50 @@ def test_weak_excludes_exact_60_percent() -> None:
     assert weak(facts) == ()
 
 
+def test_weak_limit_applies_per_course_not_global() -> None:
+    """薄弱点按课程分组各取前 3，而不是全局只取 3 个。
+
+    看板按模块切换展示，全局截断会让某门课排不进总榜前 3，切到该模块时
+    右侧空白、还误显示「没有薄弱点」的表扬空态。分组后每门课都保有自己的
+    薄弱点，且组内仍按正确率升序、作答数降序排序。
+    """
+    # A 课三个薄弱点（正确率 0.2 / 0.4 / 0.4），B 课一个薄弱点（0.5）。
+    facts = [
+        *[
+            answer(correct=False, chapter_id="a1", chapter_title="A 最弱", course_id="course-a")
+            for _ in range(4)
+        ],
+        answer(correct=True, chapter_id="a1", chapter_title="A 最弱", course_id="course-a"),
+        *[
+            answer(correct=False, chapter_id="a2", chapter_title="A 次弱", course_id="course-a")
+            for _ in range(3)
+        ],
+        *[
+            answer(correct=True, chapter_id="a2", chapter_title="A 次弱", course_id="course-a")
+            for _ in range(2)
+        ],
+        *[
+            answer(correct=False, chapter_id="a3", chapter_title="A 第三", course_id="course-a")
+            for _ in range(3)
+        ],
+        *[
+            answer(correct=True, chapter_id="a3", chapter_title="A 第三", course_id="course-a")
+            for _ in range(2)
+        ],
+        answer(correct=False, chapter_id="b1", chapter_title="B 唯一", course_id="course-b"),
+        answer(correct=True, chapter_id="b1", chapter_title="B 唯一", course_id="course-b"),
+    ]
+
+    weak_points = weak(facts)
+
+    # 全局截断只剩 3 个（全是 A 课），B 课会被挤掉；分组后应是 A 课 3 + B 课 1。
+    assert [point.chapter_id for point in weak_points] == ["a1", "a2", "a3", "b1"]
+    assert [point.course_id for point in weak_points] == [
+        "course-a", "course-a", "course-a", "course-b"
+    ]
+    assert weak_points[3].accuracy == 0.5
+
+
 def test_missing_chapter_skips_trend_and_weak() -> None:
     """验证没有章节归属的作答不能进入按章节统计。
 
