@@ -49,7 +49,9 @@ def test_practice_routes_use_frozen_paths_and_fields():
             },
         )
         assert start.json()["data"]["practiceId"] == "pr_test"
-        service.start.assert_called_once_with("stu", "course", ["2038618714734256130"], "教材")
+        service.start.assert_called_once_with(
+            "stu", "course", ["2038618714734256130"], "教材", course_title=None
+        )
         exam = client.post(
             f"{base}/chapter-exam",
             json={
@@ -103,6 +105,29 @@ def test_current_returns_resumable_paper_and_null_when_absent():
         empty = client.get(f"{base}/current", params={"studentId": "stu", "sessionType": "practice"})
         assert empty.status_code == 200
         assert empty.json()["data"] is None
+
+
+def test_pending_reports_paper_or_queued_generation():
+    service = Mock()
+    tasks = Mock()
+    service.pending.return_value = False
+    tasks.current_generation.return_value = None
+    app = FastAPI()
+    register_exception_handlers(app)
+    app.include_router(router, prefix="/api/v1/practice")
+    app.dependency_overrides[get_practice_service] = lambda: service
+    app.dependency_overrides[get_practice_tasks] = lambda: tasks
+    app.dependency_overrides[get_practice_identity] = lambda: PracticeIdentity("stu")
+    base = "/api/v1/practice"
+    params = {"studentId": "stu", "sessionType": "chapter_exam"}
+    with TestClient(app) as client:
+        empty = client.get(f"{base}/pending", params=params)
+        assert empty.status_code == 200 and empty.json()["data"]["hasPending"] is False
+        service.pending.return_value = True
+        assert client.get(f"{base}/pending", params=params).json()["data"]["hasPending"] is True
+        service.pending.return_value = False
+        tasks.current_generation.return_value = {"id": "task"}
+        assert client.get(f"{base}/pending", params=params).json()["data"]["hasPending"] is True
 
 
 def test_enqueue_start_returns_resumed_paper_without_creating_task():

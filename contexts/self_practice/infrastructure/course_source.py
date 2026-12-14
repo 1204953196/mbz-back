@@ -9,7 +9,12 @@ from time import monotonic
 import httpx
 
 from contexts.self_practice.domain.material_source import CourseMaterial
-from shared.common.exception.base import BadRequestException, InternalErrorException, UnauthorizedException
+from shared.common.exception.base import (
+    BadRequestException,
+    InternalErrorException,
+    NotFoundException,
+    UnauthorizedException,
+)
 
 DEFAULT_BASE_URL = "https://www.mbz-edu.cn"
 
@@ -125,12 +130,14 @@ class CourseSource:
                 raise UnauthorizedException("课程平台登录已失效")
             response.raise_for_status()
             payload = response.json()
+            if isinstance(payload, dict) and payload.get("code") == 40100:
+                raise UnauthorizedException("课程平台登录已失效")
             if (
                 not isinstance(payload, dict)
                 or payload.get("success") is not True
                 or payload.get("code") != 20000
             ):
-                raise UnauthorizedException("课程平台登录已失效")
+                raise ValueError("invalid member response")
             return _external_id(payload["data"]["userInfo"]["id"])
         except UnauthorizedException:
             raise
@@ -163,6 +170,29 @@ class CourseSource:
         """读取已购课程分页，保留来路字段供正式课程选择器使用。"""
         return list(self._pages("/eduservice/coursefront/getUsersCourseList/{page}/{size}", page_size, {}))
 
+    def course_title(self, student_id: str, course_id: str) -> str:
+        """从已购课程列表确认归属并返回课程名；本地缓存缺行时也能校验真实账号。"""
+        if self.student_id is not None and self.student_id != student_id:
+            raise UnauthorizedException("课程平台账号与当前学生不一致")
+        for row in self.purchased_courses():
+            nested = (
+                row.get("course")
+                or row.get("courseInfo")
+                or row.get("courseVo")
+                or row.get("courseModel")
+            )
+            course = nested if isinstance(nested, dict) else row
+            external_id = row.get("courseId") or course.get("id") or row.get("id")
+            try:
+                owner_course_id = _external_id(external_id)
+            except ValueError:
+                continue
+            if owner_course_id != course_id:
+                continue
+            title = _text(course.get("title") or row.get("courseTitle")).strip()
+            return title or course_id
+        raise NotFoundException("未找到该学生的已购课程")
+
     def materials(self, course_id: str, *, page_size: int = 15) -> list[CourseMaterial]:
         """读取课程全部素材，只提取与练习和考试有关的文本及元数据。"""
         if not course_id.isascii() or not course_id.isdecimal():
@@ -179,7 +209,7 @@ class CourseSource:
                         video_id=_external_id(record["id"]),
                         chapter_id=_external_id(record["chapterId"]),
                         title=_text(record.get("title")),
-                        duration_seconds=float(record["duration"]),
+                        duration_seconds=float(record.get("duration") or 0),
                         course_document=_text(record.get("courseDocument")),
                         summary=_text(record.get("summary")),
                     ),
@@ -205,6 +235,8 @@ class CourseSource:
                     raise UnauthorizedException("课程平台登录已失效")
                 response.raise_for_status()
                 payload = response.json()
+                if isinstance(payload, dict) and payload.get("code") == 40100:
+                    raise UnauthorizedException("课程平台登录已失效")
                 if not isinstance(payload, dict):
                     raise ValueError("invalid response")
                 if payload.get("success") is not True or payload.get("code") != 20000:

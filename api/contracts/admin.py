@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 from api.contracts.common import ContractModel
 
@@ -42,6 +43,37 @@ class AdminIdentityResponse(ContractModel):
     username: str
     display_name: str
     permissions: list[str] = []
+
+
+class AdminUserDTO(ContractModel):
+    """后台管理员账号（口令哈希永不出接口）。"""
+
+    admin_id: str
+    username: str
+    display_name: str
+    permissions: list[str] = []
+    is_active: bool = True
+    last_login_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class AdminUserCreateRequest(ContractModel):
+    """新建管理员账号。"""
+
+    username: str
+    password: str
+    display_name: str
+    permissions: list[str] = []
+
+
+class AdminUserUpdateRequest(ContractModel):
+    """修改管理员账号；字段缺省表示不改，口令空串同样表示不改。"""
+
+    display_name: str | None = None
+    permissions: list[str] | None = None
+    is_active: bool | None = None
+    password: str | None = None
 
 
 class KbDocumentDTO(ContractModel):
@@ -256,3 +288,54 @@ class SalesLeadListResponse(ContractModel):
     total: int = 0
     page: int = 1
     page_size: int = 20
+
+
+# --- 会话管理（营销 + 助教，D-17 分表；范围扩展需契约版本升级）---
+
+
+class ConversationDTO(ContractModel):
+    """会话摘要（按 conversation_id 分组的一行）。"""
+
+    conversation_id: str
+    assistant_type: str
+    user_id: str | None = None
+    message_count: int = 0
+    first_question: str = ""
+    last_active_at: datetime
+    created_at: datetime
+
+
+class ConversationMessageDTO(ContractModel):
+    """会话消息明细。"""
+
+    message_id: str
+    conversation_id: str
+    assistant_type: str
+    role: str
+    message: str
+    sources: list[dict[str, Any]] | None = None
+    created_at: datetime
+
+
+class ConversationCreateRequest(ContractModel):
+    """新增会话的首条消息。
+
+    conversation_id 可缺省（后端按 D-08 生成 conv_ 前缀 ID）；
+    传入时必须带 conv_ 前缀，否则按 422 拒绝。
+    """
+
+    assistant_type: str
+    role: str
+    message: str
+    user_id: str | None = None
+    sources: list[dict[str, Any]] | None = None
+    conversation_id: str | None = None
+
+
+class ConversationMessageCreateRequest(ContractModel):
+    """向已有会话追加消息。"""
+
+    role: str
+    message: str
+    user_id: str | None = None
+    sources: list[dict[str, Any]] | None = None

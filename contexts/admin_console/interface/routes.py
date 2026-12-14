@@ -14,6 +14,10 @@ from fastapi import Path as PathParam
 
 from api.contracts.admin import (
     AdminLoginRequest,
+    AdminUserCreateRequest,
+    AdminUserUpdateRequest,
+    ConversationCreateRequest,
+    ConversationMessageCreateRequest,
     KbChunkUpdateRequest,
     KbDocumentUpdateRequest,
     KbRebuildRequest,
@@ -22,12 +26,15 @@ from api.contracts.admin import (
     KbSettingsUpdateRequest,
 )
 from contexts.admin_console.domain.constants import (
+    ASSISTANT_TYPE_SALES,
+    ASSISTANT_TYPES,
     FILE_EXTS,
     KB_TYPES,
     PERM_KB_CHUNKS,
     PERM_KB_OVERVIEW,
     PERM_KB_REVIEW,
     PERM_KB_SETTINGS,
+    PERM_USERS,
     PERMISSION_BY_KB_TYPE,
 )
 from contexts.admin_console.domain.models import AdminIdentity
@@ -35,17 +42,24 @@ from contexts.admin_console.interface.dependencies import (
     AdminIdentityDep,
     ensure_permission,
     get_auth_service,
+    get_conversation_service,
     get_kb_service,
+    get_user_service,
 )
 from contexts.admin_console.interface.schemas import (
+    admin_user_payload,
     chunk_payload,
+    conversation_payload,
     document_payload,
     hit_payload,
+    message_payload,
     settings_payload,
     task_payload,
     version_payload,
 )
-from shared.common.exception.base import BusinessRuleViolationException
+from shared.common.exception.base import (
+    BusinessRuleViolationException,
+)
 from shared.common.util.date_util import to_iso
 from shared.infrastructure.web.response import ok, page_result
 
@@ -62,6 +76,13 @@ def _require_kb_type(kb_type: str) -> str:
 def _require_kb_permission(identity: AdminIdentity, kb_type: str) -> None:
     """按库校验权限（营销库 kb.sales / 助教库 kb.teaching）。"""
     ensure_permission(identity, PERMISSION_BY_KB_TYPE[kb_type])
+
+
+def _require_assistant_type(assistant_type: str) -> str:
+    """校验会话助手类型；会话模块不做功能权限校验，登录后即可使用。"""
+    if assistant_type not in ASSISTANT_TYPES:
+        raise BusinessRuleViolationException("助手类型只能是 sales 或 teaching")
+    return assistant_type
 
 
 @router.post("/auth/login", summary="后台登录")
@@ -89,6 +110,77 @@ def me(identity: AdminIdentityDep) -> dict:
             "permissions": list(identity.permissions),
         }
     ).to_payload()
+
+
+# --- 账号管理（权限键 users；admin 内置账号受保护）---
+
+
+@router.get("/users", summary="管理员账号列表")
+def list_users(
+    identity: AdminIdentityDep,
+    keyword: str | None = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(alias="pageSize", ge=1, le=100)] = 20,
+) -> dict:
+    """账号分页：keyword 匹配登录名 / 展示名。"""
+    ensure_permission(identity, PERM_USERS)
+    items, total = get_user_service().list_users(
+        keyword=keyword, page=page, page_size=page_size
+    )
+    return ok(
+        page_result(
+            [admin_user_payload(item) for item in items],
+            total=total,
+            page=page,
+            page_size=page_size,
+        )
+    ).to_payload()
+
+
+@router.post("/users", summary="新建管理员账号")
+def create_user(identity: AdminIdentityDep, payload: AdminUserCreateRequest) -> dict:
+    """账号与权限配置；口令只在创建时接收，之后不可回显。"""
+    ensure_permission(identity, PERM_USERS)
+    row = get_user_service().create_user(
+        actor_admin_id=identity.admin_id,
+        username=payload.username,
+        password=payload.password,
+        display_name=payload.display_name,
+        permissions=payload.permissions,
+    )
+    return ok(admin_user_payload(row)).to_payload()
+
+
+@router.patch("/users/{adminId}", summary="修改管理员账号")
+def update_user(
+    identity: AdminIdentityDep,
+    admin_id: Annotated[str, PathParam(alias="adminId")],
+    payload: AdminUserUpdateRequest,
+) -> dict:
+    """改展示名 / 权限 / 启停 / 重置口令；缺省字段不改。"""
+    ensure_permission(identity, PERM_USERS)
+    row = get_user_service().update_user(
+        actor_admin_id=identity.admin_id,
+        admin_id=admin_id,
+        display_name=payload.display_name,
+        permissions=payload.permissions,
+        is_active=payload.is_active,
+        password=payload.password,
+    )
+    return ok(admin_user_payload(row)).to_payload()
+
+
+@router.delete("/users/{adminId}", summary="删除管理员账号")
+def delete_user(
+    identity: AdminIdentityDep,
+    admin_id: Annotated[str, PathParam(alias="adminId")],
+) -> dict:
+    """删除账号；内置 admin 与当前登录账号一律拒绝。"""
+    ensure_permission(identity, PERM_USERS)
+    get_user_service().delete_user(
+        actor_admin_id=identity.admin_id, admin_id=admin_id
+    )
+    return ok(None).to_payload()
 
 
 @router.post("/kb/documents", summary="上传资料")
@@ -403,4 +495,175 @@ def update_settings(
         top_k=payload.top_k,
     )
     return ok(settings_payload(data)).to_payload()
+
+
+# --- 会话管理（营销 + 助教，D-17 分表；登录后可用，不做功能权限校验）---
+
+
+@router.get("/conversations", summary="会话列表")
+def list_conversations(
+    identity: AdminIdentityDep,
+    assistant_type: Annotated[str, Query(alias="assistantType")] = ASSISTANT_TYPE_SALES,
+    user_id: Annotated[str | None, Query(alias="userId")] = None,
+    start_time: Annotated[str | None, Query(alias="startTime")] = None,
+    end_time: Annotated[str | None, Query(alias="endTime")] = None,
+    keyword: str | None = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(alias="pageSize", ge=1, le=100)] = 20,
+) -> dict:
+    """会话分页：assistantType 选表 / 可选 userId、时间范围、关键字。"""
+    checked = _require_assistant_type(assistant_type)
+    items, total = get_conversation_service().list_conversations(
+        assistant_type=checked,
+        user_id=user_id,
+        start_time=start_time,
+        end_time=end_time,
+        keyword=keyword,
+        page=page,
+        page_size=page_size,
+    )
+    return ok(
+        page_result(
+            [conversation_payload(item) for item in items],
+            total=total,
+            page=page,
+            page_size=page_size,
+        )
+    ).to_payload()
+
+
+@router.get("/conversations/{conversationId}/messages", summary="会话详情消息")
+def list_conversation_messages(
+    identity: AdminIdentityDep,
+    conversation_id: Annotated[str, PathParam(alias="conversationId")],
+    assistant_type: Annotated[str, Query(alias="assistantType")] = ASSISTANT_TYPE_SALES,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(alias="pageSize", ge=1, le=100)] = 20,
+) -> dict:
+    """会话详情：按时间正序分页拉完整消息。"""
+    checked = _require_assistant_type(assistant_type)
+    items, total = get_conversation_service().list_messages(
+        assistant_type=checked,
+        conversation_id=conversation_id,
+        page=page,
+        page_size=page_size,
+    )
+    return ok(
+        page_result(
+            [message_payload(item) for item in items],
+            total=total,
+            page=page,
+            page_size=page_size,
+        )
+    ).to_payload()
+
+
+@router.post("/conversations", summary="新增会话消息")
+def create_conversation(
+    identity: AdminIdentityDep, payload: ConversationCreateRequest
+) -> dict:
+    """新增会话（conversationId 缺省则后端生成 conv_ 前缀 ID）。"""
+    checked = _require_assistant_type(payload.assistant_type)
+    created = get_conversation_service().create_conversation(
+        admin_id=identity.admin_id,
+        assistant_type=checked,
+        role=payload.role,
+        message=payload.message,
+        user_id=payload.user_id,
+        sources=payload.sources,
+        conversation_id=payload.conversation_id,
+    )
+    return ok(message_payload(created)).to_payload()
+
+
+@router.post("/conversations/{conversationId}/messages", summary="追加会话消息")
+def append_conversation_message(
+    identity: AdminIdentityDep,
+    conversation_id: Annotated[str, PathParam(alias="conversationId")],
+    payload: ConversationMessageCreateRequest,
+    assistant_type: Annotated[str, Query(alias="assistantType")] = ASSISTANT_TYPE_SALES,
+) -> dict:
+    """向已有会话追加消息；会话不存在按 404 拒绝。"""
+    checked = _require_assistant_type(assistant_type)
+    created = get_conversation_service().append_message(
+        admin_id=identity.admin_id,
+        assistant_type=checked,
+        conversation_id=conversation_id,
+        role=payload.role,
+        message=payload.message,
+        user_id=payload.user_id,
+        sources=payload.sources,
+    )
+    return ok(message_payload(created)).to_payload()
+
+
+@router.delete("/conversations/messages/{messageId}", summary="删除单条会话消息")
+def delete_conversation_message(
+    identity: AdminIdentityDep,
+    message_id: Annotated[str, PathParam(alias="messageId")],
+    assistant_type: Annotated[str, Query(alias="assistantType")] = ASSISTANT_TYPE_SALES,
+) -> dict:
+    """删除单条消息；assistantType 选表，防跨表误删。"""
+    checked = _require_assistant_type(assistant_type)
+    get_conversation_service().delete_message(
+        admin_id=identity.admin_id,
+        assistant_type=checked,
+        message_id=message_id,
+    )
+    return ok(None).to_payload()
+
+
+@router.delete("/conversations/{conversationId}", summary="删除会话")
+def delete_conversation(
+    identity: AdminIdentityDep,
+    conversation_id: Annotated[str, PathParam(alias="conversationId")],
+    assistant_type: Annotated[str, Query(alias="assistantType")] = ASSISTANT_TYPE_SALES,
+) -> dict:
+    """按会话删除（assistantType 选表，防跨表误删）。"""
+    checked = _require_assistant_type(assistant_type)
+    deleted = get_conversation_service().delete_conversation(
+        admin_id=identity.admin_id,
+        assistant_type=checked,
+        conversation_id=conversation_id,
+    )
+    return ok({"deleted": deleted}).to_payload()
+
+
+# --- 冻结兼容别名：02 文档 §6.5 只读接口（营销会话）---
+
+
+@router.get("/sales/conversations", summary="营销会话分页（只读兼容）")
+def list_sales_conversations(
+    identity: AdminIdentityDep,
+    user_id: Annotated[str | None, Query(alias="userId")] = None,
+    start_time: Annotated[str | None, Query(alias="startTime")] = None,
+    end_time: Annotated[str | None, Query(alias="endTime")] = None,
+    keyword: str | None = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(alias="pageSize", ge=1, le=100)] = 20,
+) -> dict:
+    """冻结接口 GET /sales/conversations，路由到会话列表（sales）。"""
+    return list_conversations(
+        identity,
+        ASSISTANT_TYPE_SALES,
+        user_id,
+        start_time,
+        end_time,
+        keyword,
+        page,
+        page_size,
+    )
+
+
+@router.get("/sales/conversations/{conversationId}/messages", summary="营销会话消息（只读兼容）")
+def list_sales_conversation_messages(
+    identity: AdminIdentityDep,
+    conversation_id: Annotated[str, PathParam(alias="conversationId")],
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(alias="pageSize", ge=1, le=100)] = 20,
+) -> dict:
+    """冻结接口 GET /sales/conversations/{id}/messages，路由到会话详情（sales）。"""
+    return list_conversation_messages(
+        identity, conversation_id, ASSISTANT_TYPE_SALES, page, page_size
+    )
 

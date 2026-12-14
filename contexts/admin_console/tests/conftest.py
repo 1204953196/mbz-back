@@ -10,8 +10,16 @@ from typing import Any
 
 import pytest
 
-from contexts.admin_console.domain.models import TaskState
+from contexts.admin_console.domain.models import (
+    ConversationMessage,
+    ConversationSummary,
+    TaskState,
+)
 from shared.common.util.date_util import utcnow
+
+# pytest 只从测试文件祖先链加载 conftest；根 tests/conftest.py 不在
+# contexts/admin_console/tests 的祖先链上，显式导入其 MySQL 夹具。
+from tests.conftest import db_session, engine, test_database_url  # noqa: F401
 
 
 class FakeDocumentRepository:
@@ -209,6 +217,40 @@ class FakeUserRepository:
         row = self.rows.get(admin_id)
         return dict(row) if row else None
 
+    def list(
+        self,
+        *,
+        keyword: str | None = None,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> tuple[list[dict[str, Any]], int]:
+        items = list(self.rows.values())
+        if keyword:
+            items = [
+                row
+                for row in items
+                if keyword in row["username"] or keyword in row["display_name"]
+            ]
+        total = len(items)
+        start = (page - 1) * page_size
+        return [dict(row) for row in items[start : start + page_size]], total
+
+    def add(self, user: dict[str, Any]) -> dict[str, Any]:
+        payload = dict(user)
+        payload.setdefault("id", f"adm_{len(self.rows) + 1:012d}")
+        self.rows[payload["id"]] = payload
+        return dict(payload)
+
+    def update(self, admin_id: str, **fields: Any) -> dict[str, Any]:
+        row = self.rows.get(admin_id)
+        if row is None:
+            raise KeyError(admin_id)
+        row.update(fields)
+        return dict(row)
+
+    def delete(self, admin_id: str) -> None:
+        self.rows.pop(admin_id, None)
+
     def touch_login(self, admin_id: str, when: Any) -> None:
         if admin_id in self.rows:
             self.rows[admin_id]["last_login_at"] = when
@@ -376,6 +418,8 @@ class FakeSearch:
     def __init__(self, hits: list[dict[str, Any]] | None = None) -> None:
         self.hits = hits or []
         self.calls: list[tuple[str, int, str]] = []
+        # 标记哪些版本的索引数据「不在」（模拟集合缺失 / 索引目录丢失）
+        self.unavailable_versions: set[tuple[str, int]] = set()
 
     def search_raw(self, query: str, top_k: int, collection: str) -> list[dict[str, Any]]:
         self.calls.append((query, top_k, collection))
@@ -383,6 +427,160 @@ class FakeSearch:
 
     def active_index_status(self, kb_type: str) -> dict[str, Any]:
         return {"available": True, "reason": None, "versionNo": 1, "chunkCount": 0}
+
+    def version_index_status(self, kb_type: str, version_no: int) -> dict[str, Any]:
+        if (kb_type, int(version_no)) in self.unavailable_versions:
+            return {
+                "available": False,
+                "reason": "index_missing",
+                "versionNo": int(version_no),
+                "chunkCount": 0,
+            }
+        return {
+            "available": True,
+            "reason": None,
+            "versionNo": int(version_no),
+            "chunkCount": 1,
+        }
+
+
+class FakeConversationRepository:
+    """内存版会话仓储（D-17 按 assistant_type 分成两个逻辑表）。"""
+
+    def __init__(self, rows: list[dict[str, Any]] | None = None) -> None:
+        self.rows: dict[str, dict[str, Any]] = {}
+        for row in rows or []:
+            self.rows[row["id"]] = dict(row)
+
+    def _by_type(self, assistant_type: str) -> list[dict[str, Any]]:
+        return [row for row in self.rows.values() if row["assistant_type"] == assistant_type]
+
+    def list_conversations(
+        self,
+        *,
+        assistant_type: str,
+        user_id: str | None = None,
+        start_at: Any = None,
+        end_at: Any = None,
+        keyword: str | None = None,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> tuple[list[ConversationSummary], int]:
+        rows = self._by_type(assistant_type)
+        if user_id:
+            rows = [row for row in rows if row.get("user_id") == user_id]
+        if start_at is not None:
+            rows = [row for row in rows if row["created_at"] >= start_at]
+        if end_at is not None:
+            rows = [row for row in rows if row["created_at"] <= end_at]
+        if keyword:
+            rows = [row for row in rows if keyword in row["message"]]
+        groups: dict[str, list[dict[str, Any]]] = {}
+        for row in rows:
+            groups.setdefault(row["conversation_id"], []).append(row)
+        summaries: list[ConversationSummary] = []
+        for conv_id, items in groups.items():
+            items.sort(key=lambda r: r["created_at"])
+            first_question = next(
+                (i["message"] for i in items if i["role"] == "user"), ""
+            )
+            summaries.append(
+                ConversationSummary(
+                    conversation_id=conv_id,
+                    assistant_type=assistant_type,
+                    user_id=items[0].get("user_id"),
+                    message_count=len(items),
+                    first_question=first_question,
+                    started_at=items[0]["created_at"],
+                    last_active_at=max(i["created_at"] for i in items),
+                )
+            )
+        summaries.sort(key=lambda s: (s.last_active_at, s.conversation_id), reverse=True)
+        total = len(summaries)
+        start = (page - 1) * page_size
+        return summaries[start : start + page_size], total
+
+    def list_messages(
+        self,
+        *,
+        assistant_type: str,
+        conversation_id: str,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> tuple[list[ConversationMessage], int]:
+        rows = [
+            row
+            for row in self._by_type(assistant_type)
+            if row["conversation_id"] == conversation_id
+        ]
+        rows.sort(key=lambda row: (row["created_at"], row["id"]))
+        total = len(rows)
+        start = (page - 1) * page_size
+        return [self._to_message(row) for row in rows[start : start + page_size]], total
+
+    def get_message(self, assistant_type: str, message_id: str) -> ConversationMessage | None:
+        row = self.rows.get(message_id)
+        if row is None or row["assistant_type"] != assistant_type:
+            return None
+        return self._to_message(row)
+
+    def add_message(self, message: ConversationMessage) -> ConversationMessage:
+        self.rows[message.message_id] = {
+            "id": message.message_id,
+            "assistant_type": message.assistant_type,
+            "conversation_id": message.conversation_id,
+            "user_id": message.user_id,
+            "role": message.role,
+            "message": message.message,
+            "sources": list(message.sources) if message.sources else None,
+            "created_at": message.created_at,
+        }
+        return message
+
+    def delete_conversation(self, assistant_type: str, conversation_id: str) -> int:
+        keys = [
+            key
+            for key, row in self.rows.items()
+            if row["assistant_type"] == assistant_type
+            and row["conversation_id"] == conversation_id
+        ]
+        for key in keys:
+            self.rows.pop(key, None)
+        return len(keys)
+
+    def delete_message(self, assistant_type: str, message_id: str) -> bool:
+        row = self.rows.get(message_id)
+        if row is None or row["assistant_type"] != assistant_type:
+            return False
+        self.rows.pop(message_id, None)
+        return True
+
+    @staticmethod
+    def _to_row(message: ConversationMessage) -> dict[str, Any]:
+        return {
+            "id": message.message_id,
+            "assistant_type": message.assistant_type,
+            "conversation_id": message.conversation_id,
+            "user_id": message.user_id,
+            "role": message.role,
+            "message": message.message,
+            "sources": list(message.sources) if message.sources else None,
+            "created_at": message.created_at,
+        }
+
+    @staticmethod
+    def _to_message(row: dict[str, Any]) -> ConversationMessage:
+        sources = row.get("sources")
+        return ConversationMessage(
+            message_id=row["id"],
+            conversation_id=row["conversation_id"],
+            assistant_type=row["assistant_type"],
+            user_id=row.get("user_id"),
+            role=row["role"],
+            message=row["message"],
+            sources=tuple(sources) if sources else None,
+            created_at=row["created_at"],
+        )
 
 
 class SyncRunner:
@@ -415,4 +613,5 @@ def fakes() -> dict[str, Any]:
         "search": FakeSearch(),
         "tokens": FakeTokenStore(),
         "hasher": FakePasswordHasher(),
+        "conversations": FakeConversationRepository(),
     }

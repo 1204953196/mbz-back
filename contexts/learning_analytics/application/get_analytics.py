@@ -16,7 +16,7 @@ from contexts.learning_analytics.domain.models import (
     WeakPoint,
 )
 from contexts.learning_analytics.domain.ports import (
-    AnalyticsReadPort,
+    AnalyticsProjectionPort,
     WeakPointAttributionPort,
 )
 from contexts.learning_analytics.domain.statistics import report
@@ -46,7 +46,7 @@ class GetAnalytics:
 
     def __init__(
         self,
-        store: AnalyticsReadPort,
+        store: AnalyticsProjectionPort,
         reasoner: WeakPointAttributionPort,
     ) -> None:
         self.store = store

@@ -16,8 +16,10 @@ from contexts.learning_analytics.domain.constants import (
     SUBJECTIVE_QUESTION_TYPES,
     WEAK_POINT_LIMIT,
     WEAK_POINT_THRESHOLD,
+    WEAK_TOPIC_LIMIT,
 )
 from contexts.learning_analytics.domain.models import (
+    AnalyticsSample,
     AnalyticsSnapshot,
     AnswerFact,
     LearningProfile,
@@ -53,6 +55,7 @@ class _ChapterTally:
     total: int = 0
     types: dict[str, _TypeTally] = field(default_factory=dict)
     recent: list[tuple[datetime, bool]] = field(default_factory=list)
+    topics: list[str] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -65,6 +68,10 @@ class _Tally:
 
     answer_count: int = 0
     right: int = 0
+    practice_answers: int = 0
+    practice_right: int = 0
+    exam_answers: int = 0
+    exam_right: int = 0
     sub_total: float = 0.0
     sub_count: int = 0
     last_answer: datetime | None = None
@@ -89,6 +96,12 @@ def _scan(answers: Iterable[AnswerFact]) -> _Tally:
     for answer in answers:
         tally.answer_count += 1
         tally.right += int(answer.is_correct)
+        if answer.session_type == "chapter_exam":
+            tally.exam_answers += 1
+            tally.exam_right += int(answer.is_correct)
+        else:
+            tally.practice_answers += 1
+            tally.practice_right += int(answer.is_correct)
         tally.last_answer = (
             answer.answered_at
             if tally.last_answer is None
@@ -118,6 +131,13 @@ def _scan(answers: Iterable[AnswerFact]) -> _Tally:
         kind.total += 1
         kind.score_sum += float(answer.score)
 
+        # 只收集答错题的题干主题，供课程相关建议和 LLM 提示词使用。
+        # 题干不包含学生答案，经过压缩和截断，避免提示词无界增长。
+        if not answer.is_correct and answer.question_text:
+            topic = " ".join(answer.question_text.split())[:56]
+            if topic and topic not in chapter.topics:
+                chapter.topics.append(topic)
+
         # 只保留最近 5 条作答，用于判断最近走势；列表最多 6 项，空间固定。
         chapter.recent.append((answer.answered_at, answer.is_correct))
         if len(chapter.recent) > 5:
@@ -140,6 +160,20 @@ def _rate(top: int, bottom: int) -> float | None:
     if bottom <= 0:
         return None
     return round(top / bottom, RATIO_DECIMALS)
+
+
+def _sample(tally: _Tally) -> AnalyticsSample:
+    """组装自主练习、章节考试及合计答题样本。"""
+    return AnalyticsSample(
+        total_answers=tally.answer_count,
+        correct_answers=tally.right,
+        practice_answers=tally.practice_answers,
+        practice_correct=tally.practice_right,
+        practice_accuracy=_rate(tally.practice_right, tally.practice_answers),
+        exam_answers=tally.exam_answers,
+        exam_correct=tally.exam_right,
+        exam_accuracy=_rate(tally.exam_right, tally.exam_answers),
+    )
 
 
 def accuracy(answers: Iterable[AnswerFact]) -> float | None:
@@ -335,8 +369,14 @@ def _plan(stats: tuple[TypeStat, ...]) -> str:
 def _rich_reason(point: WeakPoint) -> str:
     """根据内部题型统计生成具体的一句话兜底建议。"""
     detail = _detail(point.type_stats)
-    plan = _plan(point.type_stats)
+    plan = (
+        "先回看与上述主题对应的视频片段，再逐题写出判断依据并重做 2 道同类题"
+        if point.topics
+        else _plan(point.type_stats)
+    )
     middle = f"；{detail}" if detail else ""
+    topics = "、".join(f"「{topic}」" for topic in point.topics)
+    focus = f"；错题主题为{topics}" if topics else ""
     recent = (
         f"，最近 {point.recent_count} 题正确率 {pct(point.recent_accuracy)}"
         if point.recent_accuracy is not None
@@ -344,7 +384,7 @@ def _rich_reason(point: WeakPoint) -> str:
     )
     return (
         f"章节「{point.chapter_title}」共 {point.answer_count} 题、"
-        f"正确率 {pct(point.accuracy)}{recent}{middle}；建议{plan}。"
+        f"正确率 {pct(point.accuracy)}{recent}{focus}{middle}；建议{plan}。"
     )
 
 
@@ -396,9 +436,11 @@ def _weak(tally: _Tally) -> tuple[WeakPoint, ...]:
                 accuracy=accuracy,
                 reason="",
                 answer_count=bucket.total,
+                correct_count=bucket.right,
                 type_stats=stats,
                 recent_accuracy=recent_accuracy,
                 recent_count=recent_count,
+                topics=tuple(bucket.topics[:WEAK_TOPIC_LIMIT]),
             )
             candidates.append(replace(point, reason=_rich_reason(point)))
 
@@ -416,6 +458,7 @@ def report(student_id: str, snapshot: AnalyticsSnapshot) -> StudentAnalyticsRepo
     tally = _scan(snapshot.answers)
     return StudentAnalyticsReport(
         profile=_profile(student_id, snapshot, tally),
+        sample=_sample(tally),
         trend=_trend(tally),
         weak_points=_weak(tally),
     )

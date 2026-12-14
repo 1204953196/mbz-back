@@ -16,6 +16,26 @@ from shared.common.exception.base import (
     ConflictException,
     NotFoundException,
 )
+from shared.common.util.date_util import utcnow
+
+
+def _add_version(fakes, *, version_no: int, is_active: bool, kb_type: str = "sales"):
+    """直接塞一条索引版本记录（模拟历史版本）。"""
+    return fakes["versions"].add(
+        {
+            "id": None,
+            "kb_type": kb_type,
+            "version_no": version_no,
+            "index_dir": f"data/kb/{kb_type}/index/{version_no}",
+            "model_name": "fake-embedder",
+            "dim": 8,
+            "chunk_count": 1,
+            "doc_count": 1,
+            "build_seconds": 0.01,
+            "is_active": is_active,
+            "built_at": utcnow(),
+        }
+    )
 
 
 def _service(fakes):
@@ -190,6 +210,65 @@ def test_settings_round_trip(fakes):
     assert saved["threshold"] == 0.42
     assert saved["topK"] == 8
     assert service.get_settings("sales")["topK"] == 8
+
+
+def test_activate_index_switches_to_available_version(fakes):
+    """索引数据还在的历史版本：正常切换，并写审计。"""
+    service = _service(fakes)
+    _add_version(fakes, version_no=1, is_active=True)
+    target = _add_version(fakes, version_no=2, is_active=False)
+
+    activated = service.activate_index(
+        admin_id="adm_000000000001", version_id=target["id"]
+    )
+
+    assert activated["version_no"] == 2
+    assert activated["is_active"] is True
+    assert fakes["versions"].get(target["id"])["is_active"] is True
+    assert any(entry["action"] == "index.activate" for entry in fakes["audits"].entries)
+
+
+def test_activate_index_rejects_version_without_physical_index(fakes):
+    """索引数据已经不在的历史版本：拒绝切换，不制造「切成功但查不到」。"""
+    service = _service(fakes)
+    missing = _add_version(fakes, version_no=1, is_active=False)
+    current = _add_version(fakes, version_no=2, is_active=True)
+    fakes["search"].unavailable_versions.add(("sales", 1))
+
+    with pytest.raises(BusinessRuleViolationException) as excinfo:
+        service.activate_index(admin_id="adm_000000000001", version_id=missing["id"])
+
+    assert "v1" in str(excinfo.value)
+    # 拒绝之后生效版本不能被动过
+    assert fakes["versions"].get(current["id"])["is_active"] is True
+    assert fakes["versions"].get(missing["id"])["is_active"] is False
+
+
+def test_activate_index_refuses_when_status_check_fails(fakes):
+    """底座状态查不到时保守拒绝（不盲目切换）。"""
+
+    class _BrokenSearch:
+        def search_raw(self, query, top_k, collection):
+            return []
+
+        def active_index_status(self, kb_type):
+            return {"available": True, "reason": None, "versionNo": 1, "chunkCount": 0}
+
+        def version_index_status(self, kb_type, version_no):
+            raise RuntimeError("向量库连不上")
+
+    fakes["search"] = _BrokenSearch()
+    service = _service(fakes)
+    target = _add_version(fakes, version_no=1, is_active=True)
+
+    with pytest.raises(BusinessRuleViolationException):
+        service.activate_index(admin_id="adm_000000000001", version_id=target["id"])
+
+
+def test_activate_index_missing_version_raises_not_found(fakes):
+    service = _service(fakes)
+    with pytest.raises(NotFoundException):
+        service.activate_index(admin_id="adm_000000000001", version_id="kbi_missing")
 
 
 def test_search_test_marks_passed_by_threshold(fakes):

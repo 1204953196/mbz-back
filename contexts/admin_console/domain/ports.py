@@ -9,7 +9,11 @@ from datetime import datetime
 from typing import Any, Protocol, runtime_checkable
 
 from contexts.admin_console.domain.chunking import ChunkDraft
-from contexts.admin_console.domain.models import TaskState
+from contexts.admin_console.domain.models import (
+    ConversationMessage,
+    ConversationSummary,
+    TaskState,
+)
 
 
 @runtime_checkable
@@ -93,6 +97,20 @@ class AdminUserRepositoryPort(Protocol):
     def get_by_username(self, username: str) -> dict[str, Any] | None: ...
 
     def get(self, admin_id: str) -> dict[str, Any] | None: ...
+
+    def list(
+        self,
+        *,
+        keyword: str | None = None,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> tuple[list[dict[str, Any]], int]: ...
+
+    def add(self, user: dict[str, Any]) -> dict[str, Any]: ...
+
+    def update(self, admin_id: str, **fields: Any) -> dict[str, Any]: ...
+
+    def delete(self, admin_id: str) -> None: ...
 
     def touch_login(self, admin_id: str, when: datetime) -> None: ...
 
@@ -196,6 +214,46 @@ class KnowledgeSearchPort(Protocol):
     def search_raw(self, query: str, top_k: int, collection: str) -> list[dict[str, Any]]: ...
 
     def active_index_status(self, kb_type: str) -> dict[str, Any]: ...
+
+    def version_index_status(self, kb_type: str, version_no: int) -> dict[str, Any]: ...
+
+
+@runtime_checkable
+class ConversationRepositoryPort(Protocol):
+    """sales_messages / teaching_messages 会话消息读写（D-17 按表名选表）。
+
+    会话 = 同一 conversation_id 下的一组消息；列表按会话分组，
+    详情按 conversation_id 拉消息。所有查询都是确定性的，不走 LLM。
+    """
+
+    def list_conversations(
+        self,
+        *,
+        assistant_type: str,
+        user_id: str | None = None,
+        start_at: datetime | None = None,
+        end_at: datetime | None = None,
+        keyword: str | None = None,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> tuple[list[ConversationSummary], int]: ...
+
+    def list_messages(
+        self,
+        *,
+        assistant_type: str,
+        conversation_id: str,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> tuple[list[ConversationMessage], int]: ...
+
+    def get_message(self, assistant_type: str, message_id: str) -> ConversationMessage | None: ...
+
+    def add_message(self, message: ConversationMessage) -> ConversationMessage: ...
+
+    def delete_conversation(self, assistant_type: str, conversation_id: str) -> int: ...
+
+    def delete_message(self, assistant_type: str, message_id: str) -> bool: ...
 
 
 @runtime_checkable

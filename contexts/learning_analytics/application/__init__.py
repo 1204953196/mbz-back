@@ -3,5 +3,6 @@
 from __future__ import annotations
 
 from contexts.learning_analytics.application.get_analytics import GetAnalytics
+from contexts.learning_analytics.application.project import AnalyticsProjector, ReadProjection
 
-__all__ = ["GetAnalytics"]
+__all__ = ["AnalyticsProjector", "GetAnalytics", "ReadProjection"]

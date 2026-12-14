@@ -12,13 +12,42 @@ from shared.infrastructure.llm.factory import get_llm
 from shared.infrastructure.llm.fake import FakeLLMAdapter
 
 
+class DemoGrader(FakeLLMAdapter):
+    """离线演示始终给出半分，并按样例题的实际权重拆分。"""
+
+    def chat(self, messages, **kwargs):
+        result = super().chat(messages, **kwargs)
+        payload = json.loads(messages[1]["content"])
+        if "items" in payload:
+            grades = [
+                dict(
+                    slot=r["slot"],
+                    decision="partial_both",
+                    first_reason="示例",
+                    second_reason="示例",
+                    feedback="离线演示反馈，请对照参考要点自评。",
+                )
+                for r in payload["items"]
+            ]
+            return result.model_copy(update={"content": json.dumps({"grades": grades})})
+        question = payload["question"]
+        if rubric := question.get("rubric"):
+            data = json.loads(result.content)
+            data["dimension_scores"] = [
+                dict(name=d["name"], max_score=d["max_score"], score=d["max_score"] / 2, reason="演示半分")
+                for d in rubric
+            ]
+            return result.model_copy(update={"content": json.dumps(data)})
+        return result
+
+
 def main() -> None:
     """按启动参数调用真实模型或使用离线回应，统一走正式判分。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--env-file", type=Path)
     options = parser.parse_args()
     payload = json.load(sys.stdin)
-    model = FakeLLMAdapter(
+    model = DemoGrader(
         default_response=json.dumps(
             {
                 "is_correct": False,
