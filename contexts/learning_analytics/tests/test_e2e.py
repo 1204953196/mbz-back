@@ -133,10 +133,10 @@ def make_app(engine) -> tuple[FastAPI, FakeLLMAdapter]:
     return app, llm
 
 
-def test_http_mysql_domain_and_fake_llm(engine) -> None:
+def test_http_mysql_domain_and_fake_llm(mysql_test_engine) -> None:
     """验证真实 HTTP + MySQL + Domain + FakeLLM 完整链路。"""
-    seed(engine)
-    app, llm = make_app(engine)
+    seed(mysql_test_engine)
+    app, llm = make_app(mysql_test_engine)
     with TestClient(app) as client:
         first = client.get(f"/api/v1/analytics/student/{STUDENT}")
         second = client.get(f"/api/v1/analytics/student/{STUDENT}")

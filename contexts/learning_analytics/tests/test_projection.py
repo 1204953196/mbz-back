@@ -1,7 +1,7 @@
 """事件消费者与投影测试。
 
 测试直接构造学情领域事件，不依赖数据库和上游上下文，用来证明重复投递、
-事件乱序和答疑事件都能被消费者正确处理。
+错误投递和事件乱序都能被消费者正确处理。
 """
 
 from __future__ import annotations
@@ -55,8 +55,8 @@ def test_projection_is_idempotent_and_scoped_to_purchased_courses() -> None:
     assert len(snapshot.answers) == 1
 
 
-def test_projection_consumes_tutoring_events_without_changing_fr_metrics() -> None:
-    """答疑事件会被消费和去重，但不擅自改变当前三个需求定义的统计结果。"""
+def test_projection_ignores_tutoring_events() -> None:
+    """答疑事件是预留契约，投递后不得改变 FR-022～024 的任何统计。"""
     student = "stu_tutor"
     projector = AnalyticsProjector(student)
     projector.handle(StudentSeen("student", student))
@@ -88,9 +88,9 @@ def test_projection_consumes_tutoring_events_without_changing_fr_metrics() -> No
     snapshot = projector.snapshot()
 
     assert snapshot is not None
-    assert projector.state.asked == {"msg-ask"}
-    assert projector.state.answered == {"msg-answer"}
-    assert projector.state.last_tutoring_at == datetime(2026, 12, 10, 10, 1)
+    assert snapshot.course_count == 0
+    assert snapshot.completed_video_count == 0
+    assert snapshot.total_video_count == 0
     assert snapshot.answers == ()
 
 

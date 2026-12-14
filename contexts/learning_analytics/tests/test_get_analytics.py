@@ -9,16 +9,14 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 
-import pytest
-
 from contexts.learning_analytics.application import get_analytics as module
 from contexts.learning_analytics.application.get_analytics import GetAnalytics
 from contexts.learning_analytics.domain.models import AnalyticsSnapshot, AnswerFact, WeakPoint
-from shared.common.exception.base import LLMUnavailableException, NotFoundException
+from shared.common.exception.base import LLMUnavailableException
 
 
 class Store:
-    """按学生 ID 返回预设快照；None 模拟学生不存在。"""
+    """按学生 ID 返回预设快照；None 模拟“本地还没同步的学生”，应返回空画像。"""
 
     def __init__(self, data: dict[str, AnalyticsSnapshot | None]) -> None:
         self.data = data
@@ -63,15 +61,27 @@ def fact(correct: bool, chapter_id: str, title: str) -> AnswerFact:
     )
 
 
-def test_missing_student_raises_not_found() -> None:
-    """学生快照不存在时必须报 404，不能伪装成一份空报告。"""
-    use_case = GetAnalytics(Store({}), Reasoner())
+def test_unsynchronized_student_returns_empty_report() -> None:
+    """本地还没有学生事实时返回空画像，不返回 404，也不调用 LLM。
 
-    with pytest.raises(NotFoundException) as caught:
-        use_case.run("stu_missing")
+    课程平台已登录、本地尚未同步是正常状态；计数为 0、比率为 null，
+    前端显示 empty 态与 "—"。
+    """
+    reasoner = Reasoner()
+    use_case = GetAnalytics(Store({}), reasoner)
 
-    assert caught.value.code == 40400
-    assert caught.value.message == "学生不存在"
+    result = use_case.run("stu_missing")
+
+    assert result.profile.student_id == "stu_missing"
+    assert result.profile.course_count == 0
+    assert result.profile.completed_video_count == 0
+    assert result.profile.total_video_count == 0
+    assert result.profile.overall_accuracy is None
+    assert result.profile.subjective_avg_score is None
+    assert result.profile.last_active_at is None
+    assert result.trend == ()
+    assert result.weak_points == ()
+    assert reasoner.calls == 0
 
 
 def test_no_weak_points_skips_llm() -> None:
@@ -117,9 +127,10 @@ def test_blank_reason_keeps_fallback() -> None:
     result = use_case.run("stu_weak")
 
     reason = result.weak_points[0].reason
-    assert "章节「基础」共 1 题" in reason
-    assert "多选题答错 1/1" in reason
-    assert "先梳理概念区别" in reason
+    assert reason == (
+        "章节「基础」正确率 0%（仅 1 题）。样本太少，暂不能判断真实掌握度，"
+        "建议先认真、完整地观看本章内容，再做一组练习积累数据。"
+    )
 
 
 def test_llm_failure_keeps_profile_and_trend() -> None:
@@ -143,9 +154,10 @@ def test_llm_failure_keeps_profile_and_trend() -> None:
     assert len(result.trend) == 2
     assert len(result.weak_points) == 1
     reason = result.weak_points[0].reason
-    assert "章节「并发」共 1 题" in reason
-    assert "多选题答错 1/1" in reason
-    assert "先梳理概念区别" in reason
+    assert reason == (
+        "章节「并发」正确率 0%（仅 1 题）。样本太少，暂不能判断真实掌握度，"
+        "建议先认真、完整地观看本章内容，再做一组练习积累数据。"
+    )
 
 
 def test_success_writes_metrics_without_identity(monkeypatch) -> None:

@@ -61,7 +61,11 @@ def test_teaching_ask_returns_unified_envelope():
     """
     response = client.post(
         "/api/v1/teaching/ask",
-        json={"conversationId": "conv_test_0001", "studentId": "stu_1001", "message": "什么是闭包？"},
+        json={
+            "conversationId": "conv_test_0001",
+            "studentId": "test_student_path_param",
+            "message": "什么是闭包？",
+        },
     )
     assert response.status_code == 200
     payload = response.json()
@@ -94,23 +98,25 @@ def test_path_params_are_camel_case_and_reach_handler():
     service = Mock()
     service.detail.return_value = {
         "practice_id": "prac_test_0001",
-        "student_id": "stu_1001",
+        "student_id": "test_student_path_param",
         "session_type": "practice",
         "status": "submitted",
     }
-    app.dependency_overrides[get_practice_identity] = lambda: PracticeIdentity("stu_1001")
+    app.dependency_overrides[get_practice_identity] = lambda: PracticeIdentity("test_student_path_param")
     app.dependency_overrides[get_practice_service] = lambda: service
     try:
         detail = client.get("/api/v1/practice/prac_test_0001")
         assert detail.status_code == 200, "路径参数没取到值，说明模板名与别名不匹配"
         assert detail.json()["data"]["practiceId"] == "prac_test_0001"
-        service.detail.assert_called_once_with("stu_1001", "prac_test_0001")
+        service.detail.assert_called_once_with("test_student_path_param", "prac_test_0001")
     finally:
         app.dependency_overrides.pop(get_practice_identity, None)
         app.dependency_overrides.pop(get_practice_service, None)
 
-    board = client.get("/api/v1/analytics/student/stu_1001")
-    # 有测试库时学生不存在返回 404，无测试库时依赖失败返回 500；
-    # 两者都证明路径参数已进入 handler，只要不是 400/422 即可。
-    assert board.status_code in (404, 500), "路径参数没取到值，说明模板名与别名不匹配"
-    assert board.json()["code"] in (40400, 50000)
+    board = client.get("/api/v1/analytics/student/test_student_path_param")
+    # 学情语义：本地未同步的学生返回 200 + 空画像（不是 404）。
+    # 无测试库时依赖失败返回 500；两者都证明路径参数已进入 handler。
+    assert board.status_code in (200, 500), "路径参数没取到值，说明模板名与别名不匹配"
+    assert board.json()["code"] in (0, 50000)
+    if board.status_code == 200:
+        assert board.json()["data"]["profile"]["studentId"] == "test_student_path_param"

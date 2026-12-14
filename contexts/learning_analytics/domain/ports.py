@@ -25,7 +25,12 @@ class AnalyticsProjectionPort(Protocol):
     """读取事件消费者生成的学生学情投影。"""
 
     def load(self, student_id: str) -> AnalyticsSnapshot | None:
-        """返回投影快照；学生不存在时返回 None，而不是伪造空数据。"""
+        """返回投影快照。
+
+        学生尚未同步到本地（课程平台已登录、本地还没有事实）时返回 None，
+        由应用层按空画像处理：计数为 0、比率为 null，不返回 404。None 只表示
+        "没有可判定的事实"，不能用来伪造任何统计值。
+        """
         ...
 
 

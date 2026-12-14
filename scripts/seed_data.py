@@ -33,9 +33,7 @@ from shared.infrastructure.db.models import (  # noqa: E402
     Course,
     Document,
     PracticeSession,
-    Student,
     StudentCourse,
-    StudentVideoProgress,
     Video,
 )
 from shared.infrastructure.db.session import get_engine, get_session_factory, init_db  # noqa: E402
@@ -157,12 +155,6 @@ COURSE_SEED = [
     },
 ]
 
-STUDENT_SEED = [
-    {"id": "stu_1001", "name": "张三", "phone": "13812345678"},
-    {"id": "stu_1002", "name": "李四", "phone": "13987654321"},
-]
-
-
 def _write_rows(session: Session, model, rows: list[dict], *, fill_missing: bool = False) -> None:
     table = model.__table__
     statement = insert(table).values(sorted(rows, key=lambda row: row["id"]))
@@ -219,19 +211,15 @@ def prepare_sales_catalog(session: Session) -> int:
 
 
 def seed(session: Session) -> dict[str, int]:
-    """补齐课程并初始化离线全链路演练资料。"""
+    """补齐课程并初始化离线全链路演练资料。
+
+    不写入任何学员：学员来自课程平台真实登录同步，本地不造占位学生。
+    """
     counts = {"courses": seed_courses(session)}
     for model, rows in ((Document, DOCUMENT_SEED), (Chapter, CHAPTER_SEED),
-                        (Video, VIDEO_SEED), (Student, STUDENT_SEED)):
+                        (Video, VIDEO_SEED)):
         _write_rows(session, model, rows)
         counts[model.__tablename__] = len(rows)
-    _write_rows(session, StudentCourse, [
-        {"id": "sc_1001_go", "student_id": "stu_1001", "course_id": COURSE_ID},
-        {"id": "sc_1002_go", "student_id": "stu_1002", "course_id": COURSE_ID_2},
-    ])
-    _write_rows(session, StudentVideoProgress, [{
-        "id": "svp_1001_01", "student_id": "stu_1001", "video_id": VIDEO_ID, "chapter_id": CHAPTER_ID,
-    }])
     session.commit()
     return counts
 

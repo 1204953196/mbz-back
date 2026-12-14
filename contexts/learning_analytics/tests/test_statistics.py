@@ -16,10 +16,11 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import cast
 
-from contexts.learning_analytics.domain.models import AnalyticsSnapshot, AnswerFact
+from contexts.learning_analytics.domain.constants import TREND_POINT_LIMIT_PER_CHAPTER
+from contexts.learning_analytics.domain.models import AnalyticsSnapshot, AnswerFact, TypeStat
 from contexts.learning_analytics.domain.statistics import (
     accuracy,
     day,
@@ -134,9 +135,9 @@ def test_profile_empty_uses_zero_and_null() -> None:
     正确率、主观题均分、最近活跃时间没有样本，必须返回 None。
     如果这里统一返回 0，前端会把“尚未作答”误显示成“答对率 0%”。
     """
-    result = profile("stu_1001", AnalyticsSnapshot())
+    result = profile("test_student_path_param", AnalyticsSnapshot())
 
-    assert result.student_id == "stu_1001"
+    assert result.student_id == "test_student_path_param"
     assert result.course_count == 0
     assert result.completed_video_count == 0
     assert result.total_video_count == 0
@@ -189,6 +190,25 @@ def test_trend_groups_and_sorts() -> None:
     ]
 
 
+def test_trend_keeps_latest_days_per_chapter() -> None:
+    """每章节只保留最近 30 个自然日，截断必须发生在排序之后。"""
+    facts = [
+        answer(
+            correct=True,
+            when=datetime(2026, 1, 1) + timedelta(days=index),
+            chapter_id="cha-a",
+            chapter_title="A",
+        )
+        for index in range(40)
+    ]
+
+    points = trend(facts)
+
+    assert len(points) == TREND_POINT_LIMIT_PER_CHAPTER
+    assert points[0].date == "2026-01-11"
+    assert points[-1].date == "2026-02-09"
+
+
 def test_weak_order_and_limit() -> None:
     """验证薄弱点过滤、并列排序和最多三个的截断规则。
 
@@ -220,8 +240,12 @@ def test_weak_order_and_limit() -> None:
     assert [point.accuracy for point in weak_points] == [0.25, 0.5, 0.5]
     assert [point.answer_count for point in weak_points] == [4, 4, 2]
     assert all(point.accuracy < 0.6 for point in weak_points)
-    assert "多选题答错 3/4" in weak_points[0].reason
-    assert "先梳理概念区别" in weak_points[0].reason
+    assert weak_points[0].reason == (
+        "章节「A」正确率 25%（4 题答对 1 题），"
+        "其中多选题最弱（25%，4 题对 1 题）。"
+        "建议重看整章内容，再从基础题开始练起。"
+    )
+    assert weak_points[0].type_stats[0].accuracy == 0.25
 
 
 def test_weak_excludes_exact_60_percent() -> None:
@@ -262,34 +286,118 @@ def test_fallback_uses_percentage() -> None:
     assert pct(0.45) == "45%"
     assert pct(0.6667) == "66.7%"
     assert fallback("并发编程", 0.45) == (
-        "章节「并发编程」正确率 45%，建议回看对应视频并加强练习"
+        "章节「并发编程」正确率 45%。建议先回看本章对应课件，再完成 2 道同类题复盘。"
     )
 
 
-def test_weak_reason_contains_type_detail_and_ordered_plan() -> None:
-    """兜底建议应指出具体题型问题，并给出有顺序的两个动作。"""
+def test_weak_reason_uses_required_fallback_template() -> None:
+    """兜底文案必须是需求文档给的模板，题型明细只进 typeStats 与 LLM 提示。"""
     facts = [
-        answer(question_type="multi_choice", correct=False),
-        answer(question_type="multi_choice", correct=False),
+        answer(question_type="multi_choice", correct=False, score=0.0),
+        answer(question_type="multi_choice", correct=False, score=0.0),
         answer(question_type="short_answer", correct=False, score=0.5),
     ]
 
     point = weak(facts)[0]
 
-    assert "多选题答错 2/2" in point.reason
-    assert "先梳理概念区别" in point.reason
-    assert point.type_stats[0].question_type == "multi_choice"
+    assert point.reason == (
+        "章节「Go 基础」正确率 0%（3 题答对 0 题），"
+        "其中多选题最弱（0%，2 题对 0 题）。"
+        "建议重看整章内容，再从基础题开始练起。"
+    )
+    assert [item.question_type for item in point.type_stats] == ["multi_choice", "short_answer"]
+    objective, subjective = point.type_stats
+    assert (objective.right, objective.total, objective.accuracy) == (0, 2, 0.0)
+    assert objective.average_score == 0.0
+    assert subjective.average_score == 0.5
     assert point.recent_count == 3
 
 
-def test_weak_reason_uses_course_specific_topics() -> None:
-    """不同课程错题主题应进入薄弱点，并改变离线兜底建议。"""
+def test_fallback_degrades_by_available_detail() -> None:
+    """兜底文案按数据可得性分四档降级，且每档都可复现。
+
+    A 档：题型明细 + 错题主题 + 近期下滑，信息最全；
+    B 档：有题型明细但无错题主题；
+    C 档：只有总量；
+    D 档：作答不足 3 题，先提示积累数据。
+    """
+    stats = (
+        TypeStat(
+            question_type="multi_choice",
+            right=2,
+            total=8,
+            score_sum=2.0,
+            accuracy=0.25,
+            average_score=0.25,
+        ),
+        TypeStat(
+            question_type="single_choice",
+            right=6,
+            total=10,
+            score_sum=6.0,
+            accuracy=0.6,
+            average_score=0.6,
+        ),
+    )
+
+    full = fallback(
+        "并发编程",
+        0.45,
+        answer_count=18,
+        correct_count=8,
+        type_stats=stats,
+        topics=("并发调度", "通道缓冲"),
+        recent_accuracy=0.2,
+        recent_count=5,
+    )
+    assert full == (
+        "章节「并发编程」正确率 45%（18 题答对 8 题，最近 5 题仅 20%）。"
+        "失分集中在多选题（25%，8 题对 2 题），错题涉及 并发调度、通道缓冲。"
+        "建议先回看本章对应课件，再完成 2 道多选题复盘。"
+    )
+
+    without_topics = fallback(
+        "并发编程",
+        0.45,
+        answer_count=18,
+        correct_count=8,
+        type_stats=stats,
+    )
+    assert without_topics == (
+        "章节「并发编程」正确率 45%（18 题答对 8 题），"
+        "其中多选题最弱（25%，8 题对 2 题）。"
+        "建议先回看本章对应课件，再完成 2 道多选题复盘。"
+    )
+
+    only_total = fallback("并发编程", 0.45, answer_count=18, correct_count=8)
+    assert only_total == (
+        "章节「并发编程」正确率 45%（18 题答对 8 题）。"
+        "建议先回看本章对应课件，再完成 2 道同类题复盘。"
+    )
+
+    too_few = fallback("并发编程", 0.0, answer_count=2, correct_count=0)
+    assert too_few == (
+        "章节「并发编程」正确率 0%（仅 2 题）。样本太少，暂不能判断真实掌握度，"
+        "建议先认真、完整地观看本章内容，再做一组练习积累数据。"
+    )
+
+
+def test_fallback_advice_follows_accuracy_band() -> None:
+    """动作强度随正确率分档：越薄弱越靠前，临界区才做错题复盘。"""
+    assert fallback("章节", 0.2).endswith("建议重看整章内容，再从基础题开始练起。")
+    assert fallback("章节", 0.45).endswith("建议先回看本章对应课件，再完成 2 道同类题复盘。")
+    assert fallback("章节", 0.55).endswith("建议先做错题复盘，再完成 1 组本章练习。")
+
+
+def test_weak_points_keep_truncated_topics_for_attribution() -> None:
+    """错题主题既留给 LLM 归因，也进入兜底文案；过长主题必须截断。"""
     transformer = weak(
         [
             answer(
                 correct=False,
                 question_text="Transformer 自注意力中的 Query、Key、Value 如何计算？",
             )
+            for _ in range(3)
         ]
     )[0]
     go = weak(
@@ -298,14 +406,17 @@ def test_weak_reason_uses_course_specific_topics() -> None:
                 correct=False,
                 question_text="goroutine 与 channel 的阻塞和关闭规则是什么？",
             )
+            for _ in range(3)
         ]
     )[0]
 
     assert "自注意力" in " ".join(transformer.topics)
     assert "goroutine" in " ".join(go.topics)
+    # 主题不同，兜底文案随之不同，但都必须在引用处截断。
     assert transformer.reason != go.reason
-    assert "Query" in transformer.reason
-    assert "goroutine" in go.reason
+    assert "错题涉及" in transformer.reason and "…" in transformer.reason
+    assert "错题涉及" in go.reason and "…" in go.reason
+    assert len(transformer.reason) < 120
 
 
 def test_report_contains_three_blocks() -> None:
@@ -327,7 +438,7 @@ def test_report_contains_three_blocks() -> None:
         ),
     )
 
-    result = report("stu_1001", snapshot)
+    result = report("test_student_path_param", snapshot)
 
     assert result.profile.course_count == 2
     assert result.profile.overall_accuracy == 0.5
@@ -355,6 +466,32 @@ def test_report_scans_answers_once() -> None:
     assert result.profile.overall_accuracy == 0.5
     assert len(result.trend) == 2
     assert len(result.weak_points) == 1
+
+
+def test_sample_splits_practice_and_chapter_exam() -> None:
+    """答题样本必须把自主练习和章节考试分开统计，合计仍为全部已判分作答。"""
+    facts = [
+        answer(correct=True),
+        AnswerFact(
+            question_type="multi_choice",
+            is_correct=False,
+            score=0.0,
+            answered_at=datetime(2026, 12, 9, 10, 0),
+            chapter_id="cha-1",
+            chapter_title="Go 基础",
+            session_type="chapter_exam",
+        ),
+    ]
+
+    result = report("stu_sample", AnalyticsSnapshot(answers=tuple(facts)))
+
+    assert result.sample.total_answers == 2
+    assert result.sample.correct_answers == 1
+    assert result.sample.practice_answers == 1
+    assert result.sample.practice_accuracy == 1.0
+    assert result.sample.exam_answers == 1
+    assert result.sample.exam_correct == 0
+    assert result.sample.exam_accuracy == 0.0
 
 
 def test_empty_report_returns_empty_lists() -> None:

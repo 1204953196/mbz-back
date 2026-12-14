@@ -30,7 +30,6 @@ from shared.infrastructure.db.models.practice_questions import PracticeQuestion
 from shared.infrastructure.db.models.practice_sessions import PracticeSession
 from shared.infrastructure.db.models.student_courses import StudentCourse
 from shared.infrastructure.db.models.student_video_progress import StudentVideoProgress
-from shared.infrastructure.db.models.students import Student
 from shared.infrastructure.db.models.videos import Video
 
 
@@ -64,13 +63,12 @@ class EventSource:
             raise InternalErrorException("学情事件读取失败，请稍后重试") from exc
 
     def _events(self, student_id: str) -> tuple[AnalyticsEvent, ...]:
-        """按稳定顺序生成事件，确保相同数据每次投影结果一致。"""
-        exists = self.db.scalar(
-            select(Student.id).where(Student.id == student_id).limit(1)
-        )
-        if exists is None:
-            return ()
+        """按稳定顺序生成事件，确保相同数据每次投影结果一致。
 
+        这里刻意不查 `students` 表做存在性校验：课程平台已登录但本地尚未同步的
+        学生属于正常状态，投影出来就是空快照（计数 0、比率 null），由应用层
+        直接返回空画像，而不是 404。
+        """
         events: list[AnalyticsEvent] = [
             StudentSeen(event_id=f"student:{student_id}", student_id=student_id)
         ]
