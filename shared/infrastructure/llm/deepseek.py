@@ -18,9 +18,6 @@ from shared.infrastructure.llm.call_budget import reserve_deepseek_call
 from shared.infrastructure.llm.port import LLMResult
 from shared.infrastructure.observability.logging import get_logger
 
-#: 模块级别名：保留旧测试对 deepseek.sleep 的 monkeypatch 入口
-sleep = time.sleep
-
 logger = get_logger(__name__)
 
 #: 值得重试的上游状态码（限流 / 网关抖动）
