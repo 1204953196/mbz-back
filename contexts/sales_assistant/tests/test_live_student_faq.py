@@ -10,6 +10,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from contexts.sales_assistant.infrastructure.faq import FaqAnswers
 from shared.infrastructure.config import get_settings
 from shared.infrastructure.llm.deepseek import DeepSeekAdapter
 from shared.infrastructure.llm.factory import close_llm_cache
@@ -48,6 +49,7 @@ def test_real_model_answers_student_paraphrases(available_account, sales_db, mon
 
     monkeypatch.setattr(DeepSeekAdapter, "chat", observe)
     errors = []
+    faq = FaqAnswers.local()
     try:
         with TestClient(app_factory()) as client:
             for title, question in questions.items():
@@ -61,12 +63,11 @@ def test_real_model_answers_student_paraphrases(available_account, sales_db, mon
                 reply = payload["data"]["reply"]
                 if not calls and "暂时连接失败" in reply:
                     pytest.fail("真实模型服务不可用，已停止该入口的剩余请求")
-                body = "\n".join(line for line in reply.splitlines() if not line.startswith("来源："))
-                missing = [fact for fact in facts[title] if not re.search(fact, body)]
+                missing = [fact for fact in facts[title] if not re.search(fact, reply)]
                 if not calls or not any(call.model and call.total_tokens for call in calls):
                     errors.append(f"{title} 缺少真实模型回执")
-                if f"来源：FAQ《{title}》" not in reply or missing:
-                    errors.append(f"{title} 来源或事实不符 {missing!r}\n{reply}")
+                if reply != faq.answer(title) or "来源" in reply or missing:
+                    errors.append(f"{title} 正文或事实不符 {missing!r}\n{reply}")
     finally:
         close_llm_cache()
         get_settings.cache_clear()

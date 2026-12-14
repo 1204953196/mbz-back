@@ -42,6 +42,8 @@ class DirectionState:
     sub_subject_name: str | None = None
     intent: SalesIntent | None = None
     stage: GuideStage = GuideStage.CLASSIFYING
+    # 访客主动选择的方向可以用于留资。仅浏览课程时推得的分类不能视为求职意向。
+    selection_confirmed: bool = False
 
 
 class GuideAction(StrEnum):

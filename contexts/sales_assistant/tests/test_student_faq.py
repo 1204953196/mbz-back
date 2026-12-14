@@ -7,9 +7,13 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from contexts.sales_assistant.infrastructure.customer_questions import QuestionBank
+from contexts.sales_assistant.infrastructure.faq import FaqAnswers
 from contexts.sales_assistant.infrastructure.faq_corpus import PUBLISHED_FAQ, STUDENT_SOURCE, render_sales_faq
+from shared.infrastructure.db.models import SalesMessage
 
 FACTS_PATH = Path(__file__).with_name("fixtures") / "student_faq_expectations.json"
 FACTS = json.loads(FACTS_PATH.read_text(encoding="utf-8"))
@@ -28,6 +32,15 @@ def test_published_faq_and_acceptance_cases_cover_the_reviewed_student_source():
     assert PUBLISHED_FAQ.read_text(encoding="utf-8") == render_sales_faq(STUDENT_SOURCE)
 
 
+def test_all_published_answers_address_students_directly():
+    faq = FaqAnswers.local()
+    for title in re.findall(r"^## Q: (.+)$", render_sales_faq(STUDENT_SOURCE), re.MULTILINE):
+        reply = faq.answer(title)
+        assert reply and title not in reply
+        assert not re.search(r"来源[：:]|FAQ|原稿|原资料|原班型|根据资料|资料(?:里|说|写|列|显示)", reply)
+        assert not re.search(r"你|聊聊|说说|查一下|确认不了|还得|卡住|就行|跑起来", reply)
+
+
 def test_changed_source_with_the_same_title_requires_review(tmp_path):
     source = tmp_path / "student.md"
     text = STUDENT_SOURCE.read_text(encoding="utf-8")
@@ -37,13 +50,21 @@ def test_changed_source_with_the_same_title_requires_review(tmp_path):
         render_sales_faq(source)
 
 
-def ask(client, message):
+def ask(client, engine, message, expected_title):
     payload = {"conversationId": f"conv_{uuid4().hex[:12]}", "message": message}
     response = client.post("/api/v1/sales/chat", json=payload)
     response.raise_for_status()
     data = response.json()
     assert data["code"] == 0 and data["data"]["sessionId"] == payload["conversationId"]
-    return data["data"]["reply"].rsplit("\n", 1)
+    reply = data["data"]["reply"]
+    assert "来源" not in reply and expected_title not in reply
+    with Session(engine) as session:
+        saved = session.scalars(select(SalesMessage).where(
+            SalesMessage.conversation_id == payload["conversationId"], SalesMessage.role == "assistant",
+        )).one()
+        assert saved.sources == [{"sourceType": "faq", "title": expected_title}]
+        assert saved.message == reply
+    return reply
 
 
 @pytest.mark.parametrize("title", FACTS)
@@ -51,8 +72,7 @@ def test_student_faq_facts_survive_full_and_individual_questions(sales_db, app_f
     questions = [title, *(part + "？" for part in title.split("？") if part)]
     with TestClient(app_factory()) as client:
         for message in dict.fromkeys(questions):
-            body, source = ask(client, message)
-            assert source == f"来源：FAQ《{title}》"
+            body = ask(client, sales_db, message, title)
             missing = [fact for fact in FACTS[title] if not re.search(fact, body)]
             assert not missing, (message, missing, body)
             for claim in CONTRADICTIONS.get(title, ()):
@@ -61,11 +81,12 @@ def test_student_faq_facts_survive_full_and_individual_questions(sales_db, app_f
 
 def test_course_catalog_comparison_has_its_own_answer(sales_db, app_factory):
     with TestClient(app_factory()) as client:
-        body, source = ask(
-            client, "同学发了个“大模型全栈班”的介绍，怎么我在这里看到的是 Go 课程？你能帮我分清是哪份资料吗？"
+        body = ask(
+            client, sales_db,
+            "同学发了个“大模型全栈班”的介绍，怎么我在这里看到的是 Go 课程？你能帮我分清是哪份资料吗？",
+            "大模型全栈班资料和页面里的 Go 课程是什么关系？",
         )
     assert "大模型全栈班" in body and "Go 课程" in body and "当前选定方向" in body
-    assert source == "来源：FAQ《大模型全栈班资料和页面里的 Go 课程是什么关系？》"
 
 
 def test_shared_title_fragment_does_not_select_an_arbitrary_answer():

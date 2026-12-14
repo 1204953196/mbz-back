@@ -13,14 +13,14 @@ from contexts.sales_assistant.domain.contacts import (
 )
 from contexts.sales_assistant.domain.direction import DirectionState
 from contexts.sales_assistant.domain.lead_ports import VipReportPort
-from contexts.sales_assistant.domain.leads import LeadFields
+from contexts.sales_assistant.domain.leads import POSITION_SUFFIXES, LeadFields, stated_learning_goal
 from contexts.sales_assistant.infrastructure.lead_repository import LeadReceipt, LeadRepository
 from shared.common.exception.base import LLMUnavailableException
 from shared.infrastructure.llm.port import LLMPort
 
 _KEYS = {"phone", "wechat", "intentSubject", "intentPosition", "remark"}
-_ASK_CONSENT = "如果希望老师跟进，请明确同意联系，并提供你本人的电话或微信。"
-_ASK_CONTACT = "还无法确认你的联系方式，请重新填写你本人的电话或微信并确认留资。"
+_ASK_CONSENT = "如需课程老师联系您，请提供本人的电话或微信，并明确同意工作人员通过该方式联系您。"
+_ASK_CONTACT = "暂时无法确认联系方式。请重新填写您本人的电话或微信，并确认同意联系。"
 _UNCONFIRMED = re.compile(
     r"如果|假如|假设|举例|示例|比如|能否|是否|[“「『\"]|(?:吗|么)[？?]"
     r"|不是(?:我(?:本人)?的|本人(?:的|使用))|(?:朋友|同学|同事|家人|别人|他|她)的"
@@ -54,7 +54,32 @@ def _verified(output: str, message: str, phones: set[str], wechats: set[str]) ->
         value = getattr(fields, name)
         if value and value not in message:
             setattr(fields, name, None)
+    # 供应商偶尔会将“想学某方向”填进岗位，或漏掉这项。仅按原文中明确的单一意向纠正。
+    goal = stated_learning_goal(message)
+    if goal and goal.endswith(POSITION_SUFFIXES):
+        fields.intent_position = goal
+        if fields.intent_subject == goal:
+            fields.intent_subject = None
+    elif goal:
+        fields.intent_subject = goal
+        if fields.intent_position == goal:
+            fields.intent_position = None
     return fields
+
+
+def _with_selected_direction(fields: LeadFields, state: DirectionState) -> LeadFields:
+    """本轮明确意向优先。二级分类也可能是课程主题，不能直接当作岗位。"""
+    if not state.selection_confirmed or not state.subject_id or not state.subject_name:
+        return fields
+    subject = state.subject_name
+    position = state.sub_subject_name if state.sub_subject_id else None
+    if subject.startswith("未列名分类 ") or (fields.intent_subject and fields.intent_subject != subject):
+        return fields
+    if position and (position.startswith("未列名方向 ") or not position.endswith(POSITION_SUFFIXES)):
+        position = None
+    if fields.intent_position and fields.intent_position != position:
+        return fields
+    return fields.model_copy(update={"intent_subject": subject, "intent_position": position})
 
 
 class LeadCapture:
@@ -69,12 +94,12 @@ class LeadCapture:
         if wechat_only:
             saved = self.repository.find_receipt(turn.conversation_id, set(), {wechat_only})
             if not saved:
-                fields = LeadFields(wechat=wechat_only)
+                fields = _with_selected_direction(LeadFields(wechat=wechat_only), state)
                 saved = self.repository.capture(turn.conversation_id, turn.user_id, fields, self.vip)
-            acknowledgement = "已记下你的微信，工作人员可以通过微信跟你联系。"
+            acknowledgement = "已按您的要求仅登记微信，供工作人员通过微信与您联系。"
             return acknowledgement, saved.lead_id
         if declines_contact(message):
-            return "好的，这次咨询不会登记你的联系方式。你可以继续在这里了解课程。", None
+            return "本次咨询不会登记您的联系方式。您仍可继续咨询课程。", None
         if _UNCONFIRMED.search(message) or not has_capture_request(message):
             return _ASK_CONSENT, None
         phones, wechats = contact_values(message)
@@ -87,7 +112,8 @@ class LeadCapture:
             {
                 "role": "system",
                 "content": "只抽取本轮用户本人同意登记的资料。返回严格 JSON 对象，恰含 phone、wechat、"
-                "intentSubject、intentPosition、remark。值须为原文中的字符串或 null，禁止猜测、补全或改写。",
+                "intentSubject、intentPosition、remark。学习方向填 intentSubject，明确的目标岗位填 "
+                "intentPosition。值须为原文中的字符串或 null，禁止猜测、补全或改写。",
             },
             {"role": "user", "content": message},
         ]
@@ -98,6 +124,7 @@ class LeadCapture:
                 return _ASK_CONTACT, None
             fields = _verified(output.content, message, phones, wechats)
             if fields is not None:
+                fields = _with_selected_direction(fields, state)
                 receipt = self.repository.capture(turn.conversation_id, turn.user_id, fields, self.vip)
                 return self._reply(receipt)
         return _ASK_CONTACT, None
@@ -106,4 +133,4 @@ class LeadCapture:
     def _reply(receipt: LeadReceipt) -> tuple[str, str]:
         contact = f"（{receipt.masked_phone}）" if receipt.masked_phone else ""
         status = "VIP 报到已登记。" if receipt.vip_reported else "VIP 报到暂未完成。"
-        return f"已保存你的联系方式{contact}。{status}", receipt.lead_id
+        return f"已登记您的联系方式{contact}。{status}", receipt.lead_id

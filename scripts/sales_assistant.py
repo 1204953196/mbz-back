@@ -36,7 +36,12 @@ def create_app(*, online: bool | None = None) -> FastAPI:
     from api.handlers import register_exception_handlers
     from api.routes import health
     from contexts.sales_assistant.infrastructure.customer_questions import CustomerLanguage, load_questions
-    from contexts.sales_assistant.interface.dependencies import get_language, get_sales_llm, sales_lifespan
+    from contexts.sales_assistant.interface.dependencies import (
+        get_language,
+        get_sales_kb,
+        get_sales_llm,
+        sales_lifespan,
+    )
     from contexts.sales_assistant.interface.routes import router
     from shared.infrastructure.llm.factory import get_llm
     from shared.infrastructure.observability.tracing import TraceIdMiddleware
@@ -54,8 +59,8 @@ def create_app(*, online: bool | None = None) -> FastAPI:
             else:
                 yield OfflineSalesModel()
 
-        def language(llm=Depends(get_sales_llm), courses=Depends(get_courses)):
-            return CustomerLanguage(llm, load_questions(), courses=courses, model_routing=online)
+        def language(llm=Depends(get_sales_llm), courses=Depends(get_courses), kb=Depends(get_sales_kb)):
+            return CustomerLanguage(llm, load_questions(), courses=courses, kb=kb, model_routing=online)
 
         app.dependency_overrides[get_sales_llm] = explicit_model
         app.dependency_overrides[get_language] = language

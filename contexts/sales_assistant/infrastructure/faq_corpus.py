@@ -59,3 +59,9 @@ def routing_catalog() -> dict[str, str]:
     if notes.keys() - entries.keys():
         raise ValueError("路由说明引用了未知 FAQ")
     return {title: notes.get(title, body.strip()) for title, body in entries.items()}
+
+
+@lru_cache(maxsize=1)
+def canonical_topics() -> dict[str, str]:
+    aliases = json.loads(REPLIES.read_text(encoding="utf-8"))["alternate_titles"]
+    return {title: scope for title, scope in routing_catalog().items() if title not in aliases}

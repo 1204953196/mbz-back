@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from .constants import MATCHING_COURSES_REPLY, NO_MATCHING_COURSES_REPLY, RECOMMENDATION_RED_LINES
+from .reply_text import answer_body
 
 _SENTENCE_BOUNDARY = re.compile(r"(?<=[。！？；!?;\n])|(?<=\.)(?=\s|[\u3400-\u9fff]|$)")
 
@@ -26,8 +27,9 @@ def sanitize_course_intro(intro: str | None) -> str | None:
     if not intro:
         return intro
     return "".join(
-        sentence for sentence in _SENTENCE_BOUNDARY.split(intro)
+        sentence for sentence in _SENTENCE_BOUNDARY.split(answer_body(intro))
         if not RECOMMENDATION_RED_LINES.search(sentence)
+        and not re.search(r"保证你|保证扎实|确保学会|带你平稳过[度渡]试用期|保过|保证月薪", sentence)
     ).strip() or None
 
 

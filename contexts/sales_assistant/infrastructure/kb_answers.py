@@ -9,12 +9,14 @@
 
 from __future__ import annotations
 
+from math import isfinite
 from typing import Any
 
 from contexts.sales_assistant.application.support_turn import FaqAnswer
+from contexts.sales_assistant.domain.reply_text import CONTACT_OPTION, UNCONFIRMED, answer_body
 from shared.infrastructure.retrieval.port import RetrievalPort
 
-_FALLBACK = "这个细节我现在还确认不了。可以请工作人员帮你核实，也可以自愿留下联系方式让他们回复你。"
+_FALLBACK = UNCONFIRMED + CONTACT_OPTION
 
 #: 营销知识库的检索集合（D-19）
 _COLLECTION = "sales_kb"
@@ -47,38 +49,35 @@ class KbAnswers:
         """
         message = getattr(turn, "message", turn)
         text = (str(message) if message is not None else "").strip()
-        if not text:
-            return FaqAnswer(_FALLBACK)
+        matches = self.candidates(text)
+        return matches[0] if matches else FaqAnswer(_FALLBACK)
+
+    def candidates(self, text: str) -> list[FaqAnswer]:
+        """一次读取本轮的候选和出处。保留不同片段，供混合检索重排。"""
+        if not text.strip():
+            return []
         hits = self._retrieval.search(
             text, top_k=self._top_k, collection=_COLLECTION, threshold=self._threshold
         )
-        best: tuple[float, str, dict[str, Any]] | None = None
+        answers = []
         for hit in hits:
             if not isinstance(hit, dict):
                 continue
-            excerpt = str(hit.get("text") or "").strip()
+            excerpt = answer_body(str(hit.get("text") or ""))
             if not excerpt:
                 continue
             try:
                 score = float(hit.get("score") or 0.0)
             except (TypeError, ValueError):
                 continue
+            if not isfinite(score) or score <= 0 or score < (self._threshold or 0):
+                continue
             metadata = hit.get("metadata")
             metadata = metadata if isinstance(metadata, dict) else {}
-            if best is None or score > best[0]:
-                best = (score, excerpt, metadata)
-        if best is None:
-            return FaqAnswer(_FALLBACK)
-        score, excerpt, metadata = best
-        title = str(metadata.get("title") or "").strip()
-        reply = f"{excerpt}\n来源：资料《{title}》" if title else excerpt
-        return FaqAnswer(
-            reply,
-            title or None,
-            source_type="kb",
-            source_ref={
+            title = str(metadata.get("title") or metadata.get("headingPath") or "").strip()
+            answers.append(FaqAnswer(excerpt, title or None, source_type="kb", source_ref={
                 "documentId": str(metadata.get("documentId") or ""),
                 "headingPath": str(metadata.get("headingPath") or ""),
                 "score": score,
-            },
-        )
+            }))
+        return sorted(answers, key=lambda x: x.source_ref["score"], reverse=True)[:self._top_k]

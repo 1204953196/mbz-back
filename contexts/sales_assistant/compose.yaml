@@ -1,0 +1,33 @@
+name: mbz-sales
+services:
+  milvus:
+    image: milvusdb/milvus:v2.6.27
+    command: ["milvus", "run", "standalone"]
+    environment:
+      ETCD_USE_EMBED: "true"
+      ETCD_DATA_DIR: /var/lib/milvus/etcd
+      ETCD_CONFIG_PATH: /milvus/configs/embedEtcd.yaml
+      COMMON_STORAGETYPE: local
+      DEPLOY_MODE: STANDALONE
+    configs:
+      - source: embedded-etcd
+        target: /milvus/configs/embedEtcd.yaml
+    ports:
+      - "127.0.0.1:19532:19530"
+    volumes:
+      - sales-vectors:/var/lib/milvus
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9091/healthz"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+configs:
+  embedded-etcd:
+    content: |
+      listen-client-urls: http://127.0.0.1:2379
+      advertise-client-urls: http://127.0.0.1:2379
+      auto-compaction-mode: revision
+      auto-compaction-retention: '1000'
+volumes:
+  sales-vectors:
