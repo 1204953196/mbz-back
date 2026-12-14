@@ -8,6 +8,7 @@ from datetime import timedelta
 from uuid import uuid4
 
 from sqlalchemy import and_, delete, insert, or_, select, update
+from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -93,11 +94,12 @@ class PracticeTasks:
         try:
             with self.factory.begin() as session:
                 if operation == "generate":
-                    # 真实账号首次发卷时本地同步缓存还没有学生行；先补占位再串行检查。
+                    # 首次发卷补学生占位。重复键时直接取得排他锁并保留原姓名，
+                    # 避免并发 INSERT IGNORE 取得共享锁后同时执行 FOR UPDATE 引发死锁。
                     session.execute(
-                        Student.__table__.insert()
-                        .prefix_with("IGNORE")
+                        mysql_insert(Student)
                         .values(id=student_id, name="课程平台学员")
+                        .on_duplicate_key_update(id=Student.id)
                     )
                     # 同学员的发起操作串行检查，跨标签页的不同任务键也复用在途任务。
                     student = session.scalar(
