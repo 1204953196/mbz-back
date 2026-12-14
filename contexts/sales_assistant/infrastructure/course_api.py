@@ -1,6 +1,7 @@
 """课程系统适配器。只缓存分类树，课程列表按本轮两个分类 ID 实时查询。"""
 
 import json
+import re
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from copy import deepcopy
@@ -13,11 +14,15 @@ from typing import Literal
 import httpx
 from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
 from pydantic.alias_generators import to_camel
-from sqlalchemy import func, select
+from sqlalchemy import Engine, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from contexts.sales_assistant.domain.course_details import course_relevance
+from contexts.sales_assistant.domain.course_details import (
+    course_relevance,
+    course_title_matches,
+    course_title_term,
+)
 from contexts.sales_assistant.domain.ports import CourseApiPort
 from contexts.sales_assistant.domain.recommendation import has_safe_course_name, sanitize_course_intro
 from shared.common.exception.base import InternalErrorException
@@ -55,6 +60,27 @@ def read_course_intro(session: Session, course_id: str, name: str) -> str | None
     try:
         row = session.get(Course, course_id)
         return row.intro if row and row.name == name else None
+    except SQLAlchemyError as error:
+        raise InternalErrorException(_COURSE_ERROR) from error
+
+
+def title_groups(engine: Engine, target: str) -> set[tuple[str, str]]:
+    """只取候选课名及所属分类，未命中时在进入普通问答前归还连接。"""
+    term = course_title_term(target)
+    if term == "golang":
+        term = "go"
+    # MySQL LOCATE 在当前排序规则下会区分中英文冒号和括号。
+    # 只用不含标点的片段缩小范围，最终仍按完整的规范化课名判定。
+    fragment = max(re.findall(r"[a-z0-9\u4e00-\u9fff]+", term), key=len, default="")
+    query = select(Course.name, Course.subject_id, Course.sub_subject_id).where(
+        func.locate(fragment, func.replace(Course.name, " ", "")) > 0,
+    )
+    try:
+        with engine.connect() as connection:
+            return {
+                (primary, child) for name, primary, child in connection.execute(query)
+                if primary and child and course_title_matches(target, name, bare=True)
+            }
     except SQLAlchemyError as error:
         raise InternalErrorException(_COURSE_ERROR) from error
 

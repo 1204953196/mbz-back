@@ -53,6 +53,10 @@ _CHOOSING = re.compile(
     r"(?:不知道|不确定|不清楚|没想好)(?:该|要|应该)?(?:怎么|如何|怎样)选(?:课(?:程)?|学习方向|方向|岗位)?"
     r"(?:能(?:不能)?|可以)?(?:让|请)?(?:老师|顾问)?(?:帮我|帮忙)?(?:看看|选选|推荐一下|选一下)?(?:吗|呢|呀)?"
 )
+_CATALOG_OVERVIEW = re.compile(
+    r"(?:(?:能|能不能|可以|请)?(?:给我|帮我)?介绍(?:一下|下)?)?(?:你们的?)?"
+    r"(?:都?有(?:哪些|什么)课程?|课程都?有哪些)(?:吗|呢)?"
+)
 _REPEAT = re.compile(
     r"(?:请|麻烦|能不能|可以|能)?(?:把|将)?"
     r"(?:(?:刚才|刚刚|上次|上面|上一条|之前)(?:说的|的)?(?:说明|回答|答复|内容|那段话|话)?)?"
@@ -210,6 +214,8 @@ class CustomerLanguage(SalesLanguage):
             message = "，".join(questions)
         route = self.bank.match(message, exact_only=True)
         normalized = normalize(message)
+        if route is None and _CATALOG_OVERVIEW.fullmatch(normalized):
+            return Interpretation(SalesIntent.DIRECTION_GUIDE, list_catalog=True)
         if route in (None, "guide") and _CHOOSING.fullmatch(normalized):
             return Interpretation(SalesIntent.DIRECTION_GUIDE, uncertain=True)
         switch = re.search(
@@ -346,8 +352,8 @@ class CustomerLanguage(SalesLanguage):
         if self.courses is None:
             return False
         choice = re.fullmatch(
-            r"(?:我)?(?:想学|想看|想了解|介绍一下|推荐|改选|改学|换成|换到)?"
-            r"\s*([\w +#.-]{1,48}?)(?:的?课(?:程)?)?[吗呢？?。！!\s]*",
+            r"(?:我)?(?:想学|想看|想了解|介绍(?:一下|下)?|推荐|改选|改学|换成|换到)?"
+            r"\s*([\w +#.-]{1,48}?)(?:(?:方向)?的?课(?:程)?)?[吗呢？?。！!\s]*",
             _BEGINNER_SUFFIX.sub("", message).strip(),
         )
         list_courses = re.search(r"哪(?:些|几门).{0,4}课|课程(?:有哪些|列表|清单)|有几门课", message)
