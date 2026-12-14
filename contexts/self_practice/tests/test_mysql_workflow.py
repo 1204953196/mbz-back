@@ -45,6 +45,7 @@ from shared.common.exception.base import (
     ConflictException,
     DailyQuotaExceededException,
     GradingDegradedException,
+    LLMInvalidOutputException,
     LLMUnavailableException,
 )
 from shared.infrastructure.db.models.courses import Course
@@ -428,7 +429,7 @@ def test_worker_takeover_reuses_checkpoint_and_finishes_original_paper(mysql_cas
                 with pytest.raises(RuntimeError, match="interrupted during review"):
                     execute(queue, task, model)
             calls = model.call_count
-            assert calls == 4
+            assert calls == 10
             binding = queue.reservation(task)
             saver = PracticeGraphSaver(queue, task)
             assert saver.thread_id == f"exam:{task_id}"
@@ -1093,10 +1094,11 @@ def test_pending_writes_before_parent_are_hidden_and_published_atomically(mysql_
         assert db.scalar(select(checkpoint_table.c.task_id)) is None
 
 
-def test_short_practice_keeps_actual_count_without_reading_prior_papers(mysql_case):
+def test_short_practice_fails_without_pool_instead_of_issuing_short_paper(mysql_case):
     factory, student, course, video, chapter = mysql_case
     with factory.begin() as db:
         db.get(Video, video).course_document = "教材正文关于课程实践的基本概念。"
+
     class DropOneChoice(SampleBatchModel):
         def chat(self, messages, **kwargs):
             result = super().chat(messages, **kwargs)
@@ -1112,23 +1114,9 @@ def test_short_practice_keeps_actual_count_without_reading_prior_papers(mysql_ca
         service = PracticeService(
             PracticeRepository(db), QuestionGenerationAdapter(model), StubGrading(), clean
         )
-        paper = service.start(student, course, [video], None)
-        assert len(paper["questions"]) == 13
-        pid = paper["practice_id"]
+        with pytest.raises(LLMInvalidOutputException, match="题目数量不足"):
+            service.start(student, course, [video], None)
     with factory() as db:
-        service = PracticeService(
-            PracticeRepository(db), QuestionGenerationAdapter(model), StubGrading(), clean
-        )
-        dimensions = [dict(name=d["name"], max_score=0.5, score=0.5, reason="满足") for d in sample_rubric()]
-        grade = json.dumps(dict(score=1, is_correct=True, feedback="合理", dimension_scores=dimensions))
-        service.grading = GradingAdapter(FakeLLMAdapter(default_response=grade))
-        answers = [
-            dict(question_id=q["question_id"], answer=[0] if q["question_type"] == "multi_choice" else "解答")
-            for q in paper["questions"]
-        ]
-        result = service.submit(student, pid, answers)
-        assert result["total_score"] == 100 and result["question_count"] == 13
-    with factory() as db:
-        repo = PracticeRepository(db)
-        assert repo.owned(pid, student).question_count == 13
-        assert len(repo.answers(pid)) == 13
+        assert db.scalar(
+            select(func.count()).select_from(PracticeSession).where(PracticeSession.student_id == student)
+        ) == 0

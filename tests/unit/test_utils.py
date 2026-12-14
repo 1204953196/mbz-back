@@ -62,9 +62,9 @@ def test_is_valid_id():
 
 
 def test_id_prefix_table_matches_contract():
-    """02 文档 §2.2 自建 ID 前缀表（8 个业务 + 7 个后台，D-18）。"""
+    """02 文档 §2.2 自建 ID 前缀表（9 个业务 + 7 个后台，D-18）。"""
     assert set(ID_PREFIXES) == {
-        "pr", "q", "ans", "msg", "conv", "lead", "doc", "chunk",
+        "pr", "q", "qp", "ans", "msg", "conv", "lead", "doc", "chunk",
         "kbd", "kbc", "kbi", "kbs", "kbt", "adm", "aud",
     }
 

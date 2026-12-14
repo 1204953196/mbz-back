@@ -7,6 +7,7 @@ from collections.abc import Callable
 from decimal import ROUND_HALF_UP, Decimal
 from hashlib import sha256
 from time import monotonic
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from contexts.self_practice.domain.material_source import CourseMaterial, MaterialReader
@@ -315,6 +316,136 @@ class PracticeService:
         )
         return defer(payload) if defer is not None else self.generate_prepared(payload)
 
+    @staticmethod
+    def _pool_fingerprint(question) -> str:
+        key = json.dumps(
+            {
+                "type": question.question_type,
+                "stem": " ".join(str(question.stem or "").split()).rstrip("。？?"),
+                "scenario": " ".join(str(getattr(question, "scenario", None) or "").split()),
+                "code": (getattr(question, "code", None) or "").replace("\r\n", "\n").strip("\n"),
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+        )
+        return sha256(key.encode()).hexdigest()
+
+    @staticmethod
+    def _pool_payload(question, teaching: dict) -> dict:
+        return {
+            "question_type": question.question_type,
+            "video_id": getattr(question, "video_id", None),
+            "stem": question.stem,
+            "options": question.options,
+            "code": getattr(question, "code", None),
+            "blanks": getattr(question, "blanks", []),
+            "scenario": getattr(question, "scenario", None),
+            "reference_answer": question.reference_answer,
+            "explanation": question.explanation,
+            "review_degraded": False,
+            "rubric": getattr(question, "rubric", None),
+            "teaching": teaching,
+        }
+
+    def _pool_row(self, question, mode: str) -> dict | None:
+        teaching = getattr(question, "teaching", None) or {}
+        evidence = bool(teaching.get("evidence_verified") and teaching.get("source_refs"))
+        semantic = bool(teaching.get("semantic_verified"))
+        if getattr(question, "review_degraded", False) or not evidence:
+            return None
+        if mode == "chapter_exam" and not semantic:
+            return None
+        return {
+            "question_type": question.question_type,
+            "video_id": getattr(question, "video_id", None),
+            "fingerprint": self._pool_fingerprint(question),
+            "payload": self._pool_payload(question, teaching),
+            "difficulty": teaching.get("observed"),
+            "evidence_verified": True,
+            "semantic_verified": semantic,
+        }
+
+    @staticmethod
+    def _pool_question(payload: dict) -> SimpleNamespace:
+        return SimpleNamespace(
+            question_type=payload["question_type"],
+            video_id=payload.get("video_id"),
+            stem=payload["stem"],
+            options=payload.get("options") or [],
+            code=payload.get("code"),
+            blanks=payload.get("blanks") or [],
+            scenario=payload.get("scenario"),
+            reference_answer=payload.get("reference_answer") or {},
+            explanation=payload.get("explanation") or "",
+            review_degraded=False,
+            rubric=payload.get("rubric"),
+            teaching=payload.get("teaching") or {},
+        )
+
+    def _fill_from_pool(
+        self, mode: str, payload: dict, content: str, plan, generated: list, video_ids: list[str]
+    ) -> list:
+        """保存已审核题目进候选题池，并从池中补齐本卷缺额。"""
+        resolver = getattr(self.generation, "expected_counts", None)
+        if not callable(resolver) or not hasattr(self.repo, "take_pool"):
+            return generated
+        try:
+            expected = resolver(mode, content, payload["materials"])
+        except Exception:
+            logger.warning("pool_expected_failed", session_type=mode)
+            return generated
+        if not isinstance(expected, dict):
+            return generated
+        expected = {str(k): int(v) for k, v in expected.items()}
+        if mode == "practice" and plan is not None:
+            expected.update(
+                multi_choice=plan.multi_choice,
+                short_answer=plan.short_answer,
+                scenario=plan.scenario,
+            )
+        course_id = payload["course_id"]
+        chapter_id = payload.get("chapter_id") or ""
+        questions = list(generated)
+        rows = [row for q in questions if (row := self._pool_row(q, mode)) is not None]
+        if rows and hasattr(self.repo, "save_pool"):
+            try:
+                self.repo.save_pool(course_id, chapter_id, rows)
+            except Exception:
+                logger.warning("pool_save_failed", session_type=mode)
+        counts = Counter(q.question_type for q in questions)
+        exclude = {self._pool_fingerprint(q) for q in questions}
+        require_semantic = mode == "chapter_exam"
+        for kind, need in expected.items():
+            missing = max(0, need - counts.get(kind, 0))
+            if missing <= 0:
+                continue
+            try:
+                taken = self.repo.take_pool(
+                    course_id, chapter_id, kind, missing, exclude,
+                    require_semantic=require_semantic,
+                )
+            except Exception:
+                logger.warning("pool_take_failed", session_type=mode, question_type=kind)
+                taken = []
+            for data in taken:
+                question = self._pool_question(data)
+                refs = (getattr(question, "teaching", {}) or {}).get("source_refs") or []
+                if question.video_id not in video_ids or any(
+                    ref.get("video_id") not in video_ids for ref in refs
+                ):
+                    continue
+                questions.append(question)
+                exclude.add(self._pool_fingerprint(question))
+                counts[kind] += 1
+        shortages = {
+            kind: need - counts.get(kind, 0)
+            for kind, need in expected.items()
+            if need > counts.get(kind, 0)
+        }
+        if shortages:
+            raise LLMInvalidOutputException(f"题目数量不足，未发卷：{shortages}")
+        return questions
+
     def generate_prepared(
         self,
         payload: dict,
@@ -361,6 +492,8 @@ class PracticeService:
         else:
             self.repo.session.rollback()
         started = monotonic()
+        plan = None
+        content = ""
         try:
             if mode == "practice":
                 content = "\n".join(item["courseDocument"] for item in materials)
@@ -368,6 +501,9 @@ class PracticeService:
                 generated = self.generation.generate(content, plan, materials)
             else:
                 generated = self.generation.generate_chapter_exam(materials)
+            generated = self._fill_from_pool(
+                mode, payload, content, plan, list(generated), video_ids
+            )
             if not generated:
                 raise ContentMissingException("暂无可用题目，请确认课程素材后重试")
             if any(question.video_id not in video_ids for question in generated):

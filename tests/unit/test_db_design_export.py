@@ -56,7 +56,7 @@ def test_mysql_ddl_declares_engine_and_charset(exporter):
     """每张表都要显式声明 InnoDB + utf8mb4 + utf8mb4_unicode_ci。"""
     ddl = exporter._render_ddl()
     # 一条断言覆盖三项：每张表都带全 ENGINE / CHARSET / COLLATE
-    assert ddl.count("ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_unicode_ci") == 19
+    assert ddl.count("ENGINE=InnoDB CHARSET=utf8mb4 COLLATE utf8mb4_unicode_ci") == 20
 
 
 def test_long_content_columns_use_longtext(exporter):
@@ -88,10 +88,10 @@ def test_schema_json_snapshot_matches_orm(exporter):
     assert committed == exporter._snapshot()
 
 
-def test_snapshot_covers_nineteen_tables(exporter):
-    """19 张表一张不多一张不少（D-18：13 张业务表 + 6 张后台管理表）。"""
+def test_snapshot_covers_twenty_tables(exporter):
+    """20 张表一张不多一张不少（13 张基础业务表 + 候选题池表 + 6 张后台管理表）。"""
     snapshot = exporter._snapshot()
-    assert snapshot["tableCount"] == 19
+    assert snapshot["tableCount"] == 20
     names = {t["name"] for t in snapshot["tables"]}
     assert names == {
         "admin_audit_logs",
@@ -107,6 +107,7 @@ def test_snapshot_covers_nineteen_tables(exporter):
         "practice_answers",
         "practice_questions",
         "practice_sessions",
+        "question_pool",
         "sales_messages",
         "student_courses",
         "student_video_progress",
@@ -164,8 +165,8 @@ def test_id_prefix_table_is_complete(exporter):
 
     snapshot = exporter._snapshot()
     assert snapshot["idPrefixes"] == list(ID_PREFIXES)
-    # D-14：只有 15 个前缀是本系统自建的，courseId/chapterId/videoId/studentId 是外部透传
-    assert len(ID_PREFIXES) == 15
+    # D-14：只有 16 个前缀是本系统自建的，courseId/chapterId/videoId/studentId 是外部透传
+    assert len(ID_PREFIXES) == 16
 
 
 def test_logical_relations_reference_real_tables(exporter):

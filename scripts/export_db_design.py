@@ -29,7 +29,7 @@ from pydantic.alias_generators import to_camel  # noqa: E402
 from sqlalchemy.dialects import mysql  # noqa: E402
 from sqlalchemy.schema import CreateIndex, CreateTable  # noqa: E402
 
-import shared.infrastructure.db.models  # noqa: E402,F401  —— 注册 19 张表
+import shared.infrastructure.db.models  # noqa: E402,F401  —— 注册 20 张表
 from shared.common.util.id_util import ID_PREFIXES  # noqa: E402
 from shared.infrastructure.db.base import Base  # noqa: E402
 
@@ -51,6 +51,7 @@ TABLE_OWNERS: dict[str, tuple[str, str]] = {
     "practice_sessions": ("业务表", "组员1"),
     "practice_questions": ("业务表", "组员1"),
     "practice_answers": ("业务表", "组员1"),
+    "question_pool": ("业务表", "组员1"),
     "kb_documents": ("后台管理表", "后台实现方"),
     "kb_chunks": ("后台管理表", "后台实现方"),
     "kb_index_versions": ("后台管理表", "后台实现方"),
@@ -77,6 +78,7 @@ TABLE_PURPOSE: dict[str, str] = {
     "practice_sessions": "练习 / 章节考试会话，承载总分与状态",
     "practice_questions": "本次练习的题目（出题端口产物）",
     "practice_answers": "学生逐题作答与判分结果",
+    "question_pool": "已审核通过的候选题池，用于按课程 / 章节 / 题型补齐试卷题量",
     "kb_documents": "知识库资料（上传 -> 解析切块 -> 审核 -> 发布）",
     "kb_chunks": "知识库切片（可人工编辑；编辑后需重新提审并重建索引）",
     "kb_index_versions": "知识库索引版本（每库一个 active，旧版本保留可回滚）",
@@ -104,6 +106,9 @@ LOGICAL_RELS: list[dict[str, str]] = [
     {"from": "practice_answers.practice_id", "to": "practice_sessions.id", "cardinality": "N:1"},
     {"from": "practice_answers.question_id", "to": "practice_questions.id", "cardinality": "N:1"},
     {"from": "practice_answers.student_id", "to": "students.id", "cardinality": "N:1"},
+    {"from": "question_pool.course_id", "to": "courses.id", "cardinality": "N:1"},
+    {"from": "question_pool.chapter_id", "to": "chapters.id", "cardinality": "N:1"},
+    {"from": "question_pool.video_id", "to": "videos.id", "cardinality": "N:1"},
     {"from": "leads.student_id", "to": "students.id", "cardinality": "N:1"},
     {"from": "sales_messages.user_id", "to": "students.id", "cardinality": "N:1"},
     {"from": "teaching_messages.user_id", "to": "students.id", "cardinality": "N:1"},
@@ -124,6 +129,7 @@ API_FIELD_OVERRIDES: dict[str, dict[str, str]] = {
     "practice_sessions": {"id": "practiceId"},
     "practice_questions": {"id": "questionId"},
     "practice_answers": {"id": "answerId"},
+    "question_pool": {"id": "poolId"},
     "kb_documents": {"id": "documentId"},
     "kb_chunks": {"id": "chunkId"},
     "kb_index_versions": {"id": "versionId"},
@@ -179,6 +185,7 @@ CONSTANTS: list[tuple[str, str, str]] = [
 ID_HINTS: dict[str, str] = {
     "pr": "练习 / 考试会话（后端 self_practice）",
     "q": "题目（后端 exam_paper_generation）",
+    "qp": "候选题池条目（后端 self_practice）",
     "ans": "作答记录（后端 self_practice）",
     "msg": "会话消息（组员2 / 组员3 各自写入自己的表）",
     "conv": "会话 ID（前端生成）",

@@ -26,6 +26,7 @@ from shared.infrastructure.db.models.leads import Lead
 from shared.infrastructure.db.models.practice_answers import PracticeAnswer
 from shared.infrastructure.db.models.practice_questions import PracticeQuestion
 from shared.infrastructure.db.models.practice_sessions import PracticeSession
+from shared.infrastructure.db.models.question_pool import QuestionPool
 from shared.infrastructure.db.models.sales_messages import SalesMessage
 from shared.infrastructure.db.models.student_courses import StudentCourse
 from shared.infrastructure.db.models.student_video_progress import StudentVideoProgress
@@ -47,6 +48,7 @@ __all__ = [
     "PracticeAnswer",
     "PracticeQuestion",
     "PracticeSession",
+    "QuestionPool",
     "SalesMessage",
     "Student",
     "StudentCourse",

@@ -1,5 +1,5 @@
 {
-  "tableCount": 19,
+  "tableCount": 20,
   "tables": [
     {
       "name": "admin_audit_logs",
@@ -1634,6 +1634,180 @@
       ]
     },
     {
+      "name": "question_pool",
+      "category": "业务表",
+      "owner": "组员1",
+      "purpose": "已审核通过的候选题池，用于按课程 / 章节 / 题型补齐试卷题量",
+      "columns": [
+        {
+          "name": "id",
+          "apiName": "poolId",
+          "type": "VARCHAR(36)",
+          "nullable": false,
+          "primaryKey": true,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": ""
+        },
+        {
+          "name": "course_id",
+          "apiName": "courseId",
+          "type": "VARCHAR(36)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": true,
+          "default": null,
+          "serverDefault": null,
+          "comment": ""
+        },
+        {
+          "name": "chapter_id",
+          "apiName": "chapterId",
+          "type": "VARCHAR(36)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": true,
+          "default": null,
+          "serverDefault": null,
+          "comment": ""
+        },
+        {
+          "name": "question_type",
+          "apiName": "questionType",
+          "type": "VARCHAR(32)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": true,
+          "default": null,
+          "serverDefault": null,
+          "comment": ""
+        },
+        {
+          "name": "fingerprint",
+          "apiName": "fingerprint",
+          "type": "VARCHAR(64)",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": ""
+        },
+        {
+          "name": "video_id",
+          "apiName": "videoId",
+          "type": "VARCHAR(36)",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": ""
+        },
+        {
+          "name": "payload",
+          "apiName": "payload",
+          "type": "JSON",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": ""
+        },
+        {
+          "name": "difficulty",
+          "apiName": "difficulty",
+          "type": "VARCHAR(16)",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": ""
+        },
+        {
+          "name": "evidence_verified",
+          "apiName": "evidenceVerified",
+          "type": "BOOLEAN",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "False",
+          "serverDefault": "0",
+          "comment": ""
+        },
+        {
+          "name": "semantic_verified",
+          "apiName": "semanticVerified",
+          "type": "BOOLEAN",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "False",
+          "serverDefault": "0",
+          "comment": ""
+        },
+        {
+          "name": "use_count",
+          "apiName": "useCount",
+          "type": "INTEGER",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "0",
+          "serverDefault": "0",
+          "comment": ""
+        },
+        {
+          "name": "last_used_at",
+          "apiName": "lastUsedAt",
+          "type": "DATETIME",
+          "nullable": true,
+          "primaryKey": false,
+          "indexed": false,
+          "default": null,
+          "serverDefault": null,
+          "comment": ""
+        },
+        {
+          "name": "created_at",
+          "apiName": "createdAt",
+          "type": "DATETIME",
+          "nullable": false,
+          "primaryKey": false,
+          "indexed": false,
+          "default": "utcnow()",
+          "serverDefault": null,
+          "comment": ""
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_question_pool_chapter_id",
+          "columns": [
+            "chapter_id"
+          ],
+          "unique": false
+        },
+        {
+          "name": "ix_question_pool_course_id",
+          "columns": [
+            "course_id"
+          ],
+          "unique": false
+        },
+        {
+          "name": "ix_question_pool_question_type",
+          "columns": [
+            "question_type"
+          ],
+          "unique": false
+        }
+      ]
+    },
+    {
       "name": "sales_messages",
       "category": "业务表",
       "owner": "组员2",
@@ -2541,6 +2715,21 @@
       "cardinality": "N:1"
     },
     {
+      "from": "question_pool.course_id",
+      "to": "courses.id",
+      "cardinality": "N:1"
+    },
+    {
+      "from": "question_pool.chapter_id",
+      "to": "chapters.id",
+      "cardinality": "N:1"
+    },
+    {
+      "from": "question_pool.video_id",
+      "to": "videos.id",
+      "cardinality": "N:1"
+    },
+    {
       "from": "leads.student_id",
       "to": "students.id",
       "cardinality": "N:1"
@@ -2648,6 +2837,7 @@
   "idPrefixes": [
     "pr",
     "q",
+    "qp",
     "ans",
     "msg",
     "conv",
