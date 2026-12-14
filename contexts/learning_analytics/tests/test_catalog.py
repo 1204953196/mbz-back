@@ -76,7 +76,10 @@ def test_load_reads_courses_and_numbers_chapters() -> None:
         if path.endswith("/getMemberInfo"):
             return httpx.Response(200, json=member(COURSE_ID))
         if "/getUsersCourseList/" in path:
-            assert path.endswith("/1/20")
+            assert path.endswith("/1/8")
+            # 已购课程接口缺 body 会直接 500，必须带空 JSON 对象。
+            assert request.headers.get("content-type") == "application/json"
+            assert request.content == b"{}"
             row = {
                 "courseId": int(COURSE_ID),
                 "course": {"id": int(COURSE_ID), "title": "Transformer 实战"},
@@ -139,7 +142,7 @@ def test_load_follows_pagination() -> None:
         if request.url.path.endswith("/getMemberInfo"):
             return httpx.Response(200, json=member(COURSE_ID))
         if "/getUsersCourseList/" in request.url.path:
-            page = 1 if request.url.path.endswith("/1/20") else 2
+            page = 1 if request.url.path.endswith("/1/8") else 2
             items = [{"courseId": f"900{page}", "title": f"课程{page}"}]
             return httpx.Response(200, json=envelope(items, page=page, has_next=page == 1))
         return httpx.Response(200, json=envelope([]))
@@ -150,7 +153,7 @@ def test_load_follows_pagination() -> None:
     assert catalog.videos == ()
     # 1 次鉴权 + 2 页课程 + 每门课 1 次空素材页；分页不能多读一页。
     assert len(calls) == 5
-    assert calls.count("/eduservice/coursefront/getUsersCourseList/1/20") == 1
+    assert calls.count("/eduservice/coursefront/getUsersCourseList/1/8") == 1
 
 
 def test_expired_session_returns_unauthorized() -> None:

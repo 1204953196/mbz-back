@@ -41,6 +41,9 @@ CATALOG_BUDGET_SECONDS = 25.0
 COURSES_PATH = "/eduservice/coursefront/getUsersCourseList/{page}/{size}"
 VIDEOS_PATH = "/eduvod/video/getFrontVideoList/{course_id}/{page}/{size}"
 
+#: 上游表示「登录凭证无效」的业务码：40100 为鉴权失败，20081 为凭证过期。
+EXPIRED_CODES = (40100, 20081)
+
 #: 上游章节 id 在视频记录里可能使用的字段名。
 CHAPTER_ID_KEYS = ("chapterId", "chapter_id")
 #: 上游若返回章节名，优先使用；目前联调到的响应只有 chapterId。
@@ -129,7 +132,7 @@ class CourseCatalogClient(CourseCatalogPort):
         started = monotonic()
         courses: list[CatalogCourse] = []
         seen_courses: set[str] = set()
-        for row in self._pages(COURSES_PATH, 20):
+        for row in self._pages(COURSES_PATH, 8, with_body=True):
             course = self._course(row)
             if course is None or course.course_id in seen_courses:
                 continue
@@ -156,7 +159,7 @@ class CourseCatalogClient(CourseCatalogPort):
                 raise UnauthorizedException("课程平台登录已失效")
             response.raise_for_status()
             payload = response.json()
-            if isinstance(payload, dict) and payload.get("code") == 40100:
+            if isinstance(payload, dict) and payload.get("code") in EXPIRED_CODES:
                 raise UnauthorizedException("课程平台登录已失效")
             if (
                 not isinstance(payload, dict)
@@ -281,8 +284,12 @@ class CourseCatalogClient(CourseCatalogPort):
                 return " ".join(value.split())[:40]
         return ""
 
-    def _pages(self, template: str, page_size: int) -> Iterator[dict]:
+    def _pages(self, template: str, page_size: int, with_body: bool = False) -> Iterator[dict]:
         """按上游分页协议读取记录，遇到异常形状立即失败。
+
+        已购课程接口要求 `Content-Type: application/json` 加空对象 body，
+        缺任意一项上游都会直接 500（实测），所以 `with_body` 必须显式传入；
+        课件列表接口反过来不接受 body。
 
         只做边界校验，不重试、不重新登录：重试会把 8 秒超时叠加成页面卡顿。
         """
@@ -292,15 +299,20 @@ class CourseCatalogClient(CourseCatalogPort):
             try:
                 response = self.client.post(
                     url,
-                    headers={"token": self.token},
+                    headers=(
+                        {"token": self.token, "Content-Type": "application/json"}
+                        if with_body
+                        else {"token": self.token}
+                    ),
+                    content="{}" if with_body else None,
                     follow_redirects=False,
                 )
                 if response.status_code in (401, 403):
                     raise UnauthorizedException("课程平台登录已失效")
                 response.raise_for_status()
                 payload = response.json()
-                if isinstance(payload, dict) and payload.get("code") == 40100:
-                    raise UnauthorizedException("课程平台登录已失效")
+                if isinstance(payload, dict) and payload.get("code") in EXPIRED_CODES:
+                    raise UnauthorizedException("课程平台登录状态已失效，请重新登录")
                 if (
                     not isinstance(payload, dict)
                     or payload.get("success") is not True
