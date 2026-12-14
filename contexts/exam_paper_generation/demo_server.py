@@ -13,8 +13,8 @@ from pydantic import BaseModel
 
 from contexts.exam_paper_generation.domain.material import clean
 from contexts.exam_paper_generation.infrastructure.adapter import QuestionGenerationAdapter
+from contexts.exam_paper_generation.infrastructure.reviewer import QuestionReviewer
 from contexts.exam_paper_generation.sample_model import SampleBatchModel
-from contexts.exam_paper_generation.verify_sample import load_materials
 from shared.infrastructure.config import Settings
 from shared.infrastructure.llm.factory import get_llm
 
@@ -138,6 +138,22 @@ def reference_items(question: dict) -> list[str]:
     return reference["points"]
 
 
+def load_materials(path: Path) -> list[dict]:
+    response = json.loads(path.read_text(encoding="utf-8-sig"))
+    data = response["data"]
+    if not response["success"] or data.get("hasNext") or not data.get("items"):
+        raise ValueError("请提供完整的课程素材")
+    return [
+        dict(
+            videoId=str(item["id"]),
+            title=item.get("title") or "",
+            courseDocument=item.get("courseDocument") or "",
+            summary=item.get("summary") or "",
+        )
+        for item in data["items"]
+    ]
+
+
 def create_demo() -> FastAPI:
     """创建单会话验收应用，重启即可重置所有演示数据。"""
     app = FastAPI(title="练习闭环验收")
@@ -163,7 +179,7 @@ def create_demo() -> FastAPI:
                 raise HTTPException(503, "请先在出题领域的 .env 配置 DEEPSEEK_API_KEY")
             model = get_llm(settings)
             try:
-                adapter = QuestionGenerationAdapter(model)
+                adapter = QuestionGenerationAdapter(model, reviewer=QuestionReviewer(model))
                 if request.mode == "practice":
                     material = [item for item in material if clean(item["courseDocument"])]
                     content = "\n".join(item["courseDocument"] for item in material)
@@ -179,7 +195,11 @@ def create_demo() -> FastAPI:
             generated = generate_offline(request)
 
         active_provider = request.provider
-        questions[:] = [dict(item.model_dump(), question_id=str(i)) for i, item in enumerate(generated, 1)]
+        for i, item in enumerate(generated, 1):
+            record = dict(item.model_dump(), question_id=str(i), full_score=1)
+            if rubric := getattr(item, "rubric", None):
+                record["rubric"] = rubric
+            questions.append(record)
 
         # 显式构造答题视图，提交前不把参考答案或解析交给浏览器。
         public_fields = ("question_id", "question_type", "stem", "options", "scenario", "code")
@@ -246,6 +266,8 @@ def create_demo() -> FastAPI:
         ]
         try:
             grades = json.loads(frames[-1])
+            if any(grade.get("error_code") for grade in grades):
+                raise HTTPException(503, "部分题目批改失败，请重试")
             by_id = {question["question_id"]: question for question in questions}
             for grade in grades:
                 question = by_id[grade["question_id"]]

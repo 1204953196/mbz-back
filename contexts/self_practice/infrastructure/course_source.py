@@ -125,12 +125,14 @@ class CourseSource:
                 raise UnauthorizedException("课程平台登录已失效")
             response.raise_for_status()
             payload = response.json()
+            if isinstance(payload, dict) and payload.get("code") == 40100:
+                raise UnauthorizedException("课程平台登录已失效")
             if (
                 not isinstance(payload, dict)
                 or payload.get("success") is not True
                 or payload.get("code") != 20000
             ):
-                raise UnauthorizedException("课程平台登录已失效")
+                raise ValueError("invalid member response")
             return _external_id(payload["data"]["userInfo"]["id"])
         except UnauthorizedException:
             raise
@@ -179,7 +181,7 @@ class CourseSource:
                         video_id=_external_id(record["id"]),
                         chapter_id=_external_id(record["chapterId"]),
                         title=_text(record.get("title")),
-                        duration_seconds=float(record["duration"]),
+                        duration_seconds=float(record.get("duration") or 0),
                         course_document=_text(record.get("courseDocument")),
                         summary=_text(record.get("summary")),
                     ),
@@ -205,6 +207,8 @@ class CourseSource:
                     raise UnauthorizedException("课程平台登录已失效")
                 response.raise_for_status()
                 payload = response.json()
+                if isinstance(payload, dict) and payload.get("code") == 40100:
+                    raise UnauthorizedException("课程平台登录已失效")
                 if not isinstance(payload, dict):
                     raise ValueError("invalid response")
                 if payload.get("success") is not True or payload.get("code") != 20000:

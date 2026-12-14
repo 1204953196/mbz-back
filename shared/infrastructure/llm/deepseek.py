@@ -26,6 +26,11 @@ logger = get_logger(__name__)
 #: 值得重试的上游状态码（限流 / 网关抖动）
 RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504})
 
+#: 非流式 chat() 允许重试的状态码：**只有限流**。
+#: 与流式口径不同是刻意的：chat() 的 5xx 直接如实失败（业务域据此回"连接失败"，
+#: 不吞错也不替用户编答案）；流式因为已吐出的内容不能重放，才允许 5xx 重试。
+CHAT_RETRY_STATUS = frozenset({429})
+
 #: 每次重试的基础退避秒数（第 n 次等待 n * 该值）
 BACKOFF_SECONDS = 0.4
 
@@ -38,6 +43,11 @@ MESSAGE_BY_STATUS: dict[int, str] = {
     404: "大模型接口地址不正确，请检查 DEEPSEEK_BASE_URL",
     429: "大模型调用频率超限，请稍后重试",
 }
+
+
+def sleep(seconds: float) -> None:
+    """为调用侧保留可替换的退避函数。"""
+    time.sleep(seconds)
 
 
 def _message_for_status(status: int) -> str:
@@ -68,7 +78,10 @@ class DeepSeekAdapter:
     """DeepSeek 适配器。"""
 
     def __init__(
-        self, settings: Settings | None = None, *, client: httpx.Client | None = None,
+        self,
+        settings: Settings | None = None,
+        *,
+        client: httpx.Client | None = None,
         thinking: bool | None = None,
     ) -> None:
         self._settings = settings or get_settings()
@@ -122,7 +135,9 @@ class DeepSeekAdapter:
         """线性退避；抽成方法便于测试替换。"""
         sleep(BACKOFF_SECONDS * attempt)
 
-    def _request(self, payload: dict[str, Any]) -> httpx.Response:
+    def _request(
+        self, payload: dict[str, Any], *, statuses: frozenset[int] = RETRYABLE_STATUS
+    ) -> httpx.Response:
         """POST /chat/completions，对网络抖动与 429/5xx 自动重试一次。
 
         失败时统一抛 LLMUnavailableException（50001），并按上游状态码给出可读原因，
@@ -138,8 +153,7 @@ class DeepSeekAdapter:
                 return response
             except httpx.HTTPStatusError as exc:
                 status = exc.response.status_code
-                # 非流式对话只重试限流（429）；5xx 交给上层快速降级，避免把过载放大
-                if status == 429 and attempt < attempts:
+                if status in statuses and attempt < attempts:
                     logger.warning(
                         "event=llm_request_retry",
                         provider="deepseek",
@@ -185,7 +199,7 @@ class DeepSeekAdapter:
         response_format: str | None = None,
     ) -> LLMResult:
         payload = self._payload(messages, temperature, max_tokens, response_format, stream=False)
-        response = self._request(payload)
+        response = self._request(payload, statuses=CHAT_RETRY_STATUS)
         try:
             data = response.json()
         except ValueError as exc:
@@ -247,6 +261,10 @@ class DeepSeekAdapter:
                         if piece:
                             emitted = True
                             yield piece
+                    if not emitted:
+                        # 上游连上了却一个字都没吐：当作无效响应，
+                        # 不能把空结果当成正常回答交出去。
+                        raise LLMUnavailableException("大模型服务返回了无效响应，请稍后重试")
                 return
             except httpx.HTTPStatusError as exc:
                 status = exc.response.status_code

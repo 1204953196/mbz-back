@@ -15,6 +15,7 @@ from api.contracts.practice import (
     ChapterExamRequest,
     PracticeDetailResponse,
     PracticeHistoryResponse,
+    PracticePendingResponse,
     PracticeStartRequest,
     PracticeStartResponse,
     PracticeSubmitRequest,
@@ -32,6 +33,7 @@ from contexts.self_practice.infrastructure.course_source import (
     IdentityCache,
     MaterialCache,
 )
+from contexts.self_practice.infrastructure.model_usage import measure_model
 from contexts.self_practice.infrastructure.repository import PracticeRepository
 from contexts.self_practice.infrastructure.task_store import PracticeTasks, digest
 from shared.common.exception.base import (
@@ -136,13 +138,12 @@ def get_practice_service(
     identity: Identity,
     session: Annotated[Session, Depends(get_session)],
     llm: Annotated[LLMPort, Depends(get_llm)],
-) -> PracticeService:
+) -> Iterator[PracticeService]:
     """仅在练习的 API 入口装配领域，公共依赖模块保持独立。"""
     repo = PracticeRepository(session)
-    reviewer = QuestionReviewer(llm) if get_settings().llm_provider == "deepseek" else None
-    generation = QuestionGenerationAdapter(llm, reviewer=reviewer)
-    grading = GradingAdapter(llm)
-    return PracticeService(repo, generation, grading, clean, identity.source)
+    with measure_model(llm, bind=session.get_bind(), entry="api") as usage:
+        generation = QuestionGenerationAdapter(usage.generate, reviewer=QuestionReviewer(usage.review))
+        yield PracticeService(repo, generation, GradingAdapter(usage.grade), clean, identity.source)
 
 
 Service = Annotated[PracticeService, Depends(get_practice_service)]
@@ -299,6 +300,20 @@ def history(
             service.history(_student(identity, student_id), session_type, page, page_size)
         )
     )
+
+
+@router.get("/pending", summary="是否有待提交练习/考试")
+def pending_paper(
+    identity: Identity,
+    service: Service,
+    tasks: Tasks,
+    student_id: str = Query(alias="studentId"),
+    session_type: str = Query(alias="sessionType"),
+) -> ApiResponse:
+    student = _student(identity, student_id)
+    has_paper = service.pending(student, session_type)
+    has_task = tasks.current_generation(student, session_type) is not None
+    return ok(PracticePendingResponse(has_pending=has_paper or has_task))
 
 
 @router.get("/current", summary="当前未交卷练习/考试")

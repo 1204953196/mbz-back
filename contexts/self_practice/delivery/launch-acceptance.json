@@ -1,0 +1,3167 @@
+{
+  "date": "2026-12-13",
+  "model": "deepseek-chat",
+  "timing": "API入队至任务结果查询，UI任务为Worker执行时间，单位秒；stageMs按生成、审核交替计，单位毫秒。",
+  "stageCalls": [
+    "generate",
+    "review",
+    "grade"
+  ],
+  "notes": [
+    "同一章八份脱敏教材，身份模拟，MySQL 8 临时实例。缺陷复现和中断均保留。",
+    "第二次UI的练习耗时含页面轮询为30.972秒、6.310秒，考试未显示最终成绩。",
+    "三卷参数试验均受服务异常阻断。其后独立最小请求返回 HTTP 402。",
+    "固定作答为合成参考分，不是教师标注。试卷里的partial只表示作答使用第一条参考要点，未规定预期分值。"
+  ],
+  "fixedSample": [
+    {
+      "attempts": 24,
+      "invalid": 0,
+      "stable_fraction": 0.875,
+      "match_fraction": 0.9583333333333334,
+      "mean_absolute_error": 0.020833333333333332,
+      "results": [
+        {
+          "id": "slice-1",
+          "expected": 1,
+          "scores": [
+            1,
+            1,
+            1
+          ],
+          "stable": true
+        },
+        {
+          "id": "slice-2",
+          "expected": 1,
+          "scores": [
+            1,
+            1,
+            0.5
+          ],
+          "stable": false
+        },
+        {
+          "id": "slice-3",
+          "expected": 0.5,
+          "scores": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "stable": true
+        },
+        {
+          "id": "slice-4",
+          "expected": 0,
+          "scores": [
+            0,
+            0,
+            0
+          ],
+          "stable": true
+        },
+        {
+          "id": "orders-1",
+          "expected": 1,
+          "scores": [
+            1,
+            1,
+            1
+          ],
+          "stable": true
+        },
+        {
+          "id": "orders-2",
+          "expected": 1,
+          "scores": [
+            1,
+            1,
+            1
+          ],
+          "stable": true
+        },
+        {
+          "id": "orders-3",
+          "expected": 0.5,
+          "scores": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "stable": true
+        },
+        {
+          "id": "orders-4",
+          "expected": 0,
+          "scores": [
+            0,
+            0,
+            0
+          ],
+          "stable": true
+        }
+      ]
+    },
+    {
+      "attempts": 24,
+      "invalid": 0,
+      "stable_fraction": 1,
+      "match_fraction": 1,
+      "mean_absolute_error": 0,
+      "results": [
+        {
+          "id": "slice-1",
+          "expected": 1,
+          "scores": [
+            1,
+            1,
+            1
+          ],
+          "stable": true
+        },
+        {
+          "id": "slice-2",
+          "expected": 1,
+          "scores": [
+            1,
+            1,
+            1
+          ],
+          "stable": true
+        },
+        {
+          "id": "slice-3",
+          "expected": 0.5,
+          "scores": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "stable": true
+        },
+        {
+          "id": "slice-4",
+          "expected": 0,
+          "scores": [
+            0,
+            0,
+            0
+          ],
+          "stable": true
+        },
+        {
+          "id": "orders-1",
+          "expected": 1,
+          "scores": [
+            1,
+            1,
+            1
+          ],
+          "stable": true
+        },
+        {
+          "id": "orders-2",
+          "expected": 1,
+          "scores": [
+            1,
+            1,
+            1
+          ],
+          "stable": true
+        },
+        {
+          "id": "orders-3",
+          "expected": 0.5,
+          "scores": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "stable": true
+        },
+        {
+          "id": "orders-4",
+          "expected": 0,
+          "scores": [
+            0,
+            0,
+            0
+          ],
+          "stable": true
+        }
+      ]
+    }
+  ],
+  "runs": [
+    {
+      "key": "baseline",
+      "details": [
+        {
+          "kind": "start",
+          "model": "deepseek-chat"
+        },
+        {
+          "kind": "job",
+          "name": "practice1",
+          "path": "start",
+          "seconds": 16.05,
+          "status": "succeeded",
+          "error": null,
+          "calls": 10,
+          "errors": 0,
+          "tokens": 80705,
+          "stageCalls": [
+            4,
+            6,
+            0
+          ],
+          "stageMs": [
+            12075,
+            3638
+          ],
+          "rounds": [
+            {
+              "n": 1,
+              "strict": 19,
+              "comprehensive": 3,
+              "downgradedSlots": [
+                17,
+                18
+              ],
+              "gaps": [],
+              "sources": 8
+            }
+          ],
+          "flags": [
+            {
+              "actual": 21,
+              "partial": false,
+              "quality_gaps": [],
+              "strict": 19,
+              "effective": 21,
+              "outage_mode": false,
+              "expected": 21,
+              "strict_ratio": 0.9048,
+              "comprehensive": 3,
+              "comprehensive_target": 4,
+              "comprehensive_floor": 2,
+              "downgraded": 2,
+              "degraded": 0,
+              "event": "paper_acceptance"
+            }
+          ]
+        },
+        {
+          "kind": "paper",
+          "name": "practice1",
+          "count": 21,
+          "distinct": 21,
+          "focuses": 21,
+          "repeat": null,
+          "hidden": true
+        },
+        {
+          "kind": "job",
+          "name": "practice1",
+          "path": "submit",
+          "seconds": 6.65,
+          "status": "succeeded",
+          "error": null,
+          "calls": 7,
+          "errors": 0,
+          "tokens": 7884,
+          "stageCalls": [
+            0,
+            0,
+            7
+          ],
+          "stageMs": [],
+          "rounds": [],
+          "flags": [
+            {
+              "reason": "grade_schema",
+              "attempt": 1,
+              "event": "grading_validation_rejected"
+            }
+          ]
+        },
+        {
+          "kind": "graded",
+          "name": "practice1",
+          "count": 21,
+          "score": 88.1,
+          "correct": 18,
+          "distribution": {
+            "wrong_choice": [
+              0
+            ],
+            "right_choice": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "complete": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "partial": [
+              0.5
+            ],
+            "blank_claim": [
+              0
+            ]
+          },
+          "history": 1,
+          "review": true
+        },
+        {
+          "kind": "job",
+          "name": "practice2",
+          "path": "start",
+          "seconds": 25.5,
+          "status": "succeeded",
+          "error": null,
+          "calls": 15,
+          "errors": 0,
+          "tokens": 116294,
+          "stageCalls": [
+            6,
+            9,
+            0
+          ],
+          "stageMs": [
+            13301,
+            4403,
+            5420,
+            2082
+          ],
+          "rounds": [
+            {
+              "n": 1,
+              "strict": 18,
+              "comprehensive": 3,
+              "downgradedSlots": [
+                9,
+                14,
+                17
+              ],
+              "gaps": [
+                {
+                  "9": [
+                    "too_easy"
+                  ],
+                  "14": [
+                    "too_easy"
+                  ]
+                },
+                {
+                  "17": [
+                    "too_easy"
+                  ]
+                }
+              ],
+              "sources": 8
+            },
+            {
+              "n": 2,
+              "strict": 20,
+              "comprehensive": 3,
+              "downgradedSlots": [
+                17
+              ],
+              "gaps": [],
+              "sources": 8
+            }
+          ],
+          "flags": [
+            {
+              "actual": 21,
+              "partial": false,
+              "quality_gaps": [],
+              "strict": 20,
+              "effective": 21,
+              "outage_mode": false,
+              "expected": 21,
+              "strict_ratio": 0.9524,
+              "comprehensive": 3,
+              "comprehensive_target": 4,
+              "comprehensive_floor": 2,
+              "downgraded": 1,
+              "degraded": 0,
+              "event": "paper_acceptance"
+            }
+          ]
+        },
+        {
+          "kind": "paper",
+          "name": "practice2",
+          "count": 21,
+          "distinct": 21,
+          "focuses": 21,
+          "repeat": 0,
+          "hidden": true
+        },
+        {
+          "kind": "job",
+          "name": "practice2",
+          "path": "submit",
+          "seconds": 6.44,
+          "status": "succeeded",
+          "error": null,
+          "calls": 6,
+          "errors": 0,
+          "tokens": 6468,
+          "stageCalls": [
+            0,
+            0,
+            6
+          ],
+          "stageMs": [],
+          "rounds": [],
+          "flags": []
+        },
+        {
+          "kind": "graded",
+          "name": "practice2",
+          "count": 21,
+          "score": 88.1,
+          "correct": 18,
+          "distribution": {
+            "wrong_choice": [
+              0
+            ],
+            "right_choice": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "complete": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "partial": [
+              0.5
+            ],
+            "blank_claim": [
+              0
+            ]
+          },
+          "history": 2,
+          "review": true
+        },
+        {
+          "kind": "job",
+          "name": "exam",
+          "path": "chapter-exam",
+          "seconds": 30.37,
+          "status": "succeeded",
+          "error": null,
+          "calls": 20,
+          "errors": 0,
+          "tokens": 132777,
+          "stageCalls": [
+            8,
+            12,
+            0
+          ],
+          "stageMs": [
+            12603,
+            3886,
+            10431,
+            3173
+          ],
+          "rounds": [
+            {
+              "n": 1,
+              "strict": 14,
+              "comprehensive": 0,
+              "downgradedSlots": [
+                3,
+                4,
+                9,
+                14,
+                19,
+                21,
+                22,
+                24,
+                25
+              ],
+              "gaps": [
+                {
+                  "1": [
+                    "reference_mismatch"
+                  ],
+                  "3": [
+                    "too_easy"
+                  ],
+                  "4": [
+                    "too_easy"
+                  ],
+                  "9": [
+                    "too_easy"
+                  ]
+                },
+                {
+                  "13": [
+                    "reference_mismatch"
+                  ],
+                  "14": [
+                    "too_easy"
+                  ],
+                  "19": [
+                    "too_easy"
+                  ]
+                },
+                {
+                  "21": [
+                    "too_easy"
+                  ],
+                  "22": [
+                    "too_easy"
+                  ],
+                  "23": [
+                    "unsupported"
+                  ],
+                  "24": [
+                    "too_easy"
+                  ]
+                },
+                {
+                  "25": [
+                    "too_easy"
+                  ]
+                }
+              ],
+              "sources": 8
+            },
+            {
+              "n": 2,
+              "strict": 21,
+              "comprehensive": 1,
+              "downgradedSlots": [
+                14,
+                21,
+                22,
+                23,
+                24
+              ],
+              "gaps": [
+                {
+                  "14": [
+                    "reference_mismatch"
+                  ]
+                },
+                {
+                  "21": [
+                    "too_easy"
+                  ],
+                  "22": [
+                    "too_easy"
+                  ],
+                  "23": [
+                    "too_easy"
+                  ],
+                  "24": [
+                    "too_easy"
+                  ]
+                }
+              ],
+              "sources": 8
+            }
+          ],
+          "flags": [
+            {
+              "actual": 26,
+              "partial": false,
+              "quality_gaps": [
+                "ratio",
+                "comprehensive"
+              ],
+              "strict": 21,
+              "effective": 26,
+              "outage_mode": false,
+              "expected": 26,
+              "strict_ratio": 0.8077,
+              "comprehensive": 1,
+              "comprehensive_target": 5,
+              "comprehensive_floor": 3,
+              "downgraded": 5,
+              "degraded": 0,
+              "event": "paper_acceptance"
+            }
+          ]
+        },
+        {
+          "kind": "paper",
+          "name": "exam",
+          "count": 26,
+          "distinct": 26,
+          "focuses": 26,
+          "repeat": null,
+          "hidden": true
+        },
+        {
+          "kind": "job",
+          "name": "exam",
+          "path": "submit",
+          "seconds": 7.88,
+          "status": "failed",
+          "error": 50003,
+          "calls": 7,
+          "errors": 0,
+          "tokens": 7391,
+          "stageCalls": [
+            0,
+            0,
+            7
+          ],
+          "stageMs": [],
+          "rounds": [],
+          "flags": [
+            {
+              "reason": "rubric_mismatch",
+              "attempt": 1,
+              "event": "grading_validation_rejected"
+            },
+            {
+              "reason": "rubric_mismatch",
+              "attempt": 2,
+              "event": "grading_validation_rejected"
+            },
+            {
+              "error_type": "ValueError",
+              "event": "grading_degraded"
+            }
+          ]
+        },
+        {
+          "kind": "rollback",
+          "status": "in_progress",
+          "answers": 0
+        }
+      ]
+    },
+    {
+      "key": "paired",
+      "details": [
+        {
+          "kind": "start",
+          "model": "deepseek-chat"
+        },
+        {
+          "kind": "job",
+          "name": "practice1",
+          "path": "start",
+          "seconds": 26.13,
+          "status": "succeeded",
+          "error": null,
+          "calls": 17,
+          "errors": 0,
+          "tokens": 134844,
+          "stageCalls": [
+            7,
+            10,
+            0
+          ],
+          "stageMs": [
+            12569,
+            4685,
+            5776,
+            2691
+          ],
+          "rounds": [
+            {
+              "n": 1,
+              "strict": 17,
+              "comprehensive": 1,
+              "downgradedSlots": [
+                9,
+                17,
+                18,
+                20
+              ],
+              "gaps": [
+                {
+                  "9": [
+                    "too_easy"
+                  ]
+                },
+                {
+                  "17": [
+                    "too_easy"
+                  ],
+                  "18": [
+                    "too_easy"
+                  ]
+                },
+                {
+                  "20": [
+                    "too_easy"
+                  ]
+                }
+              ],
+              "sources": 8
+            },
+            {
+              "n": 2,
+              "strict": 20,
+              "comprehensive": 3,
+              "downgradedSlots": [
+                17
+              ],
+              "gaps": [],
+              "sources": 8
+            }
+          ],
+          "flags": [
+            {
+              "actual": 21,
+              "partial": false,
+              "quality_gaps": [],
+              "strict": 20,
+              "effective": 21,
+              "outage_mode": false,
+              "expected": 21,
+              "strict_ratio": 0.9524,
+              "comprehensive": 3,
+              "comprehensive_target": 4,
+              "comprehensive_floor": 2,
+              "downgraded": 1,
+              "degraded": 0,
+              "event": "paper_acceptance"
+            }
+          ]
+        },
+        {
+          "kind": "paper",
+          "name": "practice1",
+          "count": 21,
+          "distinct": 21,
+          "focuses": 21,
+          "repeat": null,
+          "hidden": true
+        },
+        {
+          "kind": "job",
+          "name": "practice1",
+          "path": "submit",
+          "seconds": 5.95,
+          "status": "succeeded",
+          "error": null,
+          "calls": 6,
+          "errors": 0,
+          "tokens": 6029,
+          "stageCalls": [
+            0,
+            0,
+            6
+          ],
+          "stageMs": [],
+          "rounds": [],
+          "flags": []
+        },
+        {
+          "kind": "verified",
+          "name": "practice1",
+          "rubrics": 6,
+          "equal": 6
+        },
+        {
+          "kind": "graded",
+          "name": "practice1",
+          "count": 21,
+          "score": 85.7,
+          "correct": 18,
+          "distribution": {
+            "wrong_choice": [
+              0
+            ],
+            "right_choice": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "complete": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "partial": [
+              0
+            ],
+            "blank_claim": [
+              0
+            ]
+          },
+          "history": 1,
+          "review": true
+        },
+        {
+          "kind": "job",
+          "name": "practice2",
+          "path": "start",
+          "seconds": 25.49,
+          "status": "succeeded",
+          "error": null,
+          "calls": 15,
+          "errors": 0,
+          "tokens": 118093,
+          "stageCalls": [
+            6,
+            9,
+            0
+          ],
+          "stageMs": [
+            12625,
+            4561,
+            5782,
+            2195
+          ],
+          "rounds": [
+            {
+              "n": 1,
+              "strict": 18,
+              "comprehensive": 4,
+              "downgradedSlots": [
+                1,
+                9,
+                18
+              ],
+              "gaps": [
+                {
+                  "1": [
+                    "too_easy"
+                  ],
+                  "9": [
+                    "too_easy"
+                  ]
+                },
+                {
+                  "18": [
+                    "too_easy"
+                  ]
+                }
+              ],
+              "sources": 8
+            },
+            {
+              "n": 2,
+              "strict": 20,
+              "comprehensive": 5,
+              "downgradedSlots": [
+                9
+              ],
+              "gaps": [],
+              "sources": 8
+            }
+          ],
+          "flags": [
+            {
+              "actual": 21,
+              "partial": false,
+              "quality_gaps": [],
+              "strict": 20,
+              "effective": 21,
+              "outage_mode": false,
+              "expected": 21,
+              "strict_ratio": 0.9524,
+              "comprehensive": 5,
+              "comprehensive_target": 4,
+              "comprehensive_floor": 2,
+              "downgraded": 1,
+              "degraded": 0,
+              "event": "paper_acceptance"
+            }
+          ]
+        },
+        {
+          "kind": "paper",
+          "name": "practice2",
+          "count": 21,
+          "distinct": 21,
+          "focuses": 21,
+          "repeat": 0,
+          "hidden": true
+        },
+        {
+          "kind": "job",
+          "name": "practice2",
+          "path": "submit",
+          "seconds": 6.01,
+          "status": "succeeded",
+          "error": null,
+          "calls": 6,
+          "errors": 0,
+          "tokens": 5930,
+          "stageCalls": [
+            0,
+            0,
+            6
+          ],
+          "stageMs": [],
+          "rounds": [],
+          "flags": []
+        },
+        {
+          "kind": "verified",
+          "name": "practice2",
+          "rubrics": 6,
+          "equal": 6
+        },
+        {
+          "kind": "graded",
+          "name": "practice2",
+          "count": 21,
+          "score": 88.1,
+          "correct": 18,
+          "distribution": {
+            "wrong_choice": [
+              0
+            ],
+            "right_choice": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "complete": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "partial": [
+              0.5
+            ],
+            "blank_claim": [
+              0
+            ]
+          },
+          "history": 2,
+          "review": true
+        },
+        {
+          "kind": "job",
+          "name": "exam",
+          "path": "chapter-exam",
+          "seconds": 30.75,
+          "status": "failed",
+          "error": 50002,
+          "calls": 17,
+          "errors": 0,
+          "tokens": 113852,
+          "stageCalls": [
+            7,
+            10,
+            0
+          ],
+          "stageMs": [
+            12542,
+            3511,
+            11054,
+            3368
+          ],
+          "rounds": [
+            {
+              "n": 1,
+              "strict": 18,
+              "comprehensive": 0,
+              "downgradedSlots": [
+                4,
+                6,
+                8,
+                21,
+                24,
+                25
+              ],
+              "gaps": [
+                {
+                  "4": [
+                    "too_easy"
+                  ],
+                  "6": [
+                    "too_easy"
+                  ],
+                  "8": [
+                    "too_easy"
+                  ]
+                },
+                {
+                  "21": [
+                    "too_easy"
+                  ],
+                  "22": [
+                    "ambiguous"
+                  ],
+                  "23": [
+                    "unsupported"
+                  ],
+                  "24": [
+                    "too_easy"
+                  ]
+                },
+                {
+                  "25": [
+                    "too_easy"
+                  ]
+                }
+              ],
+              "sources": 8
+            },
+            {
+              "n": 2,
+              "strict": 21,
+              "comprehensive": 0,
+              "downgradedSlots": [
+                21,
+                24,
+                25
+              ],
+              "gaps": [
+                {
+                  "21": [
+                    "too_easy"
+                  ],
+                  "22": [
+                    "ambiguous"
+                  ],
+                  "23": [
+                    "invalid_evidence"
+                  ],
+                  "24": [
+                    "too_easy"
+                  ]
+                },
+                {
+                  "25": [
+                    "too_easy"
+                  ]
+                }
+              ],
+              "sources": 8
+            }
+          ],
+          "flags": []
+        }
+      ]
+    },
+    {
+      "key": "exam_alternatives",
+      "details": [
+        {
+          "kind": "start",
+          "model": "deepseek-chat"
+        },
+        {
+          "kind": "job",
+          "name": "practice1",
+          "path": "start",
+          "seconds": 27.17,
+          "status": "succeeded",
+          "error": null,
+          "calls": 15,
+          "errors": 0,
+          "tokens": 119503,
+          "stageCalls": [
+            6,
+            9,
+            0
+          ],
+          "stageMs": [
+            13700,
+            4916,
+            5493,
+            2292
+          ],
+          "rounds": [
+            {
+              "n": 1,
+              "strict": 15,
+              "comprehensive": 3,
+              "downgradedSlots": [
+                1,
+                3,
+                4,
+                17,
+                18
+              ],
+              "gaps": [
+                {
+                  "1": [
+                    "too_easy"
+                  ],
+                  "3": [
+                    "too_easy"
+                  ],
+                  "4": [
+                    "too_easy"
+                  ],
+                  "6": [
+                    "invalid_evidence"
+                  ]
+                },
+                {
+                  "17": [
+                    "too_easy"
+                  ],
+                  "18": [
+                    "too_easy"
+                  ]
+                }
+              ],
+              "sources": 8
+            },
+            {
+              "n": 2,
+              "strict": 20,
+              "comprehensive": 5,
+              "downgradedSlots": [],
+              "gaps": [
+                {
+                  "6": [
+                    "reference_mismatch"
+                  ]
+                }
+              ],
+              "sources": 8
+            }
+          ],
+          "flags": [
+            {
+              "actual": 20,
+              "partial": true,
+              "quality_gaps": [],
+              "strict": 20,
+              "effective": 20,
+              "outage_mode": false,
+              "expected": 21,
+              "strict_ratio": 0.9524,
+              "comprehensive": 5,
+              "comprehensive_target": 4,
+              "comprehensive_floor": 2,
+              "downgraded": 0,
+              "degraded": 0,
+              "event": "paper_acceptance"
+            }
+          ]
+        },
+        {
+          "kind": "paper",
+          "name": "practice1",
+          "count": 20,
+          "distinct": 20,
+          "focuses": 20,
+          "repeat": null,
+          "hidden": true
+        },
+        {
+          "kind": "job",
+          "name": "practice1",
+          "path": "submit",
+          "seconds": 6.33,
+          "status": "succeeded",
+          "error": null,
+          "calls": 6,
+          "errors": 0,
+          "tokens": 6891,
+          "stageCalls": [
+            0,
+            0,
+            6
+          ],
+          "stageMs": [],
+          "rounds": [],
+          "flags": []
+        },
+        {
+          "kind": "verified",
+          "name": "practice1",
+          "rubrics": 6,
+          "equal": 6
+        },
+        {
+          "kind": "graded",
+          "name": "practice1",
+          "count": 20,
+          "score": 87.5,
+          "correct": 17,
+          "distribution": {
+            "wrong_choice": [
+              0
+            ],
+            "right_choice": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "complete": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "partial": [
+              0.5
+            ],
+            "blank_claim": [
+              0
+            ]
+          },
+          "history": 1,
+          "review": true
+        },
+        {
+          "kind": "job",
+          "name": "practice2",
+          "path": "start",
+          "seconds": 30.04,
+          "status": "succeeded",
+          "error": null,
+          "calls": 17,
+          "errors": 0,
+          "tokens": 134395,
+          "stageCalls": [
+            7,
+            10,
+            0
+          ],
+          "stageMs": [
+            14752,
+            4824,
+            7140,
+            2652
+          ],
+          "rounds": [
+            {
+              "n": 1,
+              "strict": 16,
+              "comprehensive": 1,
+              "downgradedSlots": [
+                4,
+                9,
+                17,
+                19,
+                20
+              ],
+              "gaps": [
+                {
+                  "4": [
+                    "too_easy"
+                  ],
+                  "9": [
+                    "too_easy"
+                  ]
+                },
+                {
+                  "17": [
+                    "too_easy"
+                  ],
+                  "19": [
+                    "too_easy"
+                  ]
+                },
+                {
+                  "20": [
+                    "too_easy"
+                  ]
+                }
+              ],
+              "sources": 8
+            },
+            {
+              "n": 2,
+              "strict": 18,
+              "comprehensive": 1,
+              "downgradedSlots": [
+                17,
+                19,
+                20
+              ],
+              "gaps": [
+                {
+                  "17": [
+                    "too_easy"
+                  ],
+                  "19": [
+                    "too_easy"
+                  ]
+                },
+                {
+                  "20": [
+                    "too_easy"
+                  ]
+                }
+              ],
+              "sources": 8
+            }
+          ],
+          "flags": [
+            {
+              "actual": 21,
+              "partial": false,
+              "quality_gaps": [
+                "ratio",
+                "comprehensive"
+              ],
+              "strict": 18,
+              "effective": 21,
+              "outage_mode": false,
+              "expected": 21,
+              "strict_ratio": 0.8571,
+              "comprehensive": 1,
+              "comprehensive_target": 4,
+              "comprehensive_floor": 2,
+              "downgraded": 3,
+              "degraded": 0,
+              "event": "paper_acceptance"
+            }
+          ]
+        },
+        {
+          "kind": "paper",
+          "name": "practice2",
+          "count": 21,
+          "distinct": 21,
+          "focuses": 21,
+          "repeat": 0,
+          "hidden": true
+        },
+        {
+          "kind": "job",
+          "name": "practice2",
+          "path": "submit",
+          "seconds": 5.82,
+          "status": "succeeded",
+          "error": null,
+          "calls": 6,
+          "errors": 0,
+          "tokens": 6531,
+          "stageCalls": [
+            0,
+            0,
+            6
+          ],
+          "stageMs": [],
+          "rounds": [],
+          "flags": []
+        },
+        {
+          "kind": "verified",
+          "name": "practice2",
+          "rubrics": 6,
+          "equal": 6
+        },
+        {
+          "kind": "graded",
+          "name": "practice2",
+          "count": 21,
+          "score": 85.7,
+          "correct": 18,
+          "distribution": {
+            "wrong_choice": [
+              0
+            ],
+            "right_choice": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "complete": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "partial": [
+              0
+            ],
+            "blank_claim": [
+              0
+            ]
+          },
+          "history": 2,
+          "review": true
+        },
+        {
+          "kind": "job",
+          "name": "exam",
+          "path": "chapter-exam",
+          "seconds": 34.58,
+          "status": "succeeded",
+          "error": null,
+          "calls": 25,
+          "errors": 0,
+          "tokens": 147401,
+          "stageCalls": [
+            10,
+            15,
+            0
+          ],
+          "stageMs": [
+            13766,
+            4907,
+            10837,
+            4480
+          ],
+          "rounds": [
+            {
+              "n": 1,
+              "strict": 18,
+              "comprehensive": 1,
+              "downgradedSlots": [
+                4,
+                8,
+                21,
+                24,
+                25
+              ],
+              "gaps": [
+                {
+                  "4": [
+                    "too_easy"
+                  ],
+                  "8": [
+                    "too_easy"
+                  ],
+                  "9": [
+                    "unsupported"
+                  ],
+                  "19": [
+                    "unsupported"
+                  ]
+                },
+                {
+                  "21": [
+                    "too_easy"
+                  ],
+                  "23": [
+                    "unsupported"
+                  ],
+                  "24": [
+                    "too_easy"
+                  ]
+                },
+                {
+                  "25": [
+                    "too_easy"
+                  ]
+                }
+              ],
+              "sources": 8
+            },
+            {
+              "n": 2,
+              "strict": 21,
+              "comprehensive": 2,
+              "downgradedSlots": [
+                4,
+                8,
+                21,
+                24,
+                25
+              ],
+              "gaps": [
+                {
+                  "4": [
+                    "too_easy"
+                  ],
+                  "8": [
+                    "too_easy"
+                  ]
+                },
+                {
+                  "21": [
+                    "too_easy"
+                  ],
+                  "24": [
+                    "too_easy"
+                  ]
+                },
+                {
+                  "25": [
+                    "too_easy"
+                  ]
+                }
+              ],
+              "sources": 8
+            }
+          ],
+          "flags": [
+            {
+              "attempted": 3,
+              "used": [],
+              "event": "exam_alternatives"
+            },
+            {
+              "actual": 26,
+              "partial": false,
+              "quality_gaps": [
+                "ratio",
+                "comprehensive"
+              ],
+              "strict": 21,
+              "effective": 26,
+              "outage_mode": false,
+              "expected": 26,
+              "strict_ratio": 0.8077,
+              "comprehensive": 2,
+              "comprehensive_target": 5,
+              "comprehensive_floor": 3,
+              "downgraded": 5,
+              "degraded": 0,
+              "event": "paper_acceptance"
+            }
+          ]
+        },
+        {
+          "kind": "paper",
+          "name": "exam",
+          "count": 26,
+          "distinct": 26,
+          "focuses": 26,
+          "repeat": null,
+          "hidden": true
+        },
+        {
+          "kind": "job",
+          "name": "exam",
+          "path": "submit",
+          "seconds": 7.06,
+          "status": "succeeded",
+          "error": null,
+          "calls": 6,
+          "errors": 0,
+          "tokens": 6850,
+          "stageCalls": [
+            0,
+            0,
+            6
+          ],
+          "stageMs": [],
+          "rounds": [],
+          "flags": []
+        },
+        {
+          "kind": "verified",
+          "name": "exam",
+          "rubrics": 6,
+          "equal": 6
+        },
+        {
+          "kind": "graded",
+          "name": "exam",
+          "count": 26,
+          "score": 90.4,
+          "correct": 23,
+          "distribution": {
+            "wrong_choice": [
+              0
+            ],
+            "right_choice": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "complete": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "partial": [
+              0.5
+            ],
+            "blank_claim": [
+              0
+            ]
+          },
+          "history": 1,
+          "review": true
+        }
+      ]
+    },
+    {
+      "key": "release_profile",
+      "details": [
+        {
+          "kind": "start",
+          "model": "deepseek-chat"
+        },
+        {
+          "kind": "job",
+          "name": "practice1",
+          "path": "start",
+          "seconds": 32.02,
+          "status": "succeeded",
+          "error": null,
+          "calls": 15,
+          "errors": 0,
+          "tokens": 116861,
+          "stageCalls": [
+            6,
+            9,
+            0
+          ],
+          "stageMs": [
+            15283,
+            4866,
+            9059,
+            1881
+          ],
+          "rounds": [
+            {
+              "n": 1,
+              "strict": 15,
+              "comprehensive": 3,
+              "downgradedSlots": [
+                1,
+                3,
+                4,
+                6,
+                9,
+                17
+              ],
+              "gaps": [
+                {
+                  "1": [
+                    "too_easy"
+                  ],
+                  "3": [
+                    "too_easy"
+                  ],
+                  "4": [
+                    "too_easy"
+                  ],
+                  "6": [
+                    "too_easy"
+                  ],
+                  "9": [
+                    "too_easy"
+                  ]
+                },
+                {
+                  "17": [
+                    "too_easy"
+                  ]
+                }
+              ],
+              "sources": 8
+            },
+            {
+              "n": 2,
+              "strict": 19,
+              "comprehensive": 4,
+              "downgradedSlots": [
+                1,
+                9
+              ],
+              "gaps": [],
+              "sources": 8
+            }
+          ],
+          "flags": [
+            {
+              "actual": 21,
+              "partial": false,
+              "quality_gaps": [],
+              "strict": 19,
+              "effective": 21,
+              "outage_mode": false,
+              "expected": 21,
+              "strict_ratio": 0.9048,
+              "comprehensive": 4,
+              "comprehensive_target": 4,
+              "comprehensive_floor": 2,
+              "downgraded": 2,
+              "degraded": 0,
+              "event": "paper_acceptance"
+            }
+          ]
+        },
+        {
+          "kind": "paper",
+          "name": "practice1",
+          "count": 21,
+          "distinct": 21,
+          "focuses": 21,
+          "repeat": null,
+          "hidden": true
+        },
+        {
+          "kind": "job",
+          "name": "practice1",
+          "path": "submit",
+          "seconds": 5.47,
+          "status": "succeeded",
+          "error": null,
+          "calls": 6,
+          "errors": 0,
+          "tokens": 6289,
+          "stageCalls": [
+            0,
+            0,
+            6
+          ],
+          "stageMs": [],
+          "rounds": [],
+          "flags": []
+        },
+        {
+          "kind": "verified",
+          "name": "practice1",
+          "rubrics": 6,
+          "equal": 6
+        },
+        {
+          "kind": "graded",
+          "name": "practice1",
+          "count": 21,
+          "score": 85.7,
+          "correct": 18,
+          "distribution": {
+            "wrong_choice": [
+              0
+            ],
+            "right_choice": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "complete": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "partial": [
+              0
+            ],
+            "blank_claim": [
+              0
+            ]
+          },
+          "history": 1,
+          "review": true
+        },
+        {
+          "kind": "job",
+          "name": "practice2",
+          "path": "start",
+          "seconds": 26.99,
+          "status": "succeeded",
+          "error": null,
+          "calls": 17,
+          "errors": 0,
+          "tokens": 136123,
+          "stageCalls": [
+            7,
+            10,
+            0
+          ],
+          "stageMs": [
+            13549,
+            1967,
+            7253,
+            2786
+          ],
+          "rounds": [
+            {
+              "n": 1,
+              "strict": 17,
+              "comprehensive": 2,
+              "downgradedSlots": [
+                9,
+                17,
+                18,
+                20
+              ],
+              "gaps": [
+                {
+                  "9": [
+                    "too_easy"
+                  ]
+                },
+                {
+                  "17": [
+                    "too_easy"
+                  ],
+                  "18": [
+                    "too_easy"
+                  ]
+                },
+                {
+                  "20": [
+                    "too_easy"
+                  ]
+                }
+              ],
+              "sources": 8
+            },
+            {
+              "n": 2,
+              "strict": 17,
+              "comprehensive": 2,
+              "downgradedSlots": [
+                9,
+                17,
+                18,
+                20
+              ],
+              "gaps": [
+                {
+                  "9": [
+                    "too_easy"
+                  ]
+                },
+                {
+                  "17": [
+                    "too_easy"
+                  ],
+                  "18": [
+                    "too_easy"
+                  ]
+                },
+                {
+                  "20": [
+                    "too_easy"
+                  ]
+                }
+              ],
+              "sources": 8
+            }
+          ],
+          "flags": [
+            {
+              "actual": 21,
+              "partial": false,
+              "quality_gaps": [
+                "ratio"
+              ],
+              "strict": 17,
+              "effective": 21,
+              "outage_mode": false,
+              "expected": 21,
+              "strict_ratio": 0.8095,
+              "comprehensive": 2,
+              "comprehensive_target": 4,
+              "comprehensive_floor": 2,
+              "downgraded": 4,
+              "degraded": 0,
+              "event": "paper_acceptance"
+            }
+          ]
+        },
+        {
+          "kind": "paper",
+          "name": "practice2",
+          "count": 21,
+          "distinct": 21,
+          "focuses": 21,
+          "repeat": 0,
+          "hidden": true
+        },
+        {
+          "kind": "job",
+          "name": "practice2",
+          "path": "submit",
+          "seconds": 6.4,
+          "status": "succeeded",
+          "error": null,
+          "calls": 6,
+          "errors": 0,
+          "tokens": 6469,
+          "stageCalls": [
+            0,
+            0,
+            6
+          ],
+          "stageMs": [],
+          "rounds": [],
+          "flags": []
+        },
+        {
+          "kind": "verified",
+          "name": "practice2",
+          "rubrics": 6,
+          "equal": 6
+        },
+        {
+          "kind": "graded",
+          "name": "practice2",
+          "count": 21,
+          "score": 85.7,
+          "correct": 18,
+          "distribution": {
+            "wrong_choice": [
+              0
+            ],
+            "right_choice": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "complete": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "partial": [
+              0
+            ],
+            "blank_claim": [
+              0
+            ]
+          },
+          "history": 2,
+          "review": true
+        },
+        {
+          "kind": "job",
+          "name": "exam",
+          "path": "chapter-exam",
+          "seconds": 34.08,
+          "status": "succeeded",
+          "error": null,
+          "calls": 23,
+          "errors": 0,
+          "tokens": 146307,
+          "stageCalls": [
+            9,
+            14,
+            0
+          ],
+          "stageMs": [
+            12157,
+            3726,
+            13189,
+            4430
+          ],
+          "rounds": [
+            {
+              "n": 1,
+              "strict": 15,
+              "comprehensive": 2,
+              "downgradedSlots": [
+                4,
+                8,
+                9,
+                13,
+                14,
+                18,
+                19,
+                22,
+                24,
+                25
+              ],
+              "gaps": [
+                {
+                  "4": [
+                    "too_easy"
+                  ],
+                  "6": [
+                    "ambiguous"
+                  ],
+                  "8": [
+                    "too_easy"
+                  ],
+                  "9": [
+                    "too_easy"
+                  ]
+                },
+                {
+                  "13": [
+                    "too_easy"
+                  ],
+                  "14": [
+                    "too_easy"
+                  ],
+                  "18": [
+                    "too_easy"
+                  ],
+                  "19": [
+                    "too_easy"
+                  ]
+                },
+                {
+                  "22": [
+                    "too_easy"
+                  ],
+                  "24": [
+                    "too_easy"
+                  ]
+                },
+                {
+                  "25": [
+                    "too_easy"
+                  ]
+                }
+              ],
+              "sources": 8
+            },
+            {
+              "n": 2,
+              "strict": 23,
+              "comprehensive": 4,
+              "downgradedSlots": [
+                6,
+                9,
+                22
+              ],
+              "gaps": [
+                {
+                  "6": [
+                    "too_easy"
+                  ],
+                  "9": [
+                    "too_easy"
+                  ]
+                },
+                {
+                  "22": [
+                    "too_easy"
+                  ]
+                }
+              ],
+              "sources": 8
+            }
+          ],
+          "flags": [
+            {
+              "attempted": 1,
+              "used": [],
+              "event": "paper_alternatives"
+            },
+            {
+              "actual": 26,
+              "partial": false,
+              "quality_gaps": [
+                "ratio"
+              ],
+              "strict": 23,
+              "effective": 26,
+              "outage_mode": false,
+              "expected": 26,
+              "strict_ratio": 0.8846,
+              "comprehensive": 4,
+              "comprehensive_target": 5,
+              "comprehensive_floor": 3,
+              "downgraded": 3,
+              "degraded": 0,
+              "event": "paper_acceptance"
+            }
+          ]
+        },
+        {
+          "kind": "paper",
+          "name": "exam",
+          "count": 26,
+          "distinct": 26,
+          "focuses": 26,
+          "repeat": null,
+          "hidden": true
+        },
+        {
+          "kind": "job",
+          "name": "exam",
+          "path": "submit",
+          "seconds": 6.07,
+          "status": "succeeded",
+          "error": null,
+          "calls": 6,
+          "errors": 0,
+          "tokens": 7201,
+          "stageCalls": [
+            0,
+            0,
+            6
+          ],
+          "stageMs": [],
+          "rounds": [],
+          "flags": []
+        },
+        {
+          "kind": "verified",
+          "name": "exam",
+          "rubrics": 6,
+          "equal": 6
+        },
+        {
+          "kind": "graded",
+          "name": "exam",
+          "count": 26,
+          "score": 90.4,
+          "correct": 23,
+          "distribution": {
+            "wrong_choice": [
+              0
+            ],
+            "right_choice": [
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "complete": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "partial": [
+              0.5
+            ],
+            "blank_claim": [
+              0
+            ]
+          },
+          "history": 1,
+          "review": true
+        }
+      ]
+    },
+    {
+      "key": "ui_mismatch",
+      "details": [],
+      "error": 40000,
+      "reason": "content_mismatch",
+      "calls": 0
+    },
+    {
+      "key": "ui_real",
+      "details": [
+        {
+          "kind": "job",
+          "path": "generate",
+          "seconds": 30.3,
+          "calls": 23,
+          "errors": 0,
+          "tokens": 184842,
+          "stageCalls": [
+            10,
+            13,
+            0
+          ],
+          "stageMs": [
+            13321,
+            3631,
+            10244,
+            2370
+          ],
+          "rounds": [
+            {
+              "n": 1,
+              "strict": 14,
+              "comprehensive": 2,
+              "downgradedSlots": [
+                9,
+                14
+              ],
+              "gaps": [
+                {
+                  "9": [
+                    "too_easy"
+                  ],
+                  "11": [
+                    "reference_mismatch"
+                  ],
+                  "14": [
+                    "too_easy"
+                  ]
+                },
+                {
+                  "15": [
+                    "ambiguous"
+                  ],
+                  "16": [
+                    "ambiguous"
+                  ],
+                  "17": [
+                    "ambiguous"
+                  ]
+                },
+                {
+                  "20": [
+                    "invalid_task"
+                  ]
+                }
+              ],
+              "sources": 8
+            },
+            {
+              "n": 2,
+              "strict": 20,
+              "comprehensive": 6,
+              "downgradedSlots": [
+                9
+              ],
+              "gaps": [],
+              "sources": 8
+            }
+          ],
+          "flags": [
+            {
+              "attempted": 3,
+              "used": [
+                16
+              ],
+              "event": "paper_alternatives"
+            },
+            {
+              "actual": 21,
+              "partial": false,
+              "quality_gaps": [],
+              "strict": 20,
+              "effective": 21,
+              "outage_mode": false,
+              "expected": 21,
+              "strict_ratio": 0.9524,
+              "comprehensive": 6,
+              "comprehensive_target": 4,
+              "comprehensive_floor": 2,
+              "downgraded": 1,
+              "degraded": 0,
+              "event": "paper_acceptance"
+            }
+          ]
+        },
+        {
+          "kind": "job",
+          "path": "submit",
+          "seconds": 5.74,
+          "calls": 6,
+          "errors": 0,
+          "tokens": 6354,
+          "stageCalls": [
+            0,
+            0,
+            6
+          ],
+          "stageMs": [],
+          "rounds": [],
+          "flags": []
+        },
+        {
+          "kind": "job",
+          "path": "generate",
+          "seconds": 41.03,
+          "calls": 21,
+          "errors": 0,
+          "tokens": 137517,
+          "stageCalls": [
+            9,
+            12,
+            0
+          ],
+          "stageMs": [
+            11292,
+            5127,
+            20509,
+            3623
+          ],
+          "rounds": [
+            {
+              "n": 1,
+              "strict": 17,
+              "comprehensive": 0,
+              "downgradedSlots": [
+                4,
+                8,
+                9,
+                21,
+                22,
+                24,
+                25
+              ],
+              "gaps": [
+                {
+                  "4": [
+                    "too_easy"
+                  ],
+                  "8": [
+                    "too_easy"
+                  ],
+                  "9": [
+                    "too_easy"
+                  ],
+                  "19": [
+                    "reference_mismatch"
+                  ]
+                },
+                {
+                  "21": [
+                    "too_easy"
+                  ],
+                  "22": [
+                    "too_easy"
+                  ],
+                  "23": [
+                    "unsupported"
+                  ],
+                  "24": [
+                    "too_easy"
+                  ]
+                },
+                {
+                  "25": [
+                    "too_easy"
+                  ]
+                }
+              ],
+              "sources": 8
+            },
+            {
+              "n": 2,
+              "strict": 20,
+              "comprehensive": 1,
+              "downgradedSlots": [
+                4,
+                9,
+                22,
+                23,
+                24,
+                25
+              ],
+              "gaps": [
+                {
+                  "4": [
+                    "unsupported"
+                  ],
+                  "9": [
+                    "too_easy"
+                  ]
+                },
+                {
+                  "22": [
+                    "too_easy"
+                  ],
+                  "23": [
+                    "too_easy"
+                  ],
+                  "24": [
+                    "too_easy"
+                  ]
+                },
+                {
+                  "25": [
+                    "too_easy"
+                  ]
+                }
+              ],
+              "sources": 8
+            }
+          ],
+          "flags": [
+            {
+              "attempted": 2,
+              "used": [],
+              "event": "paper_alternatives"
+            },
+            {
+              "actual": 26,
+              "partial": false,
+              "quality_gaps": [
+                "ratio",
+                "comprehensive"
+              ],
+              "strict": 20,
+              "effective": 26,
+              "outage_mode": false,
+              "expected": 26,
+              "strict_ratio": 0.7692,
+              "comprehensive": 1,
+              "comprehensive_target": 5,
+              "comprehensive_floor": 3,
+              "downgraded": 6,
+              "degraded": 0,
+              "event": "paper_acceptance"
+            }
+          ]
+        },
+        {
+          "kind": "job",
+          "path": "submit",
+          "seconds": 6.04,
+          "calls": 10,
+          "errors": 8,
+          "tokens": 2059,
+          "stageCalls": [
+            0,
+            0,
+            10
+          ],
+          "stageMs": [],
+          "rounds": [],
+          "flags": [
+            {
+              "error_type": "LLMUnavailableException",
+              "event": "grading_degraded"
+            },
+            {
+              "error_type": "LLMUnavailableException",
+              "event": "grading_degraded"
+            },
+            {
+              "error_type": "LLMUnavailableException",
+              "event": "grading_degraded"
+            },
+            {
+              "error_type": "LLMUnavailableException",
+              "event": "grading_degraded"
+            }
+          ]
+        }
+      ],
+      "status": "failed",
+      "phase": "chapter_exam_submit",
+      "practiceWaitMs": [
+        30972,
+        6310
+      ]
+    },
+    {
+      "key": "interrupted_tuning",
+      "details": [
+        {
+          "kind": "start",
+          "model": "deepseek-chat"
+        },
+        {
+          "kind": "job",
+          "name": "practice1",
+          "path": "start",
+          "seconds": 9.77,
+          "status": "failed",
+          "error": 50001,
+          "calls": 12,
+          "errors": 12,
+          "tokens": 0,
+          "stageCalls": [
+            12,
+            0,
+            0
+          ],
+          "stageMs": [
+            5696,
+            10,
+            2759,
+            10
+          ],
+          "rounds": [
+            {
+              "n": 1,
+              "strict": 0,
+              "comprehensive": 0,
+              "downgradedSlots": [],
+              "gaps": [
+                {
+                  "0": [
+                    "model_unavailable"
+                  ],
+                  "1": [
+                    "model_unavailable"
+                  ],
+                  "2": [
+                    "model_unavailable"
+                  ],
+                  "3": [
+                    "model_unavailable"
+                  ],
+                  "4": [
+                    "model_unavailable"
+                  ]
+                },
+                {
+                  "5": [
+                    "model_unavailable"
+                  ],
+                  "6": [
+                    "model_unavailable"
+                  ],
+                  "7": [
+                    "model_unavailable"
+                  ],
+                  "8": [
+                    "model_unavailable"
+                  ],
+                  "9": [
+                    "model_unavailable"
+                  ]
+                },
+                {
+                  "10": [
+                    "model_unavailable"
+                  ],
+                  "11": [
+                    "model_unavailable"
+                  ],
+                  "12": [
+                    "model_unavailable"
+                  ],
+                  "13": [
+                    "model_unavailable"
+                  ],
+                  "14": [
+                    "model_unavailable"
+                  ]
+                },
+                {
+                  "15": [
+                    "model_unavailable"
+                  ],
+                  "16": [
+                    "model_unavailable"
+                  ],
+                  "17": [
+                    "model_unavailable"
+                  ]
+                },
+                {
+                  "18": [
+                    "model_unavailable"
+                  ],
+                  "19": [
+                    "model_unavailable"
+                  ]
+                },
+                {
+                  "20": [
+                    "model_unavailable"
+                  ]
+                }
+              ],
+              "sources": 0
+            },
+            {
+              "n": 2,
+              "strict": 0,
+              "comprehensive": 0,
+              "downgradedSlots": [],
+              "gaps": [
+                {
+                  "0": [
+                    "model_unavailable"
+                  ],
+                  "1": [
+                    "model_unavailable"
+                  ],
+                  "2": [
+                    "model_unavailable"
+                  ],
+                  "3": [
+                    "model_unavailable"
+                  ],
+                  "4": [
+                    "model_unavailable"
+                  ]
+                },
+                {
+                  "5": [
+                    "model_unavailable"
+                  ],
+                  "6": [
+                    "model_unavailable"
+                  ],
+                  "7": [
+                    "model_unavailable"
+                  ],
+                  "8": [
+                    "model_unavailable"
+                  ],
+                  "9": [
+                    "model_unavailable"
+                  ]
+                },
+                {
+                  "10": [
+                    "model_unavailable"
+                  ],
+                  "11": [
+                    "model_unavailable"
+                  ],
+                  "12": [
+                    "model_unavailable"
+                  ],
+                  "13": [
+                    "model_unavailable"
+                  ],
+                  "14": [
+                    "model_unavailable"
+                  ]
+                },
+                {
+                  "15": [
+                    "model_unavailable"
+                  ],
+                  "16": [
+                    "model_unavailable"
+                  ],
+                  "17": [
+                    "model_unavailable"
+                  ]
+                },
+                {
+                  "18": [
+                    "model_unavailable"
+                  ],
+                  "19": [
+                    "model_unavailable"
+                  ]
+                },
+                {
+                  "20": [
+                    "model_unavailable"
+                  ]
+                }
+              ],
+              "sources": 0
+            }
+          ],
+          "flags": []
+        },
+        {
+          "kind": "job",
+          "name": "practice2",
+          "path": "start",
+          "seconds": 12.56,
+          "status": "failed",
+          "error": 50001,
+          "calls": 12,
+          "errors": 12,
+          "tokens": 0,
+          "stageCalls": [
+            12,
+            0,
+            0
+          ],
+          "stageMs": [
+            5704,
+            12,
+            5700,
+            8
+          ],
+          "rounds": [
+            {
+              "n": 1,
+              "strict": 0,
+              "comprehensive": 0,
+              "downgradedSlots": [],
+              "gaps": [
+                {
+                  "0": [
+                    "model_unavailable"
+                  ],
+                  "1": [
+                    "model_unavailable"
+                  ],
+                  "2": [
+                    "model_unavailable"
+                  ],
+                  "3": [
+                    "model_unavailable"
+                  ],
+                  "4": [
+                    "model_unavailable"
+                  ]
+                },
+                {
+                  "5": [
+                    "model_unavailable"
+                  ],
+                  "6": [
+                    "model_unavailable"
+                  ],
+                  "7": [
+                    "model_unavailable"
+                  ],
+                  "8": [
+                    "model_unavailable"
+                  ],
+                  "9": [
+                    "model_unavailable"
+                  ]
+                },
+                {
+                  "10": [
+                    "model_unavailable"
+                  ],
+                  "11": [
+                    "model_unavailable"
+                  ],
+                  "12": [
+                    "model_unavailable"
+                  ],
+                  "13": [
+                    "model_unavailable"
+                  ],
+                  "14": [
+                    "model_unavailable"
+                  ]
+                },
+                {
+                  "15": [
+                    "model_unavailable"
+                  ],
+                  "16": [
+                    "model_unavailable"
+                  ],
+                  "17": [
+                    "model_unavailable"
+                  ]
+                },
+                {
+                  "18": [
+                    "model_unavailable"
+                  ],
+                  "19": [
+                    "model_unavailable"
+                  ]
+                },
+                {
+                  "20": [
+                    "model_unavailable"
+                  ]
+                }
+              ],
+              "sources": 0
+            },
+            {
+              "n": 2,
+              "strict": 0,
+              "comprehensive": 0,
+              "downgradedSlots": [],
+              "gaps": [
+                {
+                  "0": [
+                    "model_unavailable"
+                  ],
+                  "1": [
+                    "model_unavailable"
+                  ],
+                  "2": [
+                    "model_unavailable"
+                  ],
+                  "3": [
+                    "model_unavailable"
+                  ],
+                  "4": [
+                    "model_unavailable"
+                  ]
+                },
+                {
+                  "5": [
+                    "model_unavailable"
+                  ],
+                  "6": [
+                    "model_unavailable"
+                  ],
+                  "7": [
+                    "model_unavailable"
+                  ],
+                  "8": [
+                    "model_unavailable"
+                  ],
+                  "9": [
+                    "model_unavailable"
+                  ]
+                },
+                {
+                  "10": [
+                    "model_unavailable"
+                  ],
+                  "11": [
+                    "model_unavailable"
+                  ],
+                  "12": [
+                    "model_unavailable"
+                  ],
+                  "13": [
+                    "model_unavailable"
+                  ],
+                  "14": [
+                    "model_unavailable"
+                  ]
+                },
+                {
+                  "15": [
+                    "model_unavailable"
+                  ],
+                  "16": [
+                    "model_unavailable"
+                  ],
+                  "17": [
+                    "model_unavailable"
+                  ]
+                },
+                {
+                  "18": [
+                    "model_unavailable"
+                  ],
+                  "19": [
+                    "model_unavailable"
+                  ]
+                },
+                {
+                  "20": [
+                    "model_unavailable"
+                  ]
+                }
+              ],
+              "sources": 0
+            }
+          ],
+          "flags": []
+        },
+        {
+          "kind": "job",
+          "name": "exam",
+          "path": "chapter-exam",
+          "seconds": 12.52,
+          "status": "failed",
+          "error": 50001,
+          "calls": 12,
+          "errors": 12,
+          "tokens": 0,
+          "stageCalls": [
+            12,
+            0,
+            0
+          ],
+          "stageMs": [
+            5723,
+            12,
+            5725,
+            14
+          ],
+          "rounds": [
+            {
+              "n": 1,
+              "strict": 0,
+              "comprehensive": 0,
+              "downgradedSlots": [],
+              "gaps": [
+                {
+                  "0": [
+                    "model_unavailable"
+                  ],
+                  "1": [
+                    "model_unavailable"
+                  ],
+                  "2": [
+                    "model_unavailable"
+                  ],
+                  "3": [
+                    "model_unavailable"
+                  ],
+                  "4": [
+                    "model_unavailable"
+                  ],
+                  "5": [
+                    "model_unavailable"
+                  ],
+                  "6": [
+                    "model_unavailable"
+                  ]
+                },
+                {
+                  "7": [
+                    "model_unavailable"
+                  ],
+                  "8": [
+                    "model_unavailable"
+                  ],
+                  "9": [
+                    "model_unavailable"
+                  ],
+                  "10": [
+                    "model_unavailable"
+                  ],
+                  "11": [
+                    "model_unavailable"
+                  ],
+                  "12": [
+                    "model_unavailable"
+                  ],
+                  "13": [
+                    "model_unavailable"
+                  ]
+                },
+                {
+                  "14": [
+                    "model_unavailable"
+                  ],
+                  "15": [
+                    "model_unavailable"
+                  ],
+                  "16": [
+                    "model_unavailable"
+                  ],
+                  "17": [
+                    "model_unavailable"
+                  ],
+                  "18": [
+                    "model_unavailable"
+                  ],
+                  "19": [
+                    "model_unavailable"
+                  ]
+                },
+                {
+                  "20": [
+                    "model_unavailable"
+                  ],
+                  "21": [
+                    "model_unavailable"
+                  ],
+                  "22": [
+                    "model_unavailable"
+                  ]
+                },
+                {
+                  "23": [
+                    "model_unavailable"
+                  ],
+                  "24": [
+                    "model_unavailable"
+                  ]
+                },
+                {
+                  "25": [
+                    "model_unavailable"
+                  ]
+                }
+              ],
+              "sources": 0
+            },
+            {
+              "n": 2,
+              "strict": 0,
+              "comprehensive": 0,
+              "downgradedSlots": [],
+              "gaps": [
+                {
+                  "0": [
+                    "model_unavailable"
+                  ],
+                  "1": [
+                    "model_unavailable"
+                  ],
+                  "2": [
+                    "model_unavailable"
+                  ],
+                  "3": [
+                    "model_unavailable"
+                  ],
+                  "4": [
+                    "model_unavailable"
+                  ],
+                  "5": [
+                    "model_unavailable"
+                  ],
+                  "6": [
+                    "model_unavailable"
+                  ]
+                },
+                {
+                  "7": [
+                    "model_unavailable"
+                  ],
+                  "8": [
+                    "model_unavailable"
+                  ],
+                  "9": [
+                    "model_unavailable"
+                  ],
+                  "10": [
+                    "model_unavailable"
+                  ],
+                  "11": [
+                    "model_unavailable"
+                  ],
+                  "12": [
+                    "model_unavailable"
+                  ],
+                  "13": [
+                    "model_unavailable"
+                  ]
+                },
+                {
+                  "14": [
+                    "model_unavailable"
+                  ],
+                  "15": [
+                    "model_unavailable"
+                  ],
+                  "16": [
+                    "model_unavailable"
+                  ],
+                  "17": [
+                    "model_unavailable"
+                  ],
+                  "18": [
+                    "model_unavailable"
+                  ],
+                  "19": [
+                    "model_unavailable"
+                  ]
+                },
+                {
+                  "20": [
+                    "model_unavailable"
+                  ],
+                  "21": [
+                    "model_unavailable"
+                  ],
+                  "22": [
+                    "model_unavailable"
+                  ]
+                },
+                {
+                  "23": [
+                    "model_unavailable"
+                  ],
+                  "24": [
+                    "model_unavailable"
+                  ]
+                },
+                {
+                  "25": [
+                    "model_unavailable"
+                  ]
+                }
+              ],
+              "sources": 0
+            }
+          ],
+          "flags": []
+        }
+      ],
+      "concurrency": 6,
+      "output": 3800,
+      "timeout": 20
+    }
+  ]
+}

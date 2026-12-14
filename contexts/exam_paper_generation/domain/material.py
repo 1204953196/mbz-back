@@ -1,15 +1,34 @@
 """清洗出题素材，并保留围栏内的原始代码。"""
 
+import ast
 import keyword
 import re
+from bisect import bisect_left
 
 # 要求首尾围栏使用相同的标记，避免把普通正文当作代码。
 FENCE = re.compile(r"(?ms)^ {0,3}(`{3,}|~{3,})[^\n]*\n(.*?)^ {0,3}\1[ \t]*$")
 
 # 关键字和常见内置函数不适合作为挖空答案，避免出现 "___(1)___ (x):" 这类题目。
 _IGNORED_TOKENS = set(keyword.kwlist) | {
-    "print", "len", "range", "str", "int", "float", "list", "dict", "set", "tuple",
-    "bool", "open", "input", "sum", "min", "max", "sorted", "enumerate", "zip",
+    "print",
+    "len",
+    "range",
+    "str",
+    "int",
+    "float",
+    "list",
+    "dict",
+    "set",
+    "tuple",
+    "bool",
+    "open",
+    "input",
+    "sum",
+    "min",
+    "max",
+    "sorted",
+    "enumerate",
+    "zip",
 }
 
 
@@ -33,12 +52,37 @@ def code_blank(text: str) -> tuple[str, str] | None:
     """从符合行数要求的代码块挖一空，返回挖空片段和原始答案。"""
     for match in FENCE.finditer(text):
         code = match[2].rstrip("\n")
-        if len(code.splitlines()) < 15 or "___(1)___" in code:
+        if len(code.splitlines()) < 15 or re.search(r"___\(\d+\)___", code):
             continue
-        # 按源码顺序选取标识符，参考答案直接取被替换的字符；跳过关键字/内置函数。
-        for token in re.finditer(r"(?m)^[ \t]*(?:def |class )?([A-Za-z_]\w*)\s*(?=[(=])", code):
+        language = match[0].split("\n", 1)[0].strip().removeprefix(match[1]).strip().casefold()
+        last_read = {}
+        if language in ("python", "python3", "py"):
+            # 仅解析显式标注的 Python 块，不执行课件代码。
+            try:
+                tree = ast.parse(code)
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+                        last_read[node.id] = max(node.lineno, last_read.get(node.id, 0))
+            except (SyntaxError, ValueError, RecursionError):
+                continue
+        # 优先挖掉在后续逻辑中实际读取的赋值目标，避免要求学生猜测任意函数名。
+        candidates = list(re.finditer(r"(?m)^[ \t]*(?:def |class )?([A-Za-z_]\w*)\s*(?=[(=])", code))
+
+        # 优先保留后文存在实际引用的函数名或变量名，不把注释作为推断依据。
+        breaks = [m.start() for m in re.finditer("\n", code)]
+
+        def priority(match, breaks=breaks, last_read=last_read):
+            line = bisect_left(breaks, match.start(1)) + 1
+            return last_read.get(match[1], 0) <= line
+
+        for token in sorted(candidates, key=priority):
             if token[1] in _IGNORED_TOKENS:
                 continue
             start, end = token.span(1)
-            return code[:start] + "___(1)___" + code[end:], token[1]
+            blank = code[:start] + "___(1)___" + code[end:]
+            if (
+                re.findall(r"___\((\d+)\)___", blank) == ["1"]
+                and blank.replace("___(1)___", token[1]) == code
+            ):
+                return blank, token[1]
     return None

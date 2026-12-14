@@ -53,6 +53,7 @@ class QuestionDTO(ContractModel):
     scenario: str | None = None
     reference_answer: ReferenceAnswer = ReferenceAnswer()
     explanation: str = ""
+    difficulty: str | None = None
 
 
 class GradeResultDTO(ContractModel):

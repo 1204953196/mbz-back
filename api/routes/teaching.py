@@ -19,7 +19,11 @@ from sqlalchemy.orm import Session
 from api.contracts.teaching import TeachingAskRequest
 from api.dependencies import get_llm, get_session, get_settings_dep
 from contexts.teaching_assistant.application.ask import AnswerQuestionUseCase
-from contexts.teaching_assistant.domain.constants import FALLBACK_SCORE_THRESHOLD
+from contexts.teaching_assistant.domain.constants import (
+    DEFAULT_TOP_K,
+    FALLBACK_SCORE_THRESHOLD,
+    VECTOR_SCORE_THRESHOLD,
+)
 from contexts.teaching_assistant.infrastructure.pdf_ingest import DEFAULT_INDEX_DIR
 from contexts.teaching_assistant.infrastructure.repository import SqlAlchemyConversationRepository
 from contexts.teaching_assistant.infrastructure.vector_retrieval import (
@@ -32,7 +36,8 @@ from shared.infrastructure.config import Settings, get_settings
 from shared.infrastructure.db.session import get_session_factory
 from shared.infrastructure.llm.port import LLMPort
 from shared.infrastructure.observability.logging import get_logger
-from shared.infrastructure.retrieval.kb_index import KbIndexStore
+from shared.infrastructure.retrieval.factory import build_kb_retrieval
+from shared.infrastructure.retrieval.kb_port import KbRetrievalPort
 from shared.infrastructure.retrieval.kb_settings import load_kb_settings
 from shared.infrastructure.retrieval.port import RetrievalPort
 from shared.infrastructure.web.response import ok
@@ -48,7 +53,7 @@ COLLECTION = "teaching_kb"
 logger = get_logger(__name__)
 
 #: 进程内单例：按 active 版本加载索引，版本切换自动重载
-_kb_retrieval: KbIndexStore | None = None
+_kb_retrieval: KbRetrievalPort | None = None
 
 #: 调试台页面（随模块分发，无需额外前端工程）
 CONSOLE_HTML = (
@@ -63,12 +68,16 @@ CONSOLE_HTML = (
 CONSOLE_DISABLED_ENVS = {"prod", "production"}
 
 
-def get_kb_retrieval_dep() -> KbIndexStore:
-    """知识库检索（按 teaching_kb + active 版本，D-19）。"""
+def get_kb_retrieval_dep() -> KbRetrievalPort:
+    """知识库检索（按 teaching_kb + active 版本，D-19）。
+
+    底座由配置 KB_VECTOR_STORE 决定（默认本地 .npy，可切到 Milvus），
+    与后台建库走同一个底座，避免「后台发布的版本线上读不到」。
+    """
     global _kb_retrieval
     if _kb_retrieval is None:
         settings = get_settings()
-        _kb_retrieval = KbIndexStore(
+        _kb_retrieval = build_kb_retrieval(
             session_factory=get_session_factory(),
             index_root=settings.kb_index_root,
         )
@@ -113,6 +122,7 @@ def _run_ask(
     session: Session,
     llm: LLMPort,
     retrieval: RetrievalPort,
+    settings: Settings,
     threshold: float | None = None,
     top_k: int | None = None,
     fallback_threshold: float | None = FALLBACK_SCORE_THRESHOLD,
@@ -142,6 +152,7 @@ def ask(
     session: Session = Depends(get_session),
     llm: LLMPort = Depends(get_llm),
     retrieval: RetrievalPort = Depends(get_retrieval_dep),
+    settings: Settings = Depends(get_settings_dep),
 ) -> dict:
     """基于课件知识库的 RAG 答疑（阈值 / topK 取资料库配置，缺配置用各库默认）。"""
     payload, _ = _run_ask(
@@ -149,6 +160,7 @@ def ask(
         session=session,
         llm=llm,
         retrieval=retrieval,
+        settings=settings,
     )
     return payload
 
@@ -177,6 +189,7 @@ def console_ask(
         session=session,
         llm=llm,
         retrieval=retrieval,
+        settings=settings,
         threshold=threshold,
         top_k=top_k,
         fallback_threshold=fallback_threshold,
@@ -229,21 +242,8 @@ def _kb_status() -> dict:
 
 
 def _probe_kb_index() -> dict:
-    """探测助教库索引是否可用（真实加载一次，顺带预热模型）。"""
-    index = get_kb_retrieval_dep().load_index("teaching")
-    if index is None:
-        return {
-            "available": False,
-            "reason": "index_unavailable",
-            "activeVersionNo": None,
-            "chunkCount": 0,
-        }
-    return {
-        "available": True,
-        "reason": None,
-        "activeVersionNo": index.version_no,
-        "chunkCount": len(index.chunks),
-    }
+    """探测助教库索引是否可用（真实取用一次，顺带预热模型）。"""
+    return get_kb_retrieval_dep().probe_index("teaching")
 
 
 def _read_manifest() -> dict:

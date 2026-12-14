@@ -13,6 +13,9 @@ WEAK_POINT_THRESHOLD = 0.60
 #: 薄弱点最多返回数量。
 WEAK_POINT_LIMIT = 3
 
+#: 每个薄弱点最多保留的错题主题数，避免提示词过长和接口响应膨胀。
+WEAK_TOPIC_LIMIT = 3
+
 #: 需要进入主观题平均分计算的题型。
 SUBJECTIVE_QUESTION_TYPES = frozenset({"short_answer", "scenario"})
 

@@ -1,7 +1,9 @@
-"""MySQL 任务队列和检查点。业务写入与任务租约使用同一数据库。"""
+"""MySQL 任务队列和卷号占位。业务写入与任务租约使用同一数据库。"""
 
 import hashlib
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import timedelta
 from uuid import uuid4
 
@@ -29,20 +31,31 @@ class PracticeTasks:
         key = (checkpoints.c.task_id == task["id"], checkpoints.c.step_key == self.RESERVATION_STEP)
         existing = session.scalar(select(checkpoints.c.value).where(*key))
         if existing is None:
-            session.execute(insert(checkpoints).values(
-                task_id=task["id"], step_key=self.RESERVATION_STEP, value={"practice_id": practice_id}
-            ))
+            session.execute(
+                insert(checkpoints).values(
+                    task_id=task["id"], step_key=self.RESERVATION_STEP, value={"practice_id": practice_id}
+                )
+            )
         elif existing["practice_id"] != practice_id:
             raise ConflictException("出题任务已绑定其他卷号")
 
     @staticmethod
     def _active_generation(session: Session, student_id: str, mode: str):
-        return session.execute(select(tasks).where(
-            tasks.c.student_id == student_id,
-            tasks.c.operation == "generate",
-            tasks.c.status.in_(("queued", "running")),
-            tasks.c.payload["mode"].as_string() == mode,
-        ).order_by(tasks.c.created_at, tasks.c.id).limit(1)).mappings().first()
+        return (
+            session.execute(
+                select(tasks)
+                .where(
+                    tasks.c.student_id == student_id,
+                    tasks.c.operation == "generate",
+                    tasks.c.status.in_(("queued", "running")),
+                    tasks.c.payload["mode"].as_string() == mode,
+                )
+                .order_by(tasks.c.created_at, tasks.c.id)
+                .limit(1)
+            )
+            .mappings()
+            .first()
+        )
 
     def current_generation(self, student_id: str, mode: str) -> dict | None:
         with self.factory() as session:
@@ -58,8 +71,12 @@ class PracticeTasks:
             row = (
                 session.execute(
                     select(
-                        tasks.c.id, tasks.c.operation, tasks.c.status,
-                        tasks.c.request_digest, tasks.c.result, tasks.c.error,
+                        tasks.c.id,
+                        tasks.c.operation,
+                        tasks.c.status,
+                        tasks.c.request_digest,
+                        tasks.c.result,
+                        tasks.c.error,
                     ).where(tasks.c.id == task_id, tasks.c.student_id == student_id)
                 )
                 .mappings()
@@ -93,6 +110,10 @@ class PracticeTasks:
                     if active is not None:
                         if active["payload"]["course_id"] != payload["course_id"]:
                             raise ConflictException("已有其他课程的试卷正在生成")
+                        if payload["mode"] == "chapter_exam" and (
+                            active["payload"]["chapter_id"] != payload["chapter_id"]
+                        ):
+                            raise ConflictException("其他章节的考试正在生成，请先完成该考试")
                         return dict(active)
                 session.execute(
                     insert(tasks).values(
@@ -158,26 +179,25 @@ class PracticeTasks:
         if token != task["lease_token"]:
             raise TaskLeaseLost()
 
-    def checkpoint(self, task: dict, step: str, value: dict | None = None) -> dict | None:
-        key = (checkpoints.c.task_id == task["id"], checkpoints.c.step_key == step)
-        try:
-            with self.factory.begin() as session:
-                self.guard(session, task)
-                session.execute(
-                    update(tasks)
-                    .where(tasks.c.id == task["id"])
-                    .values(lease_until=utcnow() + self.lease_duration)
+    @contextmanager
+    def leased_session(self, task: dict) -> Iterator[Session]:
+        """只在读写工作流状态时短暂锁定任务，接管后拒绝旧进程写入。"""
+        with self.factory.begin() as session:
+            self.guard(session, task)
+            session.execute(
+                update(tasks)
+                .where(tasks.c.id == task["id"])
+                .values(lease_until=utcnow() + self.lease_duration)
+            )
+            yield session
+
+    def reservation(self, task: dict) -> dict | None:
+        with self.leased_session(task) as session:
+            return session.scalar(
+                select(checkpoints.c.value).where(
+                    checkpoints.c.task_id == task["id"], checkpoints.c.step_key == self.RESERVATION_STEP
                 )
-                cached = session.scalar(select(checkpoints.c.value).where(*key))
-                if cached is None and value is not None:
-                    session.execute(
-                        insert(checkpoints).values(task_id=task["id"], step_key=step, value=value)
-                    )
-                return cached
-        except IntegrityError:
-            # 并发批次可能同时写入同一步骤；保留先写入的值即可。
-            with self.factory() as session:
-                return session.scalar(select(checkpoints.c.value).where(*key))
+            )
 
     def finish(self, task: dict, *, result: dict | None = None, error: dict | None = None) -> None:
         with self.factory.begin() as session:
@@ -185,9 +205,11 @@ class PracticeTasks:
             if error and task["operation"] == "generate":
                 from shared.infrastructure.db.models.practice_sessions import PracticeSession
 
-                binding = session.scalar(select(checkpoints.c.value).where(
-                    checkpoints.c.task_id == task["id"], checkpoints.c.step_key == self.RESERVATION_STEP
-                ))
+                binding = session.scalar(
+                    select(checkpoints.c.value).where(
+                        checkpoints.c.task_id == task["id"], checkpoints.c.step_key == self.RESERVATION_STEP
+                    )
+                )
                 if binding:
                     session.execute(
                         delete(PracticeSession).where(

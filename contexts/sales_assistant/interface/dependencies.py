@@ -26,7 +26,8 @@ from shared.infrastructure.llm.factory import get_llm
 from shared.infrastructure.llm.port import LLMPort
 from shared.infrastructure.memory.port import MemoryPort
 from shared.infrastructure.observability.logging import get_logger
-from shared.infrastructure.retrieval.kb_index import KbIndexStore
+from shared.infrastructure.retrieval.factory import build_kb_retrieval
+from shared.infrastructure.retrieval.kb_port import KbRetrievalPort
 from shared.infrastructure.retrieval.kb_settings import load_kb_settings
 
 logger = get_logger(__name__)
@@ -53,15 +54,19 @@ def get_courses(request: Request, session: Annotated[Session, Depends(get_sessio
     return _local_courses(session.get_bind().engine)
 
 
-_kb_retrieval: KbIndexStore | None = None
+_kb_retrieval: KbRetrievalPort | None = None
 
 
-def get_kb_retrieval() -> KbIndexStore:
-    """营销知识库检索（按 sales_kb + active 版本，D-19）。"""
+def get_kb_retrieval() -> KbRetrievalPort:
+    """营销知识库检索（按 sales_kb + active 版本，D-19）。
+
+    底座由配置 KB_VECTOR_STORE 决定（默认本地 .npy，可切到 Milvus），
+    与后台建库走同一个底座，两边数据口径始终一致。
+    """
     global _kb_retrieval
     if _kb_retrieval is None:
         settings = get_settings()
-        _kb_retrieval = KbIndexStore(
+        _kb_retrieval = build_kb_retrieval(
             session_factory=get_session_factory(),
             index_root=settings.kb_index_root,
         )

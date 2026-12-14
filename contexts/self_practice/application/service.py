@@ -2,12 +2,14 @@
 
 import json
 import re
+from collections import Counter
 from collections.abc import Callable
+from hashlib import sha256
 from time import monotonic
 from typing import TYPE_CHECKING
 
 from contexts.self_practice.domain.material_source import CourseMaterial, MaterialReader
-from contexts.self_practice.domain.ports import GradingPort, QuestionGenerationPort
+from contexts.self_practice.domain.ports import GradeResult, GradingPort, QuestionGenerationPort
 from contexts.self_practice.domain.rules import DAILY_LIMITS, percentage
 from shared.common.exception.base import (
     BadRequestException,
@@ -15,6 +17,7 @@ from shared.common.exception.base import (
     ContentMissingException,
     GradingDegradedException,
     InternalErrorException,
+    LLMInvalidOutputException,
 )
 from shared.common.util.date_util import to_iso, utcnow
 from shared.common.util.id_util import new_answer_id, new_practice_id, new_question_id
@@ -32,6 +35,7 @@ def question_payload(row, *, reveal: bool = True) -> dict:
     """将题目存储结构还原成冻结契约的题面。"""
     content = row.content or {}
     reference = row.reference_answer or {}
+    teaching = (content.get("_snapshot") or {}).get("teaching") or {}
     return {
         "question_id": row.id,
         "question_type": row.question_type,
@@ -43,8 +47,42 @@ def question_payload(row, *, reveal: bool = True) -> dict:
         "blanks": reference.get("values") if reveal else None,
         "reference_answer": reference if reveal else {},
         "review_degraded": bool(content.get("review_degraded")),
+        "difficulty": teaching.get("observed"),
         "explanation": (row.explanation or "") if reveal else "",
     }
+
+
+def difficulty_distribution(rows) -> dict[str, int]:
+    return dict(
+        Counter(
+            (((row.content or {}).get("_snapshot") or {}).get("teaching") or {}).get("observed", "未知")
+            for row in rows
+        )
+    )
+
+
+def grading_payload(row) -> dict:
+    """只在内部批改时读取新卷快照。旧记录没有快照，继续使用原参考要点。"""
+    question = question_payload(row)
+    if "_snapshot" in row.content:
+        snapshot = row.content["_snapshot"]
+        if not isinstance(snapshot, dict) or snapshot.get("version") != 1 or snapshot.get("full_score") != 1:
+            raise InternalErrorException("题目评分快照无效")
+        question["full_score"] = snapshot["full_score"]
+        if row.question_type in ("short_answer", "scenario"):
+            question["rubric"] = snapshot.get("rubric")
+    return question
+
+
+def _publishable(grade: GradeResult, question: dict, answer: object) -> bool:
+    if grade.error_code or grade.is_correct != (grade.score == 1):
+        return False
+    if question["question_type"] in ("multi_choice", "code_fill"):
+        return grade.score in (0, 1)
+    needs_dimensions = question.get("rubric") and isinstance(answer, str) and answer.strip()
+    if needs_dimensions and not getattr(grade, "dimension_scores", None):
+        return False
+    return grade.score in (0, 0.5, 1)
 
 
 def history_item(practice) -> dict:
@@ -129,13 +167,23 @@ class PracticeService:
         practice = self.repo.current(student_id, mode)
         return self.detail(student_id, practice.id) if practice is not None else None
 
-    def _resume(self, student_id: str, mode: str, course_id: str) -> dict | None:
+    def pending(self, student_id: str, mode: str) -> bool:
+        """轻量查询是否还有未交卷试卷；不加载题目详情。"""
+        if mode not in DAILY_LIMITS:
+            raise BadRequestException("sessionType 无效")
+        return self.repo.current(student_id, mode) is not None
+
+    def _resume(
+        self, student_id: str, mode: str, course_id: str, chapter_id: str | None = None
+    ) -> dict | None:
         """已有同课程未交卷试卷时直接复用，避免刷新后重复占额度。"""
         existing = self.repo.current(student_id, mode)
         if existing is None:
             return None
         if existing.course_id != course_id:
             raise ConflictException("存在未交卷的练习/考试，请先完成或提交")
+        if mode == "chapter_exam" and existing.chapter_id != chapter_id:
+            raise ConflictException("其他章节有未交卷的考试，请先继续并提交原卷")
         logger.info("practice_resumed", session_type=mode, practice_id=existing.id)
         return self.detail(student_id, existing.id)
 
@@ -179,7 +227,7 @@ class PracticeService:
         ):
             logger.warning("content_mismatch", course_id=course_id)
             raise BadRequestException("请求课件与逐视频素材不一致，请刷新课程内容")
-        if any(not document.strip() for document in documents):
+        if any(not self.clean_content(document).strip() for document in documents):
             raise ContentMissingException("所选区间包含暂无正文的课件")
         materials = [
             {"videoId": row.video_id, "courseDocument": document}
@@ -196,27 +244,32 @@ class PracticeService:
         *,
         defer: Callable[[dict], dict] | None = None,
     ) -> dict:
-        """以课程为考试范围，过滤没有摘要的素材。"""
+        """以课程源的章节归属为准，拒绝跨章引用并过滤空摘要。"""
         course = self.repo.course(student_id, course_id)
         if defer is not None:
-            resumed = self._resume(student_id, "chapter_exam", course_id)
+            resumed = self._resume(student_id, "chapter_exam", course_id, chapter_id)
             if resumed is not None:
                 return resumed
             self.repo.check_quota(student_id, "chapter_exam")
         rows = self._source_rows(student_id, course_id, self.repo.videos(course_id))
-        cached = {row.video_id: row for row in rows}
+        cached = {row.video_id: row for row in rows if chapter_id.strip() and row.chapter_id == chapter_id}
         if not cached:
-            raise ContentMissingException("该课程暂无可考内容")
+            raise ContentMissingException("该章节暂无可考内容")
         incoming = {item["video_id"]: item for item in supplied}
         if len(incoming) != len(supplied) or any(video_id not in cached for video_id in incoming):
-            raise BadRequestException("考试视频重复或不属于该课程")
+            raise BadRequestException("考试视频重复或不属于所选章节")
         materials = []
         for row in cached.values():
             item = incoming.get(row.video_id, {}) if self.materials is None else {}
             summary = item.get("summary") or row.summary or ""
-            if summary.strip():
+            if self.clean_content(summary).strip():
                 materials.append(
-                    {"videoId": row.video_id, "title": item.get("title") or row.title, "summary": summary}
+                    {
+                        "videoId": row.video_id,
+                        "title": item.get("title") or row.title,
+                        "summary": summary,
+                        "courseDocument": row.course_document or "",
+                    }
                 )
         if not materials:
             raise ContentMissingException("该章节暂无可考内容")
@@ -247,10 +300,14 @@ class PracticeService:
         mode = payload["mode"]
         student_id = payload["student_id"]
         video_ids = [item["videoId"] for item in materials]
-        previous = self.repo.reservation(practice_id, student_id) if shared_task and resume_reservation else None
+        previous = (
+            self.repo.reservation(practice_id, student_id)
+            if shared_task and resume_reservation
+            else None
+        )
         if shared_task and previous is None:
             # 处理入队前一刻原任务刚完成的情况，已有卷优先于再次占额度。
-            resumed = self._resume(student_id, mode, payload["course_id"])
+            resumed = self._resume(student_id, mode, payload["course_id"], payload["chapter_id"])
             if resumed is not None:
                 return resumed
         if previous is not None and previous.question_count:
@@ -286,6 +343,25 @@ class PracticeService:
                 raise ContentMissingException("暂无可用题目，请确认课程素材后重试")
             if any(question.video_id not in video_ids for question in generated):
                 raise InternalErrorException("生成题目的来源无效")
+            if any(
+                q.question_type in ("short_answer", "scenario") and not getattr(q, "rubric", None)
+                for q in generated
+            ):
+                raise LLMInvalidOutputException("主观题缺少评分标准，未占用次数，请重试")
+            session_degraded = any(q.review_degraded for q in generated)
+            if session_degraded:
+                if mode == "chapter_exam":
+                    raise LLMInvalidOutputException("章节考试必须通过完整审核")
+                logger.warning(
+                    "practice_review_degraded",
+                    practice_id=practice_id,
+                    question_count=sum(q.review_degraded for q in generated),
+                )
+            source_hash = sha256(
+                json.dumps(
+                    payload["materials"], sort_keys=True, ensure_ascii=False, separators=(",", ":")
+                ).encode()
+            ).hexdigest()
             rows = [
                 self.repo.new_question(
                     id=new_question_id(),
@@ -298,6 +374,16 @@ class PracticeService:
                         "code": question.code,
                         "scenario": question.scenario,
                         "_position": index,
+                        "_snapshot": {
+                            "version": 1,
+                            "session_review_degraded": session_degraded,
+                            "teaching": {
+                                k: v for k, v in getattr(question, "teaching", {}).items() if k != "focus"
+                            },
+                            "full_score": 1,
+                            "source_sha256": source_hash,
+                            "rubric": getattr(question, "rubric", None),
+                        },
                         "review_degraded": question.review_degraded,
                     },
                     reference_answer=question.reference_answer,
@@ -331,16 +417,29 @@ class PracticeService:
             "session_type": mode,
             # 发卷只公开题面。批改使用已落库的完整题目，交卷后回顾再公开答案。
             "questions": [question_payload(row, reveal=False) for row in rows],
+            "difficulty_distribution": difficulty_distribution(rows),
         }
 
     def submit(self, student_id: str, practice_id: str, answers: list[dict]) -> dict:
+        with self.repo.submission(student_id, practice_id) as repo:
+            return self._submit(repo, student_id, practice_id, answers)
+
+    def _submit(
+        self, repo: "PracticeRepository", student_id: str, practice_id: str, answers: list[dict]
+    ) -> dict:
         """读取题卷后释放事务，批改成功才加锁提交结果。"""
-        with self.repo.session.begin():
-            practice = self.repo.owned(practice_id, student_id)
+        with repo.session.begin():
+            practice = repo.owned(practice_id, student_id)
             if practice.status == "submitted":
                 raise ConflictException("该试卷已提交")
-            rows = self.repo.questions(practice_id)
-            questions = [question_payload(row) for row in rows]
+            rows = repo.questions(practice_id)
+            questions = [grading_payload(row) for row in rows]
+            if (
+                not rows
+                or len(rows) != practice.question_count
+                or any(row.practice_id != practice_id for row in rows)
+            ):
+                raise InternalErrorException("试卷题目关联异常")
         # 不在数据库事务内等待模型。失败时保留未交卷状态，学生可原卷重试。
         answer_by_id = {item["question_id"]: item.get("answer") for item in answers}
         questions_by_id = {question["question_id"]: question for question in questions}
@@ -352,19 +451,28 @@ class PracticeService:
         by_id = {grade.question_id: grade for grade in grades}
         if len(grades) != len(questions) or by_id.keys() != questions_by_id.keys():
             raise InternalErrorException("批改结果与试卷题目不一致")
-        if any(grade.error_code for grade in grades):
+        if any(
+            not _publishable(grade, questions_by_id[grade.question_id], answer_by_id.get(grade.question_id))
+            for grade in grades
+        ):
             # 批改器隔离单题故障；交卷在完成批改前保留原卷，不发布临时成绩。
             logger.warning("practice_grading_degraded", practice_id=practice_id, elapsed_ms=elapsed_ms)
-            raise GradingDegradedException("部分题目暂未批改成功，当前作答已保留，请重新提交")
-        with self.repo.session.begin():
-            practice = self.repo.owned(practice_id, student_id, lock=True)
+            raise GradingDegradedException("部分题目暂未批改成功，成绩未提交，请核对作答后重试")
+        with repo.session.begin():
+            practice = repo.owned(practice_id, student_id, lock=True)
             if practice.status == "submitted":
                 raise ConflictException("该试卷已提交，请到记录中查看结果")
             results = [
                 dict(by_id[question_id].model_dump(), explanation=question["explanation"])
                 for question_id, question in questions_by_id.items()
             ]
-            self.repo.store_answers(
+            # 每道题只属于一份试卷且仅提交一次，附加批改明细，不改生成快照和学生原始作答。
+            for row in rows:
+                if trace := getattr(by_id[row.id], "grading_trace", None):
+                    row.content = {**row.content, "_grading_trace": trace}
+                if dimensions := getattr(by_id[row.id], "dimension_scores", None):
+                    row.content = {**row.content, "_dimension_scores": dimensions}
+            repo.store_answers(
                 [
                     {
                         "id": new_answer_id(),
@@ -435,4 +543,5 @@ class PracticeService:
             "video_ids": practice.video_ids or [],
             "questions": [question_payload(question, reveal=submitted) for question in questions],
             "answers": answers,
+            "difficulty_distribution": difficulty_distribution(questions),
         }

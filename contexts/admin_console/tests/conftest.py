@@ -376,6 +376,8 @@ class FakeSearch:
     def __init__(self, hits: list[dict[str, Any]] | None = None) -> None:
         self.hits = hits or []
         self.calls: list[tuple[str, int, str]] = []
+        # 标记哪些版本的索引数据「不在」（模拟集合缺失 / 索引目录丢失）
+        self.unavailable_versions: set[tuple[str, int]] = set()
 
     def search_raw(self, query: str, top_k: int, collection: str) -> list[dict[str, Any]]:
         self.calls.append((query, top_k, collection))
@@ -383,6 +385,21 @@ class FakeSearch:
 
     def active_index_status(self, kb_type: str) -> dict[str, Any]:
         return {"available": True, "reason": None, "versionNo": 1, "chunkCount": 0}
+
+    def version_index_status(self, kb_type: str, version_no: int) -> dict[str, Any]:
+        if (kb_type, int(version_no)) in self.unavailable_versions:
+            return {
+                "available": False,
+                "reason": "index_missing",
+                "versionNo": int(version_no),
+                "chunkCount": 0,
+            }
+        return {
+            "available": True,
+            "reason": None,
+            "versionNo": int(version_no),
+            "chunkCount": 1,
+        }
 
 
 class SyncRunner:

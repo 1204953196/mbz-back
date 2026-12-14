@@ -1,13 +1,19 @@
 """练习仓储。沿用组长维护的 ORM 与数据库事务。"""
 
+import json
 from collections.abc import Callable
+from contextlib import contextmanager
 from datetime import datetime, timedelta
+from hashlib import sha256
 from os import getenv
+from pathlib import Path
 
 from sqlalchemy import delete, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from contexts.self_practice.domain.rules import DAILY_LIMITS
+from contexts.self_practice.infrastructure.task_schema import checkpoints, tasks
+from contexts.self_practice.infrastructure.task_store import PracticeTasks
 from shared.common.exception.base import ConflictException, DailyQuotaExceededException, NotFoundException
 from shared.common.util.date_util import china_today_end_utc, china_today_start_utc, utcnow
 from shared.infrastructure.db.models.courses import Course
@@ -23,7 +29,10 @@ class PracticeRepository:
     """集中负责查询、并发锁和持久化。"""
 
     def __init__(
-        self, session: Session, *, guard: Callable[[Session], None] | None = None,
+        self,
+        session: Session,
+        *,
+        guard: Callable[[Session], None] | None = None,
         on_reserve: Callable[[Session, str], None] | None = None,
     ):
         self.session = session
@@ -44,6 +53,21 @@ class PracticeRepository:
         """按课程读取本地同步的课件文本与来源元数据。"""
         query = select(Video).where(Video.course_id == course_id)
         return list(self.session.scalars(query.order_by(Video.sort_order, Video.id)))
+
+    @staticmethod
+    def _bound_generation(student_id: str):
+        """任务在排队、运行或等待租约接管时，不能仅按卷龄回收它的空占位。"""
+        return exists(
+            select(1)
+            .select_from(tasks.join(checkpoints, tasks.c.id == checkpoints.c.task_id))
+            .where(
+                tasks.c.student_id == student_id,
+                tasks.c.operation == "generate",
+                tasks.c.status.in_(("queued", "running")),
+                checkpoints.c.step_key == PracticeTasks.RESERVATION_STEP,
+                checkpoints.c.value["practice_id"].as_string().collate("utf8mb4_bin") == PracticeSession.id,
+            )
+        )
 
     def reserve(self, session: PracticeSession) -> None:
         """在学生行锁内计数并占用额度，提交后释放锁再调用模型。"""
@@ -66,6 +90,7 @@ class PracticeRepository:
                     PracticeSession.status == "in_progress",
                     PracticeSession.question_count == 0,
                     PracticeSession.started_at < now - timedelta(minutes=30),
+                    ~self._bound_generation(session.student_id),
                 )
             )
             count = self._quota_count(session.student_id, session.session_type, now)
@@ -82,13 +107,22 @@ class PracticeRepository:
     @staticmethod
     def _daily_limit(session_type: str) -> int:
         limit = DAILY_LIMITS[session_type]
-        # 只由隔离库的本地启动器设置，正式应用保留冻结限额。
+        # 本地联调可通过被 Git 忽略的 .local-limits.json 临时调整，无需重启服务。
+        path = Path(getenv("MBZ_LOCAL_LIMITS_FILE", ".local-limits.json"))
+        if path.is_file():
+            try:
+                override = json.loads(path.read_text(encoding="utf-8")).get(session_type)
+            except (OSError, ValueError):
+                override = None
+            if type(override) is int and override >= 0:
+                return override
+        # 兼容隔离库启动器使用的环境变量覆盖。
         if session_type == "practice":
             limit = int(getenv("MBZ_LOCAL_PRACTICE_DAILY_LIMIT", str(limit)))
         return limit
 
     def _quota_count(self, student_id: str, session_type: str, now: datetime) -> int:
-        """统计当日已占用额度；超过 30 分钟的空占位视为可回收，不阻塞预检。"""
+        """统计当日已占用额度；超过 30 分钟且无在途任务的空占位视为可回收，不阻塞预检。"""
         count = self.session.scalar(
             select(func.count())
             .select_from(PracticeSession)
@@ -100,6 +134,7 @@ class PracticeRepository:
                 or_(
                     PracticeSession.question_count > 0,
                     PracticeSession.started_at >= now - timedelta(minutes=30),
+                    self._bound_generation(student_id),
                 ),
             )
         )
@@ -112,9 +147,7 @@ class PracticeRepository:
         count = self._quota_count(student_id, session_type, now)
         limit = self._daily_limit(session_type)
         if count >= limit:
-            raise DailyQuotaExceededException(
-                f"今日出题次数已达上限（已用 {count}/{limit} 次，含未交卷）"
-            )
+            raise DailyQuotaExceededException(f"今日出题次数已达上限（已用 {count}/{limit} 次，含未交卷）")
 
     def current(self, student_id: str, session_type: str) -> PracticeSession | None:
         """读取最近一份已出题、未交卷的试卷，供刷新后恢复。"""
@@ -137,9 +170,9 @@ class PracticeRepository:
                 self.guard(self.session)
             # 若占位已由后续请求回收，迟到的生成结果不能写入旧会话。
             current = self.session.scalar(
-                select(PracticeSession).where(
-                    PracticeSession.id == practice.id, PracticeSession.student_id == practice.student_id
-                ).with_for_update()
+                select(PracticeSession)
+                .where(PracticeSession.id == practice.id, PracticeSession.student_id == practice.student_id)
+                .with_for_update()
             )
             if current is None:
                 raise ConflictException("出题已超时，请重新发起")
@@ -155,6 +188,26 @@ class PracticeRepository:
     @staticmethod
     def new_question(**fields) -> PracticeQuestion:
         return PracticeQuestion(**fields)
+
+    @contextmanager
+    def submission(self, student_id: str, practice_id: str):
+        """用连接级互斥锁防止跨进程重复批改。等待模型期间无行锁和未提交事务。"""
+        key = sha256(f"grading:{student_id}:{practice_id}".encode()).hexdigest()
+        with self.session.get_bind().connect() as connection:
+            if connection.scalar(select(func.get_lock(key, 0))) != 1:
+                raise ConflictException("试卷正在批改，请稍后查看结果")
+            try:
+                connection.commit()
+                with Session(bind=connection, expire_on_commit=False) as session:
+                    yield PracticeRepository(session, guard=self.guard)
+            finally:
+                # 连接池会复用物理连接，释放失败时必须丢弃连接。
+                try:
+                    connection.execute(select(func.release_lock(key)))
+                except Exception:
+                    connection.invalidate()
+                    raise
+        self.session.expire_all()
 
     def store_answers(self, rows: list[dict]) -> None:
         self.session.add_all(PracticeAnswer(**row) for row in rows)
@@ -186,7 +239,7 @@ class PracticeRepository:
             PracticeSession.student_id == student_id,
         )
         if lock:
-            query = query.with_for_update()
+            query = query.with_for_update().execution_options(populate_existing=True)
         return self.session.scalar(query)
 
     def questions(self, practice_id: str) -> list[PracticeQuestion]:

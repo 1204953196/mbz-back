@@ -15,8 +15,10 @@ from shared.infrastructure.observability.logging import get_logger
 logger = get_logger(__name__)
 
 _PROMPT = """
-你是学习分析助手。根据给定章节的统计事实，为每个章节生成一句具体、友善、
-有先后顺序的改进建议。必须引用至少一个具体题型事实，并给出两个可执行动作。
+你是学习分析助手。根据给定章节的统计事实和错题主题，为每个章节生成一句具体、
+友善、有先后顺序的改进建议。必须引用至少一个具体题型事实；如果提供了 topics，
+还必须点名至少一个错题主题或核心概念。建议必须对应课程内容，不能只套用通用话术。
+给出两个与这些主题直接相关的可执行动作。
 不能改变正确率，不能编造学生没有做过的行为，不要使用空泛的“多加练习”，
 不要提及价格、排名或其他学生。只输出 JSON：
 {"items":[{"chapterId":"章节ID","reason":"一句话建议"}]}
@@ -45,7 +47,10 @@ def _clean(reason: object, point: WeakPoint) -> str | None:
         not text
         or len(text) > _MAX_REASON
         or _BLOCKED.search(text)
-        or _CONCRETE.search(text) is None
+        or (
+            _CONCRETE.search(text) is None
+            and not any(topic[:12] in text for topic in point.topics)
+        )
     ):
         return None
 
@@ -76,8 +81,8 @@ class LLMAttribution:
     def attribute(self, points: Sequence[WeakPoint]) -> Mapping[str, str]:
         """生成 chapterId 到一句话建议的映射。
 
-        传给模型的只有章节 ID、章节标题、正确率和作答数，不包含学生姓名、
-        手机号、学生 ID 或完整答案，避免把个人信息发送给外部模型。
+        传给模型的有章节统计和截断后的错题主题，不包含学生姓名、手机号、
+        学生 ID、选项或学生答案，避免把个人信息发送给外部模型。
 
         相同章节统计命中缓存时直接复用建议；只对未命中项调用一次模型，
         从而同时降低接口延迟和全组共享的模型调用量。
@@ -105,6 +110,7 @@ class LLMAttribution:
                 "answerCount": point.answer_count,
                 "recentAccuracy": point.recent_accuracy,
                 "recentCount": point.recent_count,
+                "topics": list(point.topics),
                 "types": [
                     {
                         "type": item.question_type,
@@ -168,12 +174,13 @@ class LLMAttribution:
 
         正确率保存四位小数，作答数保留原值，能避免不同统计样本误用建议。
         """
+        topics = "|".join(point.topics)
+        types = ",".join(
+            f"{item.question_type}:{item.right}/{item.total}/{item.score_sum:.2f}"
+            for item in point.type_stats
+        )
         return (
             f"{point.chapter_id}|{point.chapter_title}|"
             f"{point.accuracy:.4f}|{point.answer_count}|"
-            f"{point.recent_accuracy}|{point.recent_count}|"
-            + ",".join(
-                f"{item.question_type}:{item.right}/{item.total}/{item.score_sum:.2f}"
-                for item in point.type_stats
-            )
+            f"{point.recent_accuracy}|{point.recent_count}|{topics}|{types}"
         )

@@ -37,6 +37,7 @@ from contexts.admin_console.domain.constants import (
     COLLECTION_BY_KB_TYPE,
     FILE_EXT_PDF,
     FILE_EXTS,
+    INDEX_UNAVAILABLE_REASON_TEXT,
     KB_TYPES,
     MAX_FILE_SIZE,
     MAX_TOP_K,
@@ -511,11 +512,26 @@ class KnowledgeBaseService:
         return version
 
     def activate_index(self, *, admin_id: str, version_id: str) -> dict[str, Any]:
-        """回滚：把某个历史版本切为 active。"""
+        """回滚：把某个历史版本切为 active。
+
+        切之前先确认目标版本的索引数据还在（向量库集合 / 本地索引目录）：
+        DB 里有版本记录 ≠ 数据还在。切到没有数据的历史版本只会让检索变成
+        空结果，用户看到的却是「切换成功」——这里直接拒绝，并把原因写进提示。
+        """
         version = self._versions.get(version_id)
         if version is None:
             raise NotFoundException("索引版本不存在")
-        activated = self._versions.activate(str(version["kb_type"]), version_id)
+        kb_type = str(version["kb_type"])
+        version_no = int(version["version_no"])
+        status = self._version_index_status(kb_type, version_no)
+        if not bool(status.get("available")):
+            reason = str(status.get("reason") or "")
+            detail = INDEX_UNAVAILABLE_REASON_TEXT.get(reason, "索引数据不可用")
+            raise BusinessRuleViolationException(
+                f"版本 v{version_no} 的索引数据不可用（{detail}），无法切换到该版本；"
+                "请先执行「全量重建」生成新版本"
+            )
+        activated = self._versions.activate(kb_type, version_id)
         self._audit(
             admin_id,
             ACTION_INDEX_ACTIVATE,
@@ -919,6 +935,24 @@ class KnowledgeBaseService:
                 reason=str(status.get("reason") or ""),
                 version_no=status.get("versionNo"),
             )
+
+    def _version_index_status(self, kb_type: str, version_no: int) -> dict[str, Any]:
+        """查某个版本的索引是否还在（查不到就当不可用，不放行切换）。"""
+        try:
+            return self._search.version_index_status(kb_type, version_no)
+        except Exception as exc:  # noqa: BLE001 - 状态查不到时保守拒绝
+            logger.error(
+                "event=kb_version_index_check_failed",
+                kb_type=kb_type,
+                version_no=version_no,
+                error_type=type(exc).__name__,
+            )
+        return {
+            "available": False,
+            "reason": "status_check_failed",
+            "versionNo": version_no,
+            "chunkCount": 0,
+        }
 
     def _active_version_no(self, kb_type: str) -> int | None:
         _items, active_no = self.list_indexes(kb_type)
