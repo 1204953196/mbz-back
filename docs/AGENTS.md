@@ -224,6 +224,7 @@ Start-Service MySQL80        # 未启动时执行
 .venv\Scripts\python.exe -m alembic upgrade head
 .venv\Scripts\python.exe -m scripts.seed_data
 .venv\Scripts\python.exe -m uvicorn api.main:app --reload
+.venv\Scripts\python.exe -m api.practice_worker   # 另开终端：练习出题 Worker，必须同时运行
 .venv\Scripts\python.exe -m pytest -q --cov=shared --cov=api --cov=contexts --cov-report=term-missing
 .venv\Scripts\python.exe -m pytest contexts/sales_assistant -q   # 只跑自己领域
 .venv\Scripts\lint-imports.exe
