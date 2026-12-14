@@ -142,8 +142,27 @@ class PracticeService:
         """读取课程课件。来源 ID 沿用契约字段，练习准入不查学习进度。"""
         return self._source_rows(student_id, course_id, self.repo.videos(course_id))
 
+    def _course_title(
+        self, student_id: str, course_id: str, supplied: str | None = None
+    ) -> str:
+        """真实会话用上游已购列表校验归属；本地缓存只服务演示与离线数据。"""
+        if self.materials is not None:
+            resolver = getattr(self.materials, "course_title", None)
+            if callable(resolver):
+                try:
+                    title = resolver(student_id, course_id)
+                except InternalErrorException:
+                    # 课程列表暂时不可用时，仍允许回落到本地同步缓存。
+                    logger.warning("course_title_source_fallback", course_id=course_id)
+                else:
+                    if isinstance(title, str) and title.strip():
+                        return title.strip()
+        if supplied and supplied.strip():
+            return supplied.strip()
+        return self.repo.course(student_id, course_id).name
+
     def available(self, student_id: str, course_id: str) -> dict:
-        self.repo.course(student_id, course_id)
+        self._course_title(student_id, course_id)
         return {
             "videos": [
                 {
@@ -195,9 +214,10 @@ class PracticeService:
         supplied_document: str | None,
         *,
         defer: Callable[[dict], dict] | None = None,
+        course_title: str | None = None,
     ) -> dict:
         """校验所选课件的课程及章节归属，保留逐条文本用于题目溯源。"""
-        course = self.repo.course(student_id, course_id)
+        course_name = self._course_title(student_id, course_id, course_title)
         if defer is not None:
             resumed = self._resume(student_id, "practice", course_id)
             if resumed is not None:
@@ -233,7 +253,7 @@ class PracticeService:
             {"videoId": row.video_id, "courseDocument": document}
             for row, document in zip(selected, documents, strict=True)
         ]
-        return self._create(student_id, course_id, course.name, chapter_id, "practice", materials, defer)
+        return self._create(student_id, course_id, course_name, chapter_id, "practice", materials, defer)
 
     def exam(
         self,
@@ -243,9 +263,10 @@ class PracticeService:
         supplied: list[dict],
         *,
         defer: Callable[[dict], dict] | None = None,
+        course_title: str | None = None,
     ) -> dict:
         """以课程源的章节归属为准，拒绝跨章引用并过滤空摘要。"""
-        course = self.repo.course(student_id, course_id)
+        course_name = self._course_title(student_id, course_id, course_title)
         if defer is not None:
             resumed = self._resume(student_id, "chapter_exam", course_id, chapter_id)
             if resumed is not None:
@@ -273,7 +294,7 @@ class PracticeService:
                 )
         if not materials:
             raise ContentMissingException("该章节暂无可考内容")
-        return self._create(student_id, course_id, course.name, chapter_id, "chapter_exam", materials, defer)
+        return self._create(student_id, course_id, course_name, chapter_id, "chapter_exam", materials, defer)
 
     def _create(self, student_id, course_id, course_title, chapter_id, mode, materials, defer) -> dict:
         payload = dict(

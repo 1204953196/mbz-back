@@ -11,7 +11,7 @@ from contexts.self_practice.infrastructure.course_source import (
     IdentityCache,
     MaterialCache,
 )
-from shared.common.exception.base import InternalErrorException, UnauthorizedException
+from shared.common.exception.base import InternalErrorException, NotFoundException, UnauthorizedException
 
 
 def test_materials_reuse_session_and_preserve_ids_and_fields():
@@ -69,6 +69,34 @@ def test_purchased_courses_uses_expected_request():
 
     with httpx.Client(base_url=DEFAULT_BASE_URL, transport=httpx.MockTransport(send)) as client:
         assert CourseSource(client, "test-token").purchased_courses() == [{"id": "123"}]
+
+
+def test_course_title_reads_nested_and_flat_purchased_rows():
+    def send(request):
+        assert request.url.path == "/eduservice/coursefront/getUsersCourseList/1/8"
+        return httpx.Response(
+            200,
+            json={
+                "success": True,
+                "code": 20000,
+                "data": {
+                    "items": [
+                        {"courseId": "201", "course": {"id": "201", "title": "第二模块：Pytorch编程"}},
+                        {"id": 2033791137406443522, "title": "第九模块：杏林知识图谱"},
+                    ],
+                    "pages": 1,
+                },
+            },
+        )
+
+    with httpx.Client(base_url=DEFAULT_BASE_URL, transport=httpx.MockTransport(send)) as client:
+        source = CourseSource(client, "test-token", student_id="88")
+        assert source.course_title("88", "201") == "第二模块：Pytorch编程"
+        assert source.course_title("88", "2033791137406443522") == "第九模块：杏林知识图谱"
+        with pytest.raises(NotFoundException, match="已购课程"):
+            source.course_title("88", "999")
+        with pytest.raises(UnauthorizedException, match="不一致"):
+            source.course_title("99", "201")
 
 
 @pytest.mark.parametrize(

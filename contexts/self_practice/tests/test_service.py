@@ -226,6 +226,22 @@ def test_external_course_document_and_summary_flow_to_the_right_use_case(practic
     )
 
 
+def test_upstream_course_is_allowed_without_local_enrollment(practice_setup):
+    repo, service, _, _ = practice_setup
+    repo.course = Mock(side_effect=NotFoundException("未找到该学生的已购课程"))
+    video_id = repo.sources[0].id
+    service.materials = Mock()
+    service.materials.course_title.return_value = "第二模块：Pytorch编程"
+    service.materials.materials_for.return_value = [
+        CourseMaterial(video_id, "chapter", "上游标题", 45.125, "上游课件", "上游摘要"),
+    ]
+    listing = service.available("student", "201")["videos"]
+    assert listing[0]["video_id"] == video_id
+    paper = service.start("student", "201", [video_id], None)
+    assert repo.sessions[paper["practice_id"]].course_title == "第二模块：Pytorch编程"
+    assert repo.sessions[paper["practice_id"]].course_id == "201"
+
+
 def test_grading_failure_keeps_paper_open_until_retry_succeeds(practice_setup):
     repo, service, _, grading = practice_setup
     paper = service.start("student", "course", [repo.sources[0].id], None)

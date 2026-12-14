@@ -74,6 +74,15 @@ class PracticeRepository:
         # 素材查询可能已经打开一致性读视图。先结束只读事务，再开始配额事务。
         self.session.rollback()
         now = utcnow()
+        # 真实账号首次练习时本地同步缓存可能还没有学生行。补占位放在独立事务里，
+        # 先提交再锁学生行，避免并发首练时与 SELECT ... FOR UPDATE 互相等待。
+        with self.session.begin():
+            if self.session.get(Student, session.student_id) is None:
+                self.session.execute(
+                    Student.__table__.insert()
+                    .prefix_with("IGNORE")
+                    .values(id=session.student_id, name="课程平台学员")
+                )
         with self.session.begin():
             if self.guard is not None:
                 self.guard(self.session)

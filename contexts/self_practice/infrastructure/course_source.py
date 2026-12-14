@@ -9,7 +9,12 @@ from time import monotonic
 import httpx
 
 from contexts.self_practice.domain.material_source import CourseMaterial
-from shared.common.exception.base import BadRequestException, InternalErrorException, UnauthorizedException
+from shared.common.exception.base import (
+    BadRequestException,
+    InternalErrorException,
+    NotFoundException,
+    UnauthorizedException,
+)
 
 DEFAULT_BASE_URL = "https://www.mbz-edu.cn"
 
@@ -164,6 +169,29 @@ class CourseSource:
     def purchased_courses(self, *, page_size: int = 8) -> list[dict]:
         """读取已购课程分页，保留来路字段供正式课程选择器使用。"""
         return list(self._pages("/eduservice/coursefront/getUsersCourseList/{page}/{size}", page_size, {}))
+
+    def course_title(self, student_id: str, course_id: str) -> str:
+        """从已购课程列表确认归属并返回课程名；本地缓存缺行时也能校验真实账号。"""
+        if self.student_id is not None and self.student_id != student_id:
+            raise UnauthorizedException("课程平台账号与当前学生不一致")
+        for row in self.purchased_courses():
+            nested = (
+                row.get("course")
+                or row.get("courseInfo")
+                or row.get("courseVo")
+                or row.get("courseModel")
+            )
+            course = nested if isinstance(nested, dict) else row
+            external_id = row.get("courseId") or course.get("id") or row.get("id")
+            try:
+                owner_course_id = _external_id(external_id)
+            except ValueError:
+                continue
+            if owner_course_id != course_id:
+                continue
+            title = _text(course.get("title") or row.get("courseTitle")).strip()
+            return title or course_id
+        raise NotFoundException("未找到该学生的已购课程")
 
     def materials(self, course_id: str, *, page_size: int = 15) -> list[CourseMaterial]:
         """读取课程全部素材，只提取与练习和考试有关的文本及元数据。"""
