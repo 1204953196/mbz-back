@@ -40,7 +40,9 @@ teaching_assistant/
   2. 没有 active 版本（新环境还没迁库）→ 打 `event=kb_legacy_index_fallback` **ERROR** 日志，回落到既有 PDF 索引 `VectorRetrievalImpl`（集合 `teaching_assistant_pdfs`），日志给出 `scripts/import_teaching_corpus.py` 迁库提示，不做无声降级。
   阈值 / topK 来自 `kb_retrieval_settings`：助教库阈值下限 `0.45`（`TEACHING_MIN_THRESHOLD`），topK 默认 `5`；后台改配置读时生效。
 - **二级检索（fallback）**：一级阈值（默认 0.45）一个片段都没命中、且 `fallback_threshold=0.30`（`FALLBACK_SCORE_THRESHOLD`）确实更低时，自动降到 0.30 再检索一次，把候选片段交给 LLM 裁决相关性。命中时记 `retrievalPass=fallback` + `event=teaching_retrieval_second_pass`，正常路径为 `retrievalPass=primary`。0.30 只是"候选下限"而非回答阈值——无关问题常落在 0.26~0.37，最终是否回答仍由 LLM 依据片段判定，避免把噪音当答案。
-- **检索不可用时的降级**：索引缺失或 embedding 模型加载失败 → `get_vector_retrieval` 打 **ERROR** 日志并返回 `UnavailableRetrieval`（一律空结果）。**刻意不退回 `data/chunks.jsonl` 等通用语料**——那是别的课程内容，混用会答非所问。
+- **检索不可用时的降级**：
+  - PDF 链路：索引缺失或 embedding 模型加载失败 → `get_vector_retrieval` 打 ERROR 并返回 `UnavailableRetrieval`（空结果），**刻意不退回 `data/chunks.jsonl` 等通用语料**——那是别的课程内容；
+  - `teaching_kb` 链路：有 active 版本但底座（Milvus / 本地索引）不可用 → 显式空检索 + ERROR，**不回落到 PDF 旧索引**（D-19：不静默降级）。
 - **无命中兜底**：两级检索都为空 → 固定话术 `FALLBACK_ANSWER`，`answered=false`、`sources=[]`，不调 LLM，`reason=no_chunks`，绝不编造课件外内容。
 - **LLM 不可用 / 输出不可解析兜底**：检索命中但 LLM 抛 `LLMUnavailableException`，或 `request_json` 重试 1 次后仍返回 `None` → **不报错**，直接返回最相关片段的课件原文摘录：`EXTRACT_NOTICE` + 片段（超 `EXTRACT_MAX_CHARS=300` 字截断加 `…`）+ `（依据：headingPath/title）`，`answered=true`、`sources=[该片段]`，`reason=llm_unavailable` / `llm_parse_failed`。摘录确定、可溯源，`answered=true` 表示"有内容可看"。
 - **多轮上下文**：答疑前读取同会话最近 `HISTORY_LIMIT` 条消息（`list_recent_messages`），注入 prompt 用于理解指代与追问；历史只用于理解，不作为课件依据。读历史失败自动降级为单轮问答。
