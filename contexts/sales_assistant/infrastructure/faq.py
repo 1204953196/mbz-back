@@ -5,12 +5,13 @@ from pathlib import Path
 
 from contexts.sales_assistant.application.support_turn import FaqAnswer, SupportTurn
 from contexts.sales_assistant.domain.direction import DirectionState
+from contexts.sales_assistant.domain.reply_text import CONTACT_OPTION, UNCONFIRMED, answer_body
 from contexts.sales_assistant.infrastructure.faq_corpus import PUBLISHED_FAQ, sales_faq_text
 from shared.infrastructure.config import get_settings
 from shared.infrastructure.retrieval.local_impl import LocalRetrievalImpl
 from shared.infrastructure.retrieval.port import RetrievalPort
 
-_FALLBACK = "这个细节我现在还确认不了。可以请工作人员帮你核实，也可以自愿留下联系方式让他们回复你。"
+_FALLBACK = UNCONFIRMED + CONTACT_OPTION
 _COLLECTION = "sales_faq"
 
 
@@ -114,5 +115,6 @@ class FaqAnswers:
             verified = self._verify(hit, source)
             if verified:
                 title, answer = verified
-                return FaqAnswer(f"{answer}\n来源：FAQ《{title}》", title)
+                if body := answer_body(answer):
+                    return FaqAnswer(body, title)
         return FaqAnswer(_FALLBACK)

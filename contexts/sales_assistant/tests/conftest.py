@@ -4,11 +4,18 @@ import pytest
 from sqlalchemy import delete, text
 from sqlalchemy.engine import make_url
 
+from contexts.sales_assistant.infrastructure.milvus import get_sales_vectors
 from scripts.sales_assistant import create_app as standalone_app
 from shared.infrastructure.db.models import Course, Lead, SalesMessage, TeachingMessage
 from tests.conftest import _derive_test_url
 from tests.conftest import engine as mysql_test_engine  # noqa: F401 (pytest fixture)
 from tests.conftest import team_app_factory as team_app_factory
+
+
+@pytest.fixture(autouse=True)
+def offline_sales_vectors(monkeypatch):
+    """测试不依赖本机模型权重，检索排序用例另行注入可重复的向量。"""
+    monkeypatch.setattr(get_sales_vectors(), "search", lambda *args, **kwargs: [])
 
 
 @pytest.fixture(params=["standalone", "team"])

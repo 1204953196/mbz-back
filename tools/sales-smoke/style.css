@@ -73,7 +73,7 @@ button.primary:not(:disabled):hover { background: #0e4934; }
 .error { background: #fff0ee; color: #9c2d20; }
 .reply { white-space: pre-wrap; line-height: 1.6; }
 .intent { color: #1d5b43; font-weight: 700; font-size: .85rem; }
-.faq-source, .receipt { color: #1b5d47; font-size: .9rem; }
+.receipt { color: #1b5d47; font-size: .9rem; }
 .message small, .muted, .duration { color: #4b6358; font-size: .8rem; }
 .courses { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); }
 .course {

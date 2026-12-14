@@ -58,6 +58,25 @@ def test_legacy_catalog_upgrade_keeps_go_enrollment_and_newer_course_fields(sale
         assert session.scalar(select(func.count()).select_from(Course)) == 40
 
 
+def test_consultation_summaries_match_only_reviewed_course_versions(sales_db):
+    adapter = LocalCourseApiAdapter(sessionmaker(sales_db))
+    with Session(sales_db) as session:
+        prepare_sales_catalog(session)
+        course = session.get(Course, LEGACY_GO_ID)
+        direction = (course.subject_id, course.sub_subject_id)
+        original = course.intro
+
+        def summary():
+            cards = adapter.get_front_course_list(*direction)
+            return next(card["intro"] for card in cards if card["courseId"] == LEGACY_GO_ID)
+
+        assert "帮你" in original and "帮你" not in summary()
+        assert "Transformer" in summary()
+        course.intro = "本期开设新的注意力机制专题。"
+        session.commit()
+        assert summary() == course.intro
+
+
 def test_local_tree_and_courses_use_both_ids(sales_db):
     engine = sales_db
     sessions = sessionmaker(engine)

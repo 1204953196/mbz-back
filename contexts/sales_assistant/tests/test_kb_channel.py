@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from unittest.mock import Mock
 
+import pytest
 from sqlalchemy.orm import sessionmaker
 
 from contexts.sales_assistant.application.chat import ChatTurn, SalesChat
@@ -102,7 +103,25 @@ def test_kb_answers_declines_without_inventing():
     answer = kb.resolve(ChatTurn(CONV, "宿舍床位怎么分？"), None)
 
     assert answer.title is None
-    assert "确认不了" in answer.reply
+    assert "工作人员" in answer.reply
+
+
+def test_kb_omits_editorial_notes_and_preserves_useful_conditions():
+    text = "根据资料说，周末可以预约。\n来源：资料《预约说明》\n资料显示，具体时段由指导老师确认。"
+    answer = KbAnswers(_Retrieval([_hit(text)])).resolve("周末能预约吗？")
+    assert answer.reply == "周末可以预约。\n具体时段由指导老师确认。"
+    assert answer.title == "课程价格与课时速查表"
+    assert answer.source_ref["documentId"] == DOC_ID
+    assert "工作人员" in KbAnswers(_Retrieval([_hit("来源：FAQ《报名》")])).resolve("报名").reply
+
+
+@pytest.mark.parametrize("prefix", [
+    "根据资料说", "资料中提到，", "据课程资料介绍，", "根据现有资料中的说明，", "根据知识库显示：",
+])
+def test_kb_removes_attribution_without_removing_enrollment_requirements(prefix):
+    body = "请根据报名资料填写姓名。具体时间以合同为准。"
+    answer = KbAnswers(_Retrieval([_hit(prefix + body)])).resolve("怎么报名？")
+    assert answer.reply == body
 
 
 # --------------------------------------------------------------------------

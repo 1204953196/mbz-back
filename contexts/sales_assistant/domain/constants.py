@@ -18,5 +18,5 @@ RECOMMENDATION_RED_LINES = re.compile(
     r"|(?:学完|毕业)(?:就|一定)?能(?:入职|进大厂|拿到\s*offer)",
     re.IGNORECASE,
 )
-NO_MATCHING_COURSES_REPLY = "目前没有匹配的课程。如果你愿意，可以留下联系方式，请老师进一步帮你确认。"
+NO_MATCHING_COURSES_REPLY = "该方向目前没有匹配的课程。如需进一步咨询，您可以留下联系方式，由课程老师跟进。"
 MATCHING_COURSES_REPLY = "已找到匹配课程，可以在课程卡片中查看课程名称和核心内容。"

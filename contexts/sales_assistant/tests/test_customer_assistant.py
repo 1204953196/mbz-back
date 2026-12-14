@@ -102,16 +102,15 @@ def test_preset_intents_and_answers_through_http(sales_db, app_factory, name):
         "undecided_between_directions": "后端开发",
         "ask_for_go_courses": "《Go 后端开发实战》",
         "ask_about_selected_course": "《Go 后端开发实战》",
-        "ask_enrollment_materials": "来源：FAQ《怎么核对报名信息、合同样本和收款渠道？》",
+        "ask_enrollment_materials": "报到表、合同样本和收款说明",
         "ask_employment_guarantee": "无法承诺录用",
         "ask_about_self_study": "可以自行安排时间观看录播课程",
-        "ask_study_duration": "预计约 4～6 个月",
-        "consent_with_wechat": "已保存你的联系方式",
+        "ask_study_duration": "预计 4～6 个月",
+        "consent_with_wechat": "已登记您的联系方式",
         "consent_with_previous_contact": "重新填写",
     }
     assert expected_reply[name] in data["reply"]
-    if data["intent"].endswith("_faq"):
-        assert "\n来源：FAQ《" in data["reply"]
+    assert "来源" not in data["reply"]
     if data["intent"] == "course_intro":
         assert data["subSubject"]["subSubjectId"] == "sub_go" and len(data["courses"]) == 2
     assert data["leadCaptured"] is (name == "consent_with_wechat")
@@ -186,7 +185,7 @@ def test_explicit_wechat_only_consent_and_platform_faq(sales_db, app_factory):
             return response.json()["data"]
 
         faq = ask("自主练习选了两个视频，累计时长怎么看？")
-        assert "45 至 120 分钟" in faq["reply"] and "来源：FAQ" in faq["reply"]
+        assert "45 至 120 分钟" in faq["reply"] and "来源" not in faq["reply"]
         denied = ask(f"我不方便接电话，不同意老师通过微信 {wechat} 联系我。")
         assert not denied["leadCaptured"]
         message = f"我不能接电话，不过我允许工作人员通过我的微信号 {wechat} 联系我。"
@@ -223,8 +222,12 @@ def test_customer_journey_through_web_api_and_mysql(sales_db, app_factory):
         assert "老师" in ask("还是没想好")["reply"]
         browse = ask("有哪些课程？")
         assert browse["courses"] == [] and browse["subject"] is None
+        assert "人工智能" in browse["reply"] and "后端开发" in browse["reply"]
+        assert "未列名" not in browse["reply"] and "1514842693166444546" not in browse["reply"]
         primary = ask("人工智能")
         assert primary["courses"] == [] and primary["subSubject"] is None
+        assert "大模型应用开发岗" in primary["reply"] and "大模型算法开发岗" in primary["reply"]
+        assert "未列名" not in primary["reply"]
         cards = ask("大模型算法开发岗")["courses"]
         assert len(cards) == 4
         transformer = next(c for c in cards if c["courseId"] == "1947866074820304898")
@@ -235,7 +238,7 @@ def test_customer_journey_through_web_api_and_mysql(sales_db, app_factory):
         assert "无法承诺录用" in ask("那包就业吗？")["reply"]
         assert ask("预测明天股价")["reply"] == UNSUPPORTED
         unlisted = ask("课程视频能提供英文字幕吗？")
-        assert "请工作人员帮你核实" in unlisted["reply"]
+        assert "请联系工作人员核实" in unlisted["reply"]
         assert "来源：FAQ" not in unlisted["reply"]
         assert not unlisted["leadCaptured"]
         assert not ask("别联系我，微信号：case_demo_test")["leadCaptured"]
