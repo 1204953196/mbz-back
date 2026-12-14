@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 
 from shared.infrastructure.config import Settings, get_settings
@@ -49,6 +50,12 @@ def get_llm(
     if chosen == "fake":
         return FakeLLMAdapter()
     if chosen == "deepseek":
+        if thinking is None:
+            flag = os.getenv("LLM_THINKING", "").strip().lower()
+            if flag in {"1", "true", "yes", "on"}:
+                thinking = True
+            elif flag in {"0", "false", "no", "off"} or conf.llm_model.lower().startswith("deepseek"):
+                thinking = False
         if settings is None and provider is None:
             return _cached_deepseek_adapter(
                 conf.llm_model, conf.deepseek_base_url, conf.llm_timeout, thinking

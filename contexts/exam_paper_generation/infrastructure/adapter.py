@@ -102,17 +102,17 @@ class QuestionGenerationAdapter:
         llm: LLMPort,
         *,
         reviewer: QuestionReviewer | None = None,
-        retries: int = 2,
+        retries: int = 5,
         concurrency: int | None = None,
         checkpointer: BaseCheckpointSaver | None = None,
         execution_id: str | None = None,
     ):
-        if type(retries) is not int or not 0 <= retries <= 3:
-            raise ValueError("补题次数必须为 0 至 3")
+        if type(retries) is not int or not 0 <= retries <= 8:
+            raise ValueError("补题次数必须为 0 至 8")
         if concurrency is None:
             concurrency = int(os.getenv("MBZ_GENERATION_CONCURRENCY", "4"))
-        if type(concurrency) is not int or not 1 <= concurrency <= 6:
-            raise ValueError("单卷并发必须为 1 至 6")
+        if type(concurrency) is not int or not 1 <= concurrency <= 12:
+            raise ValueError("单卷并发必须为 1 至 12")
         self.concurrency = concurrency
         self.llm = llm
         self.reviewer = reviewer if reviewer is not None else QuestionReviewer(llm)
