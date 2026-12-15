@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 from time import monotonic
 
-from contexts.learning_analytics.domain.models import WeakPoint
+from contexts.learning_analytics.domain.models import TypeStat, WeakPoint
 from contexts.learning_analytics.infrastructure.attribution import LLMAttribution
 from shared.common.exception.base import LLMUnavailableException
 from shared.infrastructure.llm.fake import FakeLLMAdapter
@@ -205,6 +206,21 @@ def test_prompt_contains_course_specific_topics() -> None:
     prompt = llm.last_messages[-1]["content"]
     assert "变量作用域" in prompt
     assert "函数返回值" in prompt
+
+
+def test_type_facts_use_display_labels_and_preserve_real_counts() -> None:
+    weak = replace(point(), type_stats=(
+        TypeStat("multi_choice", 2, 4, 2.0, 0.5, 0.5),
+        TypeStat("short_answer", 0, 1, 0.5, 0.0, 0.5),
+    ))
+    for count in ("2/4", "4/4"):
+        reason = f"多选题答对{count}，先标注变量作用域，再比较两处返回值。"
+        llm = FakeLLMAdapter(['{"items":[{"chapterId":"cha-a","reason":"' + reason + '"}]}'])
+        result = LLMAttribution(llm).attribute([weak])
+        assert result == ({"cha-a": reason} if count == "2/4" else {})
+        assert llm.last_messages
+        assert "多选题答对2/4" in llm.last_messages[-1]["content"]
+        assert "论述题答对0/1" in llm.last_messages[-1]["content"]
 
 
 def test_no_points_skips_llm() -> None:

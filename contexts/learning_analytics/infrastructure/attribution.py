@@ -6,7 +6,8 @@ import re
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 
-from contexts.learning_analytics.domain.models import WeakPoint
+from contexts.learning_analytics.domain.constants import QUESTION_TYPE_LABELS
+from contexts.learning_analytics.domain.models import TypeStat, WeakPoint
 from contexts.learning_analytics.infrastructure.cache import ReasonCache
 from shared.common.util.json_util import safe_dumps
 from shared.infrastructure.llm.port import LLMPort, request_json
@@ -19,6 +20,7 @@ _PROMPT = """
 一句具体、友善、有先后顺序的改进建议。必须引用至少一个具体题型事实；如果提供了
 topics，还必须点名至少一个错题主题或核心概念。建议必须对应课程内容，不能只套用
 通用话术。给出两个与这些主题直接相关的可执行动作，整句不超过 60 个字。
+有 types 时请原样引用其中一项有错题的 fact 作为开头，用逗号接具体建议，不另算百分比。
 不能改变正确率，不能编造学生没有做过的行为，不要使用空泛的“多加练习”，
 不要提及价格、排名或其他学生。只输出 JSON，不要任何解释文字：
 {"items":[{"chapterId":"知识点ID","reason":"一句话建议"}]}
@@ -41,6 +43,12 @@ _EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="analytics-attr
 _PERCENT = re.compile(r"\d+(?:\.\d+)?%")
 _BLOCKED = re.compile(r"https?://|www\.|价格|收费|学费|排名|手机号|微信号")
 _CONCRETE = re.compile(r"多选题|论述题|场景题|代码填空|最近")
+_TYPE_COUNT = re.compile(r"(?:" + "|".join(QUESTION_TYPE_LABELS.values()) + r")(?:答对)?\d+/\d+")
+
+
+def _type_fact(item: TypeStat) -> str:
+    label = QUESTION_TYPE_LABELS.get(item.question_type, item.question_type)
+    return f"{label}答对{item.right}/{item.total}"
 
 
 def _percent(value: float) -> str:
@@ -95,6 +103,10 @@ def _clean(reason: object, point: WeakPoint) -> str | None:
     allowed = _allowed_percents(point)
     if any(value not in allowed for value in _PERCENT.findall(text)):
         return None
+    facts = {_type_fact(item).replace("答对", "") for item in point.type_stats}
+    for count in _TYPE_COUNT.findall(text.replace(" ", "")):
+        if count.replace("答对", "") not in facts:
+            return None
     return text
 
 
@@ -199,6 +211,7 @@ class LLMAttribution:
                 "types": [
                     {
                         "type": item.question_type,
+                        "fact": _type_fact(item),
                         "right": item.right,
                         "total": item.total,
                         "accuracy": item.accuracy,
