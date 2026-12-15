@@ -249,6 +249,37 @@ def test_enqueue_creates_student_placeholder_for_upstream_account(mysql_case):
             db.execute(delete(Student).where(Student.id == student))
 
 
+@pytest.mark.parametrize("mode", ["practice", "chapter_exam"])
+@pytest.mark.parametrize("synced", [True, False])
+def test_concurrent_enqueue_reuses_one_task_and_preserves_student(mysql_case, mode, synced):
+    """同学员从多个标签页同时发卷，只创建一个任务，并保留已同步的姓名。"""
+    factory, student, course, _, chapter = mysql_case
+    if not synced:
+        student = "203" + str(int(uuid4().hex[:12], 16)).zfill(15)
+    queue = PracticeTasks(factory)
+    payload = {"mode": mode, "course_id": course, "chapter_id": chapter}
+    task_ids = [str(uuid4()) for _ in range(6)]
+    start = Barrier(len(task_ids), timeout=10)
+
+    def enqueue(task_id):
+        start.wait()
+        return queue.enqueue(task_id, student, "generate", payload, payload)["id"]
+
+    try:
+        with ThreadPoolExecutor(max_workers=len(task_ids)) as pool:
+            results = list(pool.map(enqueue, task_ids))
+        assert results[0] in task_ids and set(results) == {results[0]}
+        with factory() as db:
+            tasks = db.scalars(select(task_table.c.id).where(task_table.c.student_id == student))
+            assert list(tasks) == [results[0]]
+            assert db.get(Student, student).name == ("事务测试" if synced else "课程平台学员")
+    finally:
+        with factory.begin() as db:
+            db.execute(delete(task_table).where(task_table.c.id.in_(task_ids)))
+            if not synced:
+                db.execute(delete(Student).where(Student.id == student))
+
+
 def test_http_course_to_practice_and_exam_with_real_mysql(mysql_case, monkeypatch):
     """以真实路由和数据库验收课程素材、两类试卷、成绩与回顾。"""
     factory, student, course, video, chapter = mysql_case

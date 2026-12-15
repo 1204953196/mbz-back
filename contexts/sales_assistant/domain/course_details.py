@@ -8,7 +8,7 @@ from .contacts import declines_contact, has_capture_request, redact_contacts
 
 _INTRO = re.compile(
     r"(?:你|您)?(?:请|能否|能不能|能|可以|可否|麻烦|帮我|给我|我想|想|再|详细|具体|简单){0,5}"
-    r"(?:介绍|讲解|讲讲|说说|了解(?=一下|《))(?:一下|下)?\s*(?P<name>.*?)\s*(?:吗|呢)?[？?。！!]*"
+    r"(?:介绍|讲解|讲讲|说说|(?:了解|咨询)(?=一下|《))(?:一下|下)?\s*(?P<name>.*?)\s*(?:吗|呢)?[？?。！!]*"
 )
 _QUESTION = re.compile(
     r"(?:请问一下|请问|我想了解一下|我想知道|想问一下|(?:我)?想看一下)?\s*"
@@ -32,6 +32,32 @@ def unnamed_course_intro(message: str) -> bool:
         r"(?:(?:我)?想看(?:一下)?)?(?:[这那][门节堂]课程?的?)?(?:课程)?(?:简介|介绍|详情)"
         r"(?:是什么)?[?。!]*", text,
     ))
+
+
+def course_consultation(message: str, last_course: str | None) -> tuple[str, bool, bool] | None:
+    """分离课名、适学人群和报名问题，避免把并列询问当作课名的一部分。"""
+    text = unicodedata.normalize("NFKC", message).strip()
+    if has_capture_request(text) or declines_contact(text) or redact_contacts(text) != text:
+        return None
+    match = re.fullmatch(r"[^《》]*《([^《》\n]+)》([^《》]*)", text)
+    if not match:
+        match = re.fullmatch(
+            r"(?:请|我想)?(?:介绍|了解|咨询)(?:一下)?"
+            r"([^《》,。?]{2,100}?)的((?:课程)?(?:内容|简介|介绍).+)", text,
+        )
+    if match:
+        name, question = match[1].strip(), match[2]
+    elif last_course and re.match(r"[这那]门课", text):
+        name, question = last_course, text
+    else:
+        return None
+    enrollment = bool(re.search(
+        r"报名(?:方式|流程|步骤|渠道|手续|咨询)|(?:怎么|如何|在哪[里儿]?)报名", question,
+    ))
+    audience = bool(re.search(r"适合(?:什么|哪些|哪类|哪种|谁|人群|新手|初学|零基础)|需要什么基础", question))
+    if name and (enrollment or audience or re.match(r"的?(?:课程)?内容(?:[?。!]|$)", question)):
+        return name, audience, enrollment
+    return None
 
 
 def course_detail_question(message: str, last_course: str | None = None) -> tuple[str, str, bool] | None:

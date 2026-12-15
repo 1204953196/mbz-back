@@ -8,6 +8,7 @@ import pytest
 
 from contexts.sales_assistant.application.chat import ChatTurn, SalesChat
 from contexts.sales_assistant.application.support_turn import FaqAnswer
+from contexts.sales_assistant.domain.course_details import course_consultation
 from contexts.sales_assistant.infrastructure.customer_questions import CustomerLanguage, load_questions
 from contexts.sales_assistant.infrastructure.faq import FaqAnswers
 from contexts.sales_assistant.infrastructure.sales_language import SalesLanguage
@@ -214,3 +215,48 @@ def test_comparing_career_directions_after_recommendation_is_not_a_new_selection
     assert result.reply.endswith(faq.return_value.reply)
     faq.assert_called_once_with(turn, result.state)
     courses.get_front_course_list.assert_not_called()
+
+
+def test_named_course_questions_keep_catalog_and_verified_enrollment_answer(rig):
+    _, memory, courses, llm, _, capture, save = rig
+    courses.get_front_course_list.side_effect = lambda parent, _: [{
+        "courseId": "java2", "courseName": "JavaSE 第二部分",
+        "intro": "课程讲解封装与方法重载。保证月薪过万。",
+    }] if parent == "sub_backend" else []
+    faq = FaqAnswers.local()
+    language = CustomerLanguage(llm, load_questions(), courses=courses)
+    chat = SalesChat(
+        language, courses, memory, faq=faq.resolve, capture=capture, save_turn=save,
+        course_intro=lambda *_: "课程讲解封装与方法重载。需要掌握 Java 基础语法。",
+    )
+
+    turn = ChatTurn(CONV, "请介绍一下《JavaSE 第二部分》的内容和报名方式。")
+    result = chat.chat(turn)
+    assert [card["courseId"] for card in result.courses] == ["java2"]
+    assert "封装与方法重载" in result.reply and "月薪" not in result.reply
+    assert result.faq_title == "报名流程是怎样的？缴费后怎么安排？"
+    assert result.reply.endswith(faq.answer(result.faq_title))
+    save.assert_called_once_with(turn, result.reply, result.faq_title)
+    assert "封装与方法重载" in chat.chat(ChatTurn(CONV, "这门课讲什么？")).reply
+
+    for message in ("我想了解《JavaSE 第二部分》，这门课适合什么基础的学员？",
+                    "《JavaSE 第二部分》适合哪些人？怎么报名？"):
+        answer = chat.chat(ChatTurn(CONV, message))
+        assert "封装与方法重载" in answer.reply and "需要掌握 Java 基础语法" in answer.reply
+        assert bool(answer.faq_title) == ("报名" in message)
+    assert "封装与方法重载" in chat.chat(ChatTurn(CONV, "我想咨询《JavaSE 第二部分》")).reply
+    unknown = chat.chat(ChatTurn(CONV, "请介绍一下《不存在的课程》的内容和报名方式。"))
+    assert "没有找到" in unknown.reply and not unknown.courses and not unknown.faq_title
+    capture.assert_not_called()
+
+
+def test_combined_course_questions_preserve_contact_and_pricing_routes():
+    assert course_consultation("请介绍一下JavaSE 第二部分的内容与报名流程", None) == (
+        "JavaSE 第二部分", False, True,
+    )
+    assert course_consultation("这门课适合谁，如何报名？", "入门课") == ("入门课", True, True)
+    for message in (
+        "《入门课》的报名费多少钱？", "《入门课》能保证就业吗？",
+        "我不同意联系我，怎么报名《入门课》？", "《入门课》如何报名？我同意老师联系我，电话：13800000000。",
+    ):
+        assert course_consultation(message, "入门课") is None

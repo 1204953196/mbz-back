@@ -19,11 +19,7 @@ from sqlalchemy.orm import Session
 from api.contracts.teaching import TeachingAskRequest
 from api.dependencies import get_llm, get_session, get_settings_dep
 from contexts.teaching_assistant.application.ask import AnswerQuestionUseCase
-from contexts.teaching_assistant.domain.constants import (
-    DEFAULT_TOP_K,
-    FALLBACK_SCORE_THRESHOLD,
-    VECTOR_SCORE_THRESHOLD,
-)
+from contexts.teaching_assistant.domain.constants import FALLBACK_SCORE_THRESHOLD
 from contexts.teaching_assistant.infrastructure.pdf_ingest import DEFAULT_INDEX_DIR
 from contexts.teaching_assistant.infrastructure.repository import SqlAlchemyConversationRepository
 from contexts.teaching_assistant.infrastructure.vector_retrieval import (
