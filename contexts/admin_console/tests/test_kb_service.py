@@ -120,6 +120,11 @@ def test_submit_then_approve_publishes_and_builds_index(fakes):
     assert reviewed.status == "embedding"
     document = fakes["documents"].get(result.document_id)
     assert document["status"] == STATUS_PUBLISHED
+    # 审核留痕：通过也必须写入审核人 / 时间 / 意见，
+    # 否则列表页 reviewedBy 为空会一直显示“未审核”。
+    assert document.get("reviewed_by") == "adm_000000000002"
+    assert document.get("reviewed_at") is not None
+    assert document.get("review_comment") == "内容核对通过"
 
     items, active_no = service.list_indexes("sales")
     assert len(items) == 1
