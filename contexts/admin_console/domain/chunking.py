@@ -13,6 +13,13 @@ _WHITESPACE_RE = re.compile(r"[ \t\u3000]+")
 _MULTI_NEWLINE_RE = re.compile(r"\n{3,}")
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
 _PAGE_NUMBER_RE = re.compile(r"^\s*(?:第\s*)?\d+\s*(?:页)?\s*$")
+# PDF 提取常见垃圾符号：Wingdings 私用区字符、零宽空格、替换符/NUL、
+# 制表符画出的表格边框。中文标点、箭头、圈字序号等有语义的符号保留。
+_SPECIAL_SYMBOL_RE = re.compile(
+    "[\x00\u200b\ufffd\u2500-\u257f"
+    "\ue000-\uf8ff"
+    "\U000F0000-\U000FFFFD\U00100000-\U0010FFFD]"
+)
 
 
 @dataclass(frozen=True)
@@ -26,10 +33,11 @@ class ChunkDraft:
 
 
 def clean_text(text: str) -> str:
-    """清洗：去页码行、折叠空白、压缩连续空行。"""
+    """清洗：去页码行与 PDF 特殊符号、折叠空白、压缩连续空行。"""
     if not text:
         return ""
-    normalized = text.replace("\r\n", "\n").replace("\r", "\n").replace("\ufffd", "")
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    normalized = _SPECIAL_SYMBOL_RE.sub("", normalized)
     lines: list[str] = []
     for raw in normalized.split("\n"):
         line = _WHITESPACE_RE.sub(" ", raw).strip()
