@@ -10,10 +10,12 @@ from typing import Any
 from contexts.admin_console.domain.models import (
     ConversationMessage,
     ConversationSummary,
+    LeadRecord,
     SearchHit,
     TaskState,
 )
 from shared.common.util.date_util import to_iso
+from shared.common.util.string_util import mask_phone, mask_wechat
 
 
 def admin_user_payload(row: dict[str, Any]) -> dict[str, Any]:
@@ -156,5 +158,34 @@ def message_payload(item: ConversationMessage) -> dict[str, Any]:
         "role": item.role,
         "message": item.message,
         "sources": [dict(source) for source in item.sources] if item.sources else None,
+        "createdAt": to_iso(item.created_at),
+    }
+
+
+def _wechat_text(item: LeadRecord) -> str:
+    """微信号展示：未填或与手机号一致时按手机号口径脱敏。"""
+    if not item.wechat:
+        return mask_phone(item.phone)
+    digits = "".join(character for character in (item.phone or "") if character.isdigit())
+    if digits and item.wechat == digits:
+        return mask_phone(item.phone)
+    return mask_wechat(item.wechat)
+
+
+def lead_payload(item: LeadRecord) -> dict[str, Any]:
+    """营销线索 -> DTO（camelCase）。
+
+    手机号与微信号在接口层脱敏；完整联系方式不出后台。
+    微信号未填时按手机号展示（与前端预约表单“不填则同手机号”口径一致）。
+    """
+    return {
+        "leadId": item.lead_id,
+        "phone": mask_phone(item.phone),
+        "wechat": _wechat_text(item),
+        "intentSubject": item.intent_subject,
+        "intentPosition": item.intent_position,
+        "channel": item.channel,
+        "status": item.status,
+        "vipReported": item.vip_reported,
         "createdAt": to_iso(item.created_at),
     }

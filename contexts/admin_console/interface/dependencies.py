@@ -16,6 +16,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from contexts.admin_console.application.auth_service import AdminAuthService
 from contexts.admin_console.application.conversation_service import ConversationService
 from contexts.admin_console.application.kb_service import KnowledgeBaseService
+from contexts.admin_console.application.lead_service import LeadService
 from contexts.admin_console.application.user_service import AdminUserService
 from contexts.admin_console.domain.models import AdminIdentity
 from contexts.admin_console.infrastructure.index_builder import LocalIndexBuilder
@@ -29,6 +30,7 @@ from contexts.admin_console.infrastructure.repositories import (
     SqlConversationRepository,
     SqlDocumentRepository,
     SqlIndexVersionRepository,
+    SqlLeadRepository,
     SqlRetrievalSettingRepository,
 )
 from contexts.admin_console.infrastructure.storage import LocalFileStorage
@@ -133,6 +135,12 @@ def get_conversation_service() -> ConversationService:
         conversations=SqlConversationRepository(factory),
         audits=SqlAuditRepository(factory),
     )
+
+
+def get_lead_service() -> LeadService:
+    """营销线索只读用例（D-18 M9）。"""
+    factory = get_session_factory()
+    return LeadService(leads=SqlLeadRepository(factory))
 
 
 def recover_interrupted_kb_documents() -> list[str]:

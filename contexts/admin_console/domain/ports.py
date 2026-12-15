@@ -12,6 +12,7 @@ from contexts.admin_console.domain.chunking import ChunkDraft
 from contexts.admin_console.domain.models import (
     ConversationMessage,
     ConversationSummary,
+    LeadRecord,
     TaskState,
 )
 
@@ -254,6 +255,22 @@ class ConversationRepositoryPort(Protocol):
     def delete_conversation(self, assistant_type: str, conversation_id: str) -> int: ...
 
     def delete_message(self, assistant_type: str, message_id: str) -> bool: ...
+
+
+@runtime_checkable
+class LeadRepositoryPort(Protocol):
+    """leads 只读查询（D-18 M9：后台只读，写入归 sales_assistant）。"""
+
+    def list_leads(
+        self,
+        *,
+        status: str | None = None,
+        channel: str | None = None,
+        start_at: datetime | None = None,
+        end_at: datetime | None = None,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> tuple[list[LeadRecord], int]: ...
 
 
 @runtime_checkable

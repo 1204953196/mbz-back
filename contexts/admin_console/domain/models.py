@@ -91,3 +91,18 @@ class ConversationMessage:
     message: str
     sources: tuple[dict, ...] | None
     created_at: datetime
+
+
+@dataclass(frozen=True)
+class LeadRecord:
+    """营销线索（leads 一行，联系方式为原始值；脱敏只在接口层做）。"""
+
+    lead_id: str
+    phone: str | None
+    wechat: str | None
+    intent_subject: str | None
+    intent_position: str | None
+    channel: str | None
+    status: str
+    vip_reported: bool
+    created_at: datetime

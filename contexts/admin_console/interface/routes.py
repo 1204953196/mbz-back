@@ -34,6 +34,7 @@ from contexts.admin_console.domain.constants import (
     PERM_KB_OVERVIEW,
     PERM_KB_REVIEW,
     PERM_KB_SETTINGS,
+    PERM_SALES_LEADS,
     PERM_USERS,
     PERMISSION_BY_KB_TYPE,
 )
@@ -44,6 +45,7 @@ from contexts.admin_console.interface.dependencies import (
     get_auth_service,
     get_conversation_service,
     get_kb_service,
+    get_lead_service,
     get_user_service,
 )
 from contexts.admin_console.interface.schemas import (
@@ -52,6 +54,7 @@ from contexts.admin_console.interface.schemas import (
     conversation_payload,
     document_payload,
     hit_payload,
+    lead_payload,
     message_payload,
     settings_payload,
     task_payload,
@@ -667,3 +670,35 @@ def list_sales_conversation_messages(
         identity, conversation_id, ASSISTANT_TYPE_SALES, page, page_size
     )
 
+
+# --- 营销线索（D-18 M9：只读，联系方式在接口层脱敏）---
+
+
+@router.get("/sales/leads", summary="营销线索分页（只读、脱敏）")
+def list_sales_leads(
+    identity: AdminIdentityDep,
+    status: str | None = None,
+    channel: str | None = None,
+    start_time: Annotated[str | None, Query(alias="startTime")] = None,
+    end_time: Annotated[str | None, Query(alias="endTime")] = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(alias="pageSize", ge=1, le=100)] = 20,
+) -> dict:
+    """冻结接口 GET /sales/leads：按创建时间倒序分页，支持状态 / 渠道 / 时间筛选。"""
+    ensure_permission(identity, PERM_SALES_LEADS)
+    items, total = get_lead_service().list_leads(
+        status=status,
+        channel=channel,
+        start_time=start_time,
+        end_time=end_time,
+        page=page,
+        page_size=page_size,
+    )
+    return ok(
+        page_result(
+            [lead_payload(item) for item in items],
+            total=total,
+            page=page,
+            page_size=page_size,
+        )
+    ).to_payload()

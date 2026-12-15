@@ -59,6 +59,13 @@ REVIEW_REJECT = "reject"
 REVIEW_WITHDRAW = "withdraw"
 REVIEW_ACTIONS: tuple[str, ...] = (REVIEW_SUBMIT, REVIEW_APPROVE, REVIEW_REJECT, REVIEW_WITHDRAW)
 
+# --- 线索状态（02 文档 §3.2 leadStatus）---
+LEAD_STATUS_NEW = "new"
+LEAD_STATUSES: tuple[str, ...] = ("new", "following", "converted", "invalid")
+
+# --- 线索渠道（02 文档 §3.2 leadChannel）---
+LEAD_CHANNELS: tuple[str, ...] = ("web", "wechat", "phone", "referral", "other")
+
 # --- 功能权限（adminPermission）---
 PERM_KB_SALES = "kb.sales"
 PERM_KB_TEACHING = "kb.teaching"

@@ -68,3 +68,16 @@ class LeadFields(BaseModel):
         if self.phone is None and self.wechat is None:
             raise ValueError("至少需要提供电话或微信")
         return self
+
+
+def default_wechat(fields: LeadFields) -> LeadFields:
+    """未填写微信号时按手机号登记（只保留数字，去掉分隔符）。
+
+    产品规则：门户预约表单的微信号选填，留空则与手机号一致。
+    """
+    if fields.wechat is not None or not fields.phone:
+        return fields
+    digits = re.sub(r"[^0-9]", "", fields.phone)
+    if not digits or len(digits) > WECHAT_MAX_LENGTH:
+        return fields
+    return fields.model_copy(update={"wechat": digits})
