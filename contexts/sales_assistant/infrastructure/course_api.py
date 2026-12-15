@@ -146,7 +146,7 @@ class _SubjectCache:
 
     def get_all_subject(self) -> list[dict]:
         with self._lock:
-            if self._tree is None or self._clock() >= self._expires:
+            if not self._tree or self._clock() >= self._expires:
                 self._tree = self._load_subjects()
                 self._expires = self._clock() + self._ttl
             return deepcopy(self._tree)
@@ -185,6 +185,16 @@ class LocalCourseApiAdapter(_SubjectCache):
                             })
         except SQLAlchemyError as error:
             raise InternalErrorException(_COURSE_ERROR) from error
+        # courses 表无法表示暂无在售课的方向。只在本地模式下，用学院 getAllSubject
+        # 的快照补齐同名同 ID 分类中缺失的节点，保留数据库里的新方向和旧课归属。
+        for saved in _TREE.validate_json((_DATA / "sales_subjects.json").read_bytes()):
+            node = tree.get(saved.subject_id)
+            if node and node["subjectName"] == saved.subject_name:
+                known = {child["subSubjectId"] for child in node["children"]}
+                node["children"].extend(
+                    child.model_dump(by_alias=True) for child in saved.children
+                    if child.sub_subject_id not in known
+                )
         return list(tree.values())
 
     def get_front_course_list(self, subject_id: str, sub_subject_id: str) -> list[dict]:

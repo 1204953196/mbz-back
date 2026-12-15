@@ -65,6 +65,41 @@ def test_asking_which_courses_exist_is_a_catalog_request(ask):
     assert "JavaSE 第一部分" in ask("介绍下Java基础的课程")["reply"]
 
 
+def test_recommend_from_category_to_position_then_change_direction(ask):
+    menu = ask("帮我推荐几门课程")
+    assert not menu["courses"] and "本地演示" not in menu["reply"]
+    assert menu["reply"].splitlines()[1:] == ["- 人工智能", "- 前端开发", "- 后端开发", "- 数据库开发"]
+    for question in ("我想学人工智能，有哪些方向？", "推荐一下人工智能的课程", "AI有哪些课程推荐？"):
+        ai = ask(question)
+        assert ai["subject"]["subjectName"] == "人工智能"
+        assert not ai["courses"] and not ai["subSubject"]
+        assert ai["reply"].splitlines()[1:] == [
+            "- 大模型应用开发岗", "- 大模型算法开发岗", "- 大模型公共知识",
+        ]
+    for question in ("我选大模型算法开发岗", "我想学大模型算法开发岗，有什么课推荐？", "算法岗"):
+        result = ask(question)
+        assert result["subSubject"]["subSubjectId"] == "2114657205011783682"
+        assert {card["courseName"] for card in result["courses"]} == {
+            "第五模块: Transformer热身赛", "第八模块：国产大模型算力架构设计",
+            "第十模块：大模型微调技术", "大模型工程化落地算法引擎",
+        }
+        assert "4 门" in result["reply"] and "Transformer热身赛" in result["reply"]
+    assert ask("人工智能")["subSubject"] is None
+    empty = ask("大模型公共知识")
+    assert not empty["courses"] and "没有匹配" in empty["reply"] and "大模型应用开发岗" in empty["reply"]
+    assert [c["courseName"] for c in ask("大模型应用开发岗")["courses"]] == ["第九模块：杏林知识图谱"]
+    assert ask("换个分类")["subject"] is None
+    assert len(ask("数据库与JDBC")["courses"]) == 2
+
+
+def test_named_position_without_prior_choice_and_course_followup(ask):
+    result = ask("人工智能的大模型算法开发岗有哪些课程？")
+    assert result["subject"]["subjectName"] == "人工智能" and len(result["courses"]) == 4
+    details = ask("请介绍一下《第五模块: Transformer热身赛》")
+    assert len(details["courses"]) == 1 and "88 分钟" in ask("这门课多久？")["reply"]
+    assert "开票" in ask("可以开发票吗？")["reply"]
+
+
 def test_typing_a_course_title_keeps_detail_context_without_selecting_a_job(ask, sales_db):
     first = ask("  transformer 热身赛？")
     assert "入门启蒙" in first["reply"]

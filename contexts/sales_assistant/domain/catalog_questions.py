@@ -31,6 +31,43 @@ class CatalogQuery:
     terms: tuple[str, ...] = ()
 
 
+def direction_term(message: str) -> str | None:
+    """剥离选课问法，剩下的词还须与目录节点完整匹配。保留具体课名和复合咨询。"""
+    text = "".join(unicodedata.normalize("NFKC", message).casefold().split()).strip("。!?")
+    if (not text or len(text) > 90 or "《" in text or has_capture_request(text)
+            or declines_contact(text) or redact_contacts(text) != text):
+        return None
+    if re.search(
+        r"费用|学费|价[钱格]|多少钱|报名|发票|课时|时长|多久|就业|薪资|联系|适合|区别|还是|自学", text,
+    ):
+        return None
+    text = re.sub(
+        r",?(?:请|能否|可以)?(?:给我|帮我)?推荐(?:一下|几门|一门)?课程?[吗呢]?$", "", text,
+    ) or text
+    term = re.sub(
+        r"^(?:你好,?)?(?:请问|请|麻烦)?(?:能不能|能否|可以|能)?(?:帮我|给我)?(?:那就|我)?"
+        r"(?:想要|想|打算)?(?:选择|选了?|改选|改学|换成|换到|学习?|看|了解|咨询|介绍|推荐)?"
+        r"(?:一下|下|一门|几门|一些)?(?:关于)?", "", text,
+    )
+    term = re.sub(
+        r"(?:这个)?(?:方向|分类)?(?:下面|下|相关)?的?,?(?:都)?"
+        r"(?:(?:有(?:哪些|什么|啥|几门|没有)|怎么选|如何选)?(?:二级|学习)?(?:方向|分类|课程?|子类)"
+        r"(?:有哪些|有什么|可以推荐|推荐|怎么选)?|有(?:什么|啥|没有)推荐|怎么选|推荐一下)?[吗呢吧呀]?$",
+        "", term,
+    )
+    if not term:
+        return "" if "推荐" in text else None
+    if not re.fullmatch(r"[\w+#.→-]+", term) or re.search(r"怎么|如何|什么|是否|多少|哪个|哪些", term):
+        return None
+    if term == "ai" and message.strip().casefold() != term:
+        return "人工智能"
+    if term in {"前端", "后端", "数据库"}:
+        return term + "开发"
+    if term in {"算法岗", "应用岗", "大模型算法岗", "大模型应用岗"}:
+        return "大模型" + term.removeprefix("大模型")[:-1] + "开发岗"
+    return term
+
+
 def is_technology_name(name: str) -> bool:
     return name.casefold() in {"ai", "大模型"} or bool(_TECH.fullmatch(name))
 
