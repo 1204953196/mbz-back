@@ -16,8 +16,7 @@ pymysql>=1.1
 python-multipart>=0.0.9
 
 # PDF 提取与本地向量检索（teaching_assistant）
-pymupdf>=1.24
-sentence-transformers>=3.0
+
 
 # Milvus 客户端（向量库底座，D-12 可选增强；服务端用 milvus-lite）
 # 固定 3.0.4：与实测通过的 milvus-lite 3.2.2 组合过，且不会降级 numpy（torch 兼容）
