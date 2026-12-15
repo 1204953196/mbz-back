@@ -13,8 +13,10 @@ dependencies = [
     "structlog>=24.1",
     "httpx>=0.27",
     "langgraph>=1.0,<2",
-    "pymysql>=1.1",
+    "pymysql[rsa]>=1.1",
     "python-multipart>=0.0.9",
+    "pymupdf>=1.24",
+    "sentence-transformers>=3.0",
     "pymilvus==3.0.4",
 ]
 
