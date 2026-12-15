@@ -72,6 +72,11 @@ class AnswerGraded:
     chapter_title: str | None = None
     question_text: str | None = None
     session_type: str = "practice"
+    #: 模块归属：课程平台上一门已购课程就是一个模块。章节信息只用于定位
+    #: 具体知识点，趋势图的分组按钮按模块（课程）切换，因此作答事件必须
+    #: 自带模块归属，不能事后从目录反查。
+    course_id: str | None = None
+    course_title: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

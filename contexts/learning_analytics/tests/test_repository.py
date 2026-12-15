@@ -188,8 +188,9 @@ def test_answers_keep_chapter_and_score_for_domain(db_session: Session) -> None:
 
     assert data is not None
     first = data.answers[0]
-    assert first.chapter_id == "chapter-a"
-    assert first.chapter_title == "Go 基础"
+    # 现在按课件（知识点）聚合，不再是上游整门课唯一的 chapterId。
+    assert first.chapter_id == "video-a1"
+    assert first.chapter_title == "基础视频"
     assert first.is_correct is False
     assert first.score == 0.0
     assert first.answered_at == datetime(2026, 12, 10, 11, 10)
@@ -316,7 +317,71 @@ def test_catalog_chapter_title_overrides_cached_table(db_session: Session) -> No
     data = AnalyticsRepo(db_session, FakeCatalog(catalog)).load("stu_lgs")
 
     assert data is not None
-    assert data.answers[0].chapter_title == "Transformer 基础模型"
+    # 标题统一带课程名，多门课程出现同名课件时才能区分。
+    assert data.answers[0].chapter_title == "Go 工程实践 · Transformer 基础模型"
+
+
+def test_answers_aggregate_by_video_not_chapter(db_session: Session) -> None:
+    """上游整门课只有一个 chapterId 时，作答必须按课件拆成不同知识点。"""
+    db_session.add_all(
+        [
+            Student(id="stu_cat", name="按课件聚合"),
+            StudentCourse(id="sc_cat", student_id="stu_cat", course_id="course-c"),
+            PracticeSession(
+                id="pr_cat",
+                student_id="stu_cat",
+                course_id="course-c",
+                session_type="practice",
+                status="submitted",
+                started_at=datetime(2026, 12, 11, 9, 0),
+                submitted_at=datetime(2026, 12, 11, 9, 30),
+            ),
+            PracticeQuestion(
+                id="qc_1", practice_id="pr_cat", video_id="v1", question_type="multi_choice"
+            ),
+            PracticeQuestion(
+                id="qc_2", practice_id="pr_cat", video_id="v2", question_type="multi_choice"
+            ),
+            PracticeAnswer(
+                id="ac_1",
+                practice_id="pr_cat",
+                question_id="qc_1",
+                student_id="stu_cat",
+                is_correct=True,
+                score=Decimal("1"),
+                answered_at=datetime(2026, 12, 11, 9, 10),
+            ),
+            PracticeAnswer(
+                id="ac_2",
+                practice_id="pr_cat",
+                question_id="qc_2",
+                student_id="stu_cat",
+                is_correct=False,
+                score=Decimal("0"),
+                answered_at=datetime(2026, 12, 11, 9, 20),
+            ),
+        ]
+    )
+    db_session.flush()
+    catalog = CourseCatalog(
+        courses=(CatalogCourse("course-c", "Transformer 实战"),),
+        videos=(
+            CatalogVideo(
+                "v1", "course-c", "chapter-c", "第1章", title="1、seq2seq模型架构"
+            ),
+            CatalogVideo(
+                "v2", "course-c", "chapter-c", "第1章", title="2、Transformer训练原理"
+            ),
+        ),
+    )
+
+    data = AnalyticsRepo(db_session, FakeCatalog(catalog)).load("stu_cat")
+
+    assert data is not None
+    assert {item.chapter_id: item.chapter_title for item in data.answers} == {
+        "v1": "Transformer 实战 · 1、seq2seq模型架构",
+        "v2": "Transformer 实战 · 2、Transformer训练原理",
+    }
 
 
 def test_catalog_failure_degrades_to_cache(db_session: Session) -> None:
@@ -331,7 +396,7 @@ def test_catalog_failure_degrades_to_cache(db_session: Session) -> None:
     assert data is not None
     assert data.course_count == 1
     assert data.total_video_count == 2
-    assert data.answers[0].chapter_title == "Go 基础"
+    assert data.answers[0].chapter_title == "基础视频"
 
 
 def test_catalog_unauthorized_is_not_swallowed(db_session: Session) -> None:

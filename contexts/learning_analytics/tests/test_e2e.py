@@ -22,9 +22,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker
 
-from api.dependencies import get_llm, get_session
+from api.dependencies import get_session
 from api.handlers import register_exception_handlers
 from api.routes.analytics import router
+from contexts.learning_analytics.interface.dependencies import get_attribution_llm
 from shared.infrastructure.db.models.chapters import Chapter
 from shared.infrastructure.db.models.practice_answers import PracticeAnswer
 from shared.infrastructure.db.models.practice_questions import PracticeQuestion
@@ -74,6 +75,7 @@ def seed(engine) -> None:
                     id="pr_e2e",
                     student_id=STUDENT,
                     course_id="course-e2e",
+                    course_title="端到端课程",
                     session_type="practice",
                     status="submitted",
                     started_at=datetime(2026, 12, 10, 9, 0),
@@ -121,7 +123,7 @@ def make_app(engine) -> tuple[FastAPI, FakeLLMAdapter]:
     app.include_router(router, prefix="/api/v1/analytics")
     factory = sessionmaker(bind=engine, expire_on_commit=False)
     llm = FakeLLMAdapter(
-        ['{"items":[{"chapterId":"chapter-e2e","reason":"多选题先复习本章核心概念，再完成两道同类题。"}]}']
+        ['{"items":[{"chapterId":"video-e2e","reason":"多选题先复习本章核心概念，再完成两道同类题。"}]}']
     )
 
     def db_dep():
@@ -129,7 +131,7 @@ def make_app(engine) -> tuple[FastAPI, FakeLLMAdapter]:
             yield db
 
     app.dependency_overrides[get_session] = db_dep
-    app.dependency_overrides[get_llm] = lambda: llm
+    app.dependency_overrides[get_attribution_llm] = lambda: llm
     return app, llm
 
 
@@ -154,10 +156,12 @@ def test_http_mysql_domain_and_fake_llm(mysql_test_engine) -> None:
     }
     assert data["trend"] == [
         {
-            "chapterId": "chapter-e2e",
-            "chapterTitle": "端到端章节",
+            "chapterId": "video-e2e",
+            "chapterTitle": "端到端课程 · 端到端视频",
             "date": "2026-12-10",
             "accuracy": 0.0,
+            "courseId": "course-e2e",
+            "courseTitle": "端到端课程",
         }
     ]
     assert data["weakPoints"][0]["reason"] == "多选题先复习本章核心概念，再完成两道同类题。"

@@ -21,6 +21,10 @@ class AnswerFact:
     chapter_title: str | None = None
     question_text: str | None = None
     session_type: str = "practice"
+    #: 模块（课程）归属。看板按模块分组展示趋势与薄弱点，所以每条作答事实
+    #: 都要能回答「属于哪门已购课程」。
+    course_id: str | None = None
+    course_title: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,6 +58,8 @@ class CatalogVideo:
     course_id: str
     chapter_id: str | None = None
     chapter_title: str | None = None
+    title: str | None = None
+    """课件标题（如「1、seq2seq模型架构」），作为知识点维度的展示名。"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,12 +99,19 @@ class AnalyticsSample:
 
 @dataclass(frozen=True, slots=True)
 class MasteryTrendPoint:
-    """章节在某个中国时区自然日的掌握度。"""
+    """知识点在某个中国时区自然日的掌握度。
+
+    ``chapter_id`` 在学情口径下就是课件（知识点）ID；``course_id`` 是其所属
+    模块，前端用它把趋势点分组到「模块切换按钮」下。缺失模块时为空串，
+    前端会归入「未归属」分组，不会丢数据。
+    """
 
     chapter_id: str
     chapter_title: str
     date: str
     accuracy: float
+    course_id: str = ""
+    course_title: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +137,8 @@ class WeakPoint:
     chapter_title: str
     accuracy: float
     reason: str
+    course_id: str = ""
+    course_title: str = ""
     answer_count: int = 0
     correct_count: int = 0
     type_stats: tuple[TypeStat, ...] = field(default_factory=tuple)

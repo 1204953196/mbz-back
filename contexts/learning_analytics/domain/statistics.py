@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -14,8 +13,6 @@ from datetime import UTC, datetime
 from contexts.learning_analytics.domain.constants import (
     FALLBACK_MIN_SAMPLE,
     FALLBACK_RECENT_DROP,
-    FALLBACK_TOPIC_CHARS,
-    FALLBACK_TOPIC_LIMIT,
     QUESTION_TYPE_LABELS,
     RATIO_DECIMALS,
     SUBJECTIVE_QUESTION_TYPES,
@@ -35,9 +32,6 @@ from contexts.learning_analytics.domain.models import (
     WeakPoint,
 )
 from shared.common.util.date_util import CHINA_TZ
-
-#: 错题主题按“英文术语 / 空白 / 单字”切分，截断时不把英文术语切成两半。
-_TOPIC_TOKEN = re.compile(r"[A-Za-z0-9_.+\-]+|\s+|.", re.S)
 
 
 @dataclass(slots=True)
@@ -87,7 +81,10 @@ class _Tally:
     last_answer: datetime | None = None
     chapters: dict[str, _ChapterTally] = field(default_factory=dict)
     titles: dict[str, str] = field(default_factory=dict)
-    days: dict[tuple[str, str], _Bucket] = field(default_factory=dict)
+    #: 知识点 ID -> (模块/课程 ID, 模块名)。看板按模块切换展示趋势与薄弱点，
+    #: 趋势点自身不一定带模块信息（旧数据可能缺失），用这张表补齐并兜底。
+    modules: dict[str, tuple[str, str]] = field(default_factory=dict)
+    days: dict[tuple[str, str, str], _Bucket] = field(default_factory=dict)
 
 
 def _scan(answers: Iterable[AnswerFact]) -> _Tally:
@@ -129,6 +126,15 @@ def _scan(answers: Iterable[AnswerFact]) -> _Tally:
         title = answer.chapter_title or chapter_id
         tally.titles.setdefault(chapter_id, title)
 
+        # 模块归属：同一知识点理论上只属于一门课程，但作答来源可能先缺后补
+        # （例如早期记录没有课程信息），所以只在「当前为空且新值非空」时覆盖，
+        # 避免第一条的空值把后面的真实模块名顶掉。
+        course_id = answer.course_id or ""
+        course_title = answer.course_title or ""
+        known = tally.modules.get(chapter_id)
+        if known is None or (not known[0] and course_id):
+            tally.modules[chapter_id] = (course_id, course_title)
+
         chapter = tally.chapters.setdefault(chapter_id, _ChapterTally())
         chapter.right += int(answer.is_correct)
         chapter.total += 1
@@ -154,7 +160,7 @@ def _scan(answers: Iterable[AnswerFact]) -> _Tally:
             chapter.recent.sort(key=lambda item: item[0])
             chapter.recent.pop(0)
 
-        key = (chapter_id, day(answer.answered_at))
+        key = (course_id, chapter_id, day(answer.answered_at))
         trend = tally.days.setdefault(key, _Bucket())
         trend.right += int(answer.is_correct)
         trend.total += 1
@@ -286,10 +292,14 @@ def trend(answers: Iterable[AnswerFact]) -> tuple[MasteryTrendPoint, ...]:
 
 
 def _trend(tally: _Tally) -> tuple[MasteryTrendPoint, ...]:
-    """把一次扫描得到的章节日期累计转换成趋势点。
+    """把一次扫描得到的分组日期累计转换成趋势点。
 
-    每个章节只保留最近 ``TREND_POINT_LIMIT_PER_CHAPTER`` 个自然日。学完一整年
-    课程的学生会产生上千个「章节 × 日期」点，全量返回会让折线图和响应体一起
+    分组键是「模块 × 知识点 × 日期」：模块用于前端的切换按钮，知识点决定
+    一条曲线。同一知识点跨模块不会出现（课件 ID 全局唯一），把模块放进键里
+    只是防御，保证个别脏数据也不会把两门课的同名知识点合并。
+
+    每个知识点只保留最近 ``TREND_POINT_LIMIT_PER_CHAPTER`` 个自然日。学完一整年
+    课程的学生会产生上千个「知识点 × 日期」点，全量返回会让折线图和响应体一起
     失控；截断发生在排序之后，保证留下的是最近的日期而不是任意一段。
     """
     points = [
@@ -298,12 +308,14 @@ def _trend(tally: _Tally) -> tuple[MasteryTrendPoint, ...]:
             chapter_title=tally.titles[chapter_id],
             date=date,
             accuracy=round(bucket.right / bucket.total, RATIO_DECIMALS),
+            course_id=course_id or tally.modules.get(chapter_id, ("", ""))[0],
+            course_title=tally.modules.get(chapter_id, ("", ""))[1],
         )
-        for (chapter_id, date), bucket in tally.days.items()
+        for (course_id, chapter_id, date), bucket in tally.days.items()
         if bucket.total > 0
     ]
-    # 先按日期排序，再按章节 ID 排序，使相同数据每次返回的顺序一致。
-    points.sort(key=lambda point: (point.date, point.chapter_id))
+    # 先按日期排序，再按模块和知识点 ID 排序，使相同数据每次返回的顺序一致。
+    points.sort(key=lambda point: (point.date, point.course_id, point.chapter_id))
     series: dict[str, list[MasteryTrendPoint]] = {}
     for point in points:
         series.setdefault(point.chapter_id, []).append(point)
@@ -312,7 +324,9 @@ def _trend(tally: _Tally) -> tuple[MasteryTrendPoint, ...]:
         for chapter_points in series.values()
         for point in chapter_points[-TREND_POINT_LIMIT_PER_CHAPTER:]
     ]
-    return tuple(sorted(kept, key=lambda point: (point.date, point.chapter_id)))
+    return tuple(
+        sorted(kept, key=lambda point: (point.date, point.course_id, point.chapter_id))
+    )
 
 
 def pct(value: float) -> str:
@@ -347,7 +361,7 @@ def fallback(
     3. 有题型明细无错题主题：最弱题型、对应动作；
     4. 只有总量：样本量与通用动作。
     """
-    head = f"章节「{chapter_title}」正确率 {pct(rate)}"
+    head = f"知识点「{chapter_title}」正确率 {pct(rate)}"
     if 0 < answer_count < FALLBACK_MIN_SAMPLE:
         return (
             f"{head}（仅 {answer_count} 题）。样本太少，暂不能判断真实掌握度，"
@@ -371,11 +385,10 @@ def fallback(
 
     label = QUESTION_TYPE_LABELS.get(worst.question_type, worst.question_type)
     detail = f"（{pct(worst.accuracy)}，{worst.total} 题对 {worst.right} 题）"
-    topics_text = _topics_text(topics)
-    if topics_text:
-        body = f"{head}{sample}。失分集中在{label}{detail}，错题涉及 {topics_text}。"
-    else:
-        body = f"{head}{sample}，其中{label}最弱{detail}。"
+    # topics 目前是「错题题干前 56 字」，不是真正的主题词。把它写进文案会出现
+    # “错题涉及 团队需要说明的是…”这种半句话，因此只在接口字段里保留，
+    # 不参与兜底文案。
+    body = f"{head}{sample}，其中{label}最弱{detail}。"
     return body + _advice(rate, label)
 
 
@@ -390,38 +403,13 @@ def _weakest_type(stats: tuple[TypeStat, ...]) -> TypeStat | None:
     )
 
 
-def _topics_text(topics: tuple[str, ...]) -> str:
-    """压缩错题主题，最多引用两条并截断，避免兜底文案撑破前端卡片。"""
-    picked: list[str] = []
-    for topic in topics[:FALLBACK_TOPIC_LIMIT]:
-        text = " ".join(topic.split())
-        if not text:
-            continue
-        picked.append(_shorten(text, FALLBACK_TOPIC_CHARS))
-    return "、".join(picked)
-
-
-def _shorten(text: str, limit: int) -> str:
-    """按“词”截断：英文术语整体保留，不会从中间切断。"""
-    if len(text) <= limit:
-        return text
-    picked: list[str] = []
-    size = 0
-    for token in _TOPIC_TOKEN.findall(text):
-        if size + len(token) > limit:
-            break
-        picked.append(token)
-        size += len(token)
-    return "".join(picked).rstrip() + "…"
-
-
 def _advice(rate: float, label: str) -> str:
     """按正确率分档给动作，越薄弱动作越靠前。"""
     if rate < 0.30:
-        return "建议重看整章内容，再从基础题开始练起。"
+        return "建议重看这个知识点的课件，再从基础题开始练起。"
     if rate < 0.50:
-        return f"建议先回看本章对应课件，再完成 2 道{label}复盘。"
-    return "建议先做错题复盘，再完成 1 组本章练习。"
+        return f"建议先回看该知识点的课件，再完成 2 道{label}复盘。"
+    return "建议先做错题复盘，再完成 1 组同知识点练习。"
 
 
 def weak(answers: Iterable[AnswerFact]) -> tuple[WeakPoint, ...]:
@@ -447,6 +435,7 @@ def _weak(tally: _Tally) -> tuple[WeakPoint, ...]:
         if bucket.total == 0 or bucket.right / bucket.total >= WEAK_POINT_THRESHOLD:
             continue
         title = tally.titles[chapter_id]
+        course_id, course_title = tally.modules.get(chapter_id, ("", ""))
         accuracy = round(bucket.right / bucket.total, RATIO_DECIMALS)
         stats = tuple(
             TypeStat(
@@ -482,6 +471,8 @@ def _weak(tally: _Tally) -> tuple[WeakPoint, ...]:
                 chapter_id=chapter_id,
                 chapter_title=title,
                 accuracy=accuracy,
+                course_id=course_id,
+                course_title=course_title,
                 # 兜底文案按数据可得性分四档，只用这里已算好的统计拼装；
                 # 题型明细与错题主题同时进入接口的 typeStats/topics 字段。
                 reason=fallback(
@@ -505,7 +496,18 @@ def _weak(tally: _Tally) -> tuple[WeakPoint, ...]:
 
     # 负的答题数用于实现“作答数降序”：数量越大，排序值越小。
     candidates.sort(key=lambda point: (point.accuracy, -point.answer_count, point.chapter_id))
-    return tuple(candidates[:WEAK_POINT_LIMIT])
+
+    # 按课程分组各取前 WEAK_POINT_LIMIT，而不是全局只取前三个：看板按模块
+    # 切换展示，全局截断会让某门课的薄弱点排不进总榜前 3，切到该模块时右侧
+    # 空白，还误显示「没有薄弱点」的表扬空态。分组后每门课都保有自己的薄弱点。
+    per_course: dict[str, list[WeakPoint]] = {}
+    for point in candidates:
+        per_course.setdefault(point.course_id, []).append(point)
+    grouped = sorted(per_course.values(), key=lambda group: group[0].accuracy)
+    selected: list[WeakPoint] = []
+    for group in grouped:
+        selected.extend(group[:WEAK_POINT_LIMIT])
+    return tuple(selected)
 
 
 def report(student_id: str, snapshot: AnalyticsSnapshot) -> StudentAnalyticsReport:
