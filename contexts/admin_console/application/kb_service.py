@@ -308,7 +308,16 @@ class KnowledgeBaseService:
 
         if action == REVIEW_APPROVE:
             ensure_transition(current, STATUS_EMBEDDING)
-            self._documents.update(document_id, status=STATUS_EMBEDDING, error_message=None)
+            # 通过也必须写审核留痕：列表 / 详情的“未审核”由 reviewedBy 判定，
+            # 漏写会让已通过的资料一直显示未审核。
+            self._documents.update(
+                document_id,
+                status=STATUS_EMBEDDING,
+                error_message=None,
+                reviewed_by=admin_id,
+                reviewed_at=utcnow(),
+                review_comment=(comment or "").strip(),
+            )
             task = self._tasks.create(
                 kb_type=str(document["kb_type"]), document_id=document_id
             )
