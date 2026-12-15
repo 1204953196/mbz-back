@@ -29,6 +29,7 @@ from shared.common.util.string_util import (
     contains_any,
     is_blank,
     mask_phone,
+    mask_wechat,
     normalize_whitespace,
     truncate,
 )
@@ -184,6 +185,14 @@ def test_truncate():
 def test_mask_phone():
     assert mask_phone("13812345678") == "138****5678"
     assert mask_phone(None) == ""
+
+
+def test_mask_wechat():
+    assert mask_wechat("wxid_abc01") == "wx***01"
+    assert mask_wechat("ab") == "**"
+    assert mask_wechat("abc") == "a**"
+    assert mask_wechat(None) == ""
+    assert mask_wechat("   ") == ""
 
 
 def test_contains_any():

@@ -13,7 +13,12 @@ from contexts.sales_assistant.domain.contacts import (
 )
 from contexts.sales_assistant.domain.direction import DirectionState
 from contexts.sales_assistant.domain.lead_ports import VipReportPort
-from contexts.sales_assistant.domain.leads import POSITION_SUFFIXES, LeadFields, stated_learning_goal
+from contexts.sales_assistant.domain.leads import (
+    POSITION_SUFFIXES,
+    LeadFields,
+    default_wechat,
+    stated_learning_goal,
+)
 from contexts.sales_assistant.infrastructure.lead_repository import LeadReceipt, LeadRepository
 from shared.common.exception.base import LLMUnavailableException
 from shared.infrastructure.llm.port import LLMPort
@@ -124,6 +129,7 @@ class LeadCapture:
                 return _ASK_CONTACT, None
             fields = _verified(output.content, message, phones, wechats)
             if fields is not None:
+                fields = default_wechat(fields)
                 fields = _with_selected_direction(fields, state)
                 receipt = self.repository.capture(turn.conversation_id, turn.user_id, fields, self.vip)
                 return self._reply(receipt)

@@ -13,6 +13,7 @@ import pytest
 from contexts.admin_console.domain.models import (
     ConversationMessage,
     ConversationSummary,
+    LeadRecord,
     TaskState,
 )
 from shared.common.util.date_util import utcnow
@@ -583,6 +584,39 @@ class FakeConversationRepository:
         )
 
 
+class FakeLeadRepository:
+    """内存版线索仓储（只读，按创建时间倒序分页）。"""
+
+    def __init__(self, rows: list[dict[str, Any]] | None = None) -> None:
+        self.rows: list[dict[str, Any]] = [dict(row) for row in rows or []]
+
+    def list_leads(
+        self,
+        *,
+        status: str | None = None,
+        channel: str | None = None,
+        start_at: Any = None,
+        end_at: Any = None,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> tuple[list[LeadRecord], int]:
+        rows = list(self.rows)
+        if status:
+            rows = [row for row in rows if row["status"] == status]
+        if channel:
+            rows = [row for row in rows if row["channel"] == channel]
+        if start_at is not None:
+            rows = [row for row in rows if row["created_at"] >= start_at]
+        if end_at is not None:
+            rows = [row for row in rows if row["created_at"] <= end_at]
+        rows.sort(key=lambda row: (row["created_at"], row["lead_id"]), reverse=True)
+        total = len(rows)
+        start = (page - 1) * page_size
+        return [
+            LeadRecord(**row) for row in rows[start : start + page_size]
+        ], total
+
+
 class SyncRunner:
     """同步执行后台任务（测试里不用真线程池）。"""
 
@@ -614,4 +648,5 @@ def fakes() -> dict[str, Any]:
         "tokens": FakeTokenStore(),
         "hasher": FakePasswordHasher(),
         "conversations": FakeConversationRepository(),
+        "leads": FakeLeadRepository(),
     }

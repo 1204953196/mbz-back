@@ -18,7 +18,11 @@ from contexts.admin_console.domain.constants import (
     CONVERSATION_ROLE_USER,
     STATUS_PUBLISHED,
 )
-from contexts.admin_console.domain.models import ConversationMessage, ConversationSummary
+from contexts.admin_console.domain.models import (
+    ConversationMessage,
+    ConversationSummary,
+    LeadRecord,
+)
 from shared.common.exception.base import BusinessRuleViolationException
 from shared.common.util.date_util import utcnow
 from shared.common.util.id_util import (
@@ -35,6 +39,7 @@ from shared.infrastructure.db.models.kb import (
     KbIndexVersion,
     KbRetrievalSetting,
 )
+from shared.infrastructure.db.models.leads import Lead
 from shared.infrastructure.db.models.sales_messages import SalesMessage
 from shared.infrastructure.db.models.teaching_messages import TeachingMessage
 
@@ -600,3 +605,62 @@ class SqlConversationRepository:
             session.delete(instance)
             session.commit()
             return True
+
+
+class SqlLeadRepository:
+    """leads 只读查询（D-18 M9）。
+
+    只做 SELECT：按创建时间倒序分页，支持状态 / 渠道 / 时间范围筛选。
+    返回原始联系方式，脱敏由接口层统一完成；完整联系方式不出后台。
+    """
+
+    def __init__(self, session_factory: Any) -> None:
+        self._factory = session_factory
+
+    @staticmethod
+    def _to_record(row: Lead) -> LeadRecord:
+        return LeadRecord(
+            lead_id=str(row.id),
+            phone=row.phone,
+            wechat=row.wechat,
+            intent_subject=row.intent_subject,
+            intent_position=row.intent_position,
+            channel=row.channel,
+            status=str(row.status),
+            vip_reported=bool(row.vip_reported),
+            created_at=row.created_at,
+        )
+
+    def list_leads(
+        self,
+        *,
+        status: str | None = None,
+        channel: str | None = None,
+        start_at: datetime | None = None,
+        end_at: datetime | None = None,
+        page: int = 1,
+        page_size: int = 20,
+    ) -> tuple[list[LeadRecord], int]:
+        with self._factory() as session:
+            statement = select(Lead)
+            filters: list[Any] = []
+            if status:
+                filters.append(Lead.status == status)
+            if channel:
+                filters.append(Lead.channel == channel)
+            if start_at is not None:
+                filters.append(Lead.created_at >= start_at)
+            if end_at is not None:
+                filters.append(Lead.created_at <= end_at)
+            if filters:
+                statement = statement.where(*filters)
+            total = session.scalar(
+                select(func.count()).select_from(statement.subquery())
+            ) or 0
+            paged = (
+                statement.order_by(Lead.created_at.desc(), Lead.id.desc())
+                .offset((page - 1) * page_size)
+                .limit(page_size)
+            )
+            rows = session.scalars(paged).all()
+            return [self._to_record(row) for row in rows], int(total)

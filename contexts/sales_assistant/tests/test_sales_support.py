@@ -95,6 +95,7 @@ def test_retry_reuses_persisted_lead_and_receipt(db, outcome, capsys, caplog):
         assert (row.id, row.phone, row.status, row.channel, row.conversation_id) == (
             first.lead_id, PHONE, "new", "web", CONV,
         )
+        assert row.wechat == PHONE, "未填微信号时按手机号登记"
         assert row.vip_reported is (outcome is True)
     vip.report.assert_called_once_with(first.lead_id)
     output = capsys.readouterr()

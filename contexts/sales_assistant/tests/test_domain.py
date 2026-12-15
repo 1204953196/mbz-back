@@ -15,9 +15,18 @@ from contexts.sales_assistant.domain.direction import (
     advance_direction,
 )
 from contexts.sales_assistant.domain.intents import SalesIntent
-from contexts.sales_assistant.domain.leads import LeadFields
+from contexts.sales_assistant.domain.leads import LeadFields, default_wechat
 from contexts.sales_assistant.domain.ports import CourseApiPort
 from contexts.sales_assistant.domain.recommendation import CourseSummary, build_recommendation_reply
+
+
+def test_default_wechat_falls_back_to_phone_digits() -> None:
+    fields = LeadFields(phone="138-0000-8000")
+    assert default_wechat(fields).wechat == "13800008000"
+    keep = LeadFields(phone="13800008000", wechat="demo_go")
+    assert default_wechat(keep).wechat == "demo_go"
+    assert default_wechat(LeadFields(wechat="demo_go")).wechat == "demo_go"
+
 
 GO = SubSubject("sub_go", "Go 后端")
 JAVA = SubSubject("sub_java", "Java 后端")

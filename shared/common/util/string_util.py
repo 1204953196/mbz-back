@@ -59,6 +59,18 @@ def mask_phone(phone: str | None) -> str:
     return f"{raw[:3]}****{raw[-2:]}"
 
 
+def mask_wechat(wechat: str | None) -> str:
+    """微信号脱敏：保留首尾，中间用 *** 隐藏（如 wxid_abc01 -> wx***01）。"""
+    if is_blank(wechat):
+        return ""
+    raw = str(wechat).strip()
+    if len(raw) <= 2:
+        return "*" * len(raw)
+    if len(raw) <= 4:
+        return raw[0] + "*" * (len(raw) - 1)
+    return f"{raw[:2]}***{raw[-2:]}"
+
+
 def contains_any(text: str | None, keywords: list[str]) -> bool:
     """判断文本是否包含任一关键词（大小写不敏感）。"""
     if is_blank(text) or not keywords:
