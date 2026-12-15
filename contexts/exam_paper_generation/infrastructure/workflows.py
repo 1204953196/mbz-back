@@ -21,6 +21,7 @@ from contexts.exam_paper_generation.domain.blueprint import (
     ability_levels,
     coverage,
     question_key,
+    rephrased_choice,
     stem_key,
 )
 from contexts.exam_paper_generation.domain.context import Budget, public_material, windows
@@ -61,6 +62,7 @@ class QuestionBatch:
     difficulty: dict[str, int] | None = None
     code_ref: dict | None = None
     budget: dict | None = None
+    window_part: tuple[int, int] = (0, 1)
 
     @property
     def material(self):
@@ -205,7 +207,8 @@ def _batches(state: GenerationState) -> dict:
             if not window_count:
                 continue
             capacity = min(budget.capacity(kind, public_material(rows)), MAX_BATCH_QUESTIONS)
-            for size in _split(window_count, capacity):
+            sizes = _split(window_count, capacity)
+            for part, size in enumerate(sizes):
                 pending.append(
                     asdict(
                         QuestionBatch(
@@ -214,6 +217,7 @@ def _batches(state: GenerationState) -> dict:
                             rows=rows,
                             difficulty=difficulty.get(kind),
                             budget=state["budget"],
+                            window_part=(part, len(sizes)),
                         )
                     )
                 )
@@ -280,7 +284,7 @@ def _merge(state: GenerationState) -> dict:
                 continue
             key = question_key(question)
             stem = stem_key(question)
-            if key in seen or stem in seen_stems:
+            if key in seen or stem in seen_stems or rephrased_choice(question, accepted):
                 dropped["duplicate"] += 1
             elif not remaining:
                 dropped["over_limit"] += 1
