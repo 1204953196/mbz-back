@@ -1,0 +1,37 @@
+[
+  {
+    "subjectId": "1934275035996008450",
+    "subjectName": "人工智能",
+    "children": [
+      {"subSubjectId": "2114657204919508994", "subSubjectName": "大模型应用开发岗"},
+      {"subSubjectId": "2114657205011783682", "subSubjectName": "大模型算法开发岗"},
+      {"subSubjectId": "2114657479080189954", "subSubjectName": "大模型公共知识"}
+    ]
+  },
+  {
+    "subjectId": "1934275036142809090",
+    "subjectName": "前端开发",
+    "children": [
+      {"subSubjectId": "1934275036176363522", "subSubjectName": "JavaScript"},
+      {"subSubjectId": "1934275036218306561", "subSubjectName": "jquery"}
+    ]
+  },
+  {
+    "subjectId": "1934275036251860994",
+    "subjectName": "后端开发",
+    "children": [
+      {"subSubjectId": "1934275036285415426", "subSubjectName": "Java基础"},
+      {"subSubjectId": "1934275036327358466", "subSubjectName": "JavaEE"},
+      {"subSubjectId": "1934275036365107201", "subSubjectName": "框架技术"},
+      {"subSubjectId": "1934275036407050241", "subSubjectName": "操作系统与架构设计"},
+      {"subSubjectId": "1934275036448993282", "subSubjectName": "实战项目"}
+    ]
+  },
+  {
+    "subjectId": "1934275036495130625",
+    "subjectName": "数据库开发",
+    "children": [
+      {"subSubjectId": "1934275036528685058", "subSubjectName": "数据库与JDBC"}
+    ]
+  }
+]

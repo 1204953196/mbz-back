@@ -9,6 +9,7 @@ from contexts.sales_assistant.application.catalog import answer_catalog, iter_co
 from contexts.sales_assistant.application.support_turn import FaqAnswer
 from contexts.sales_assistant.domain.catalog_questions import (
     catalog_query,
+    direction_term,
     is_technology_name,
     prerequisite_answer,
     prerequisite_target,
@@ -145,7 +146,7 @@ def _mentions(
             return None, None, True
         primary, secondary = next(iter(candidates))
         return primary, secondary, False
-    secondary = turn.sub_subject_id if not parents or primary == turn.subject_id else None
+    secondary = None if parents else turn.sub_subject_id
     return primary, secondary, False
 
 
@@ -155,24 +156,29 @@ def _display_names(*names: str) -> str:
 
 
 def _catalog_line(subject: Subject) -> str:
+    if subject.name == "本地演示课程":
+        return ""
     name = _display_names(subject.name)
     children = _display_names(*(child.name for child in subject.children))
     return f"{name}（{children}）" if name and children else name or children
 
 
+def _choices(prompt: str, names: list[str]) -> str:
+    # 普通文本客户端也可直接阅读，门户会将每个独立的列表项显示为可选按钮。
+    return "\n".join([prompt, *(f"- {name}" for name in names)])
+
+
 def _ask_direction(tree: list[Subject], subject_id: str | None) -> str:
     selected = next((subject for subject in tree if subject.id == subject_id), None)
     if selected:
-        choices = _display_names(*(child.name for child in selected.children))
+        choices = [child.name for child in selected.children if _display_names(child.name)]
         if choices:
             category = _display_names(selected.name) or "该分类"
-            if "、" not in choices:
-                return f"您可以在{category}下选择“{choices}”，查看相关课程。"
-            return f"{category}下可选的方向包括{choices}。您想了解哪个方向？"
+            return _choices(f"您对{category}的哪个方向感兴趣？选好后，我会推荐对应的课程。", choices)
         return "您可以直接提供课程名称，或联系工作人员确认课程安排。"
-    choices = _display_names(*(subject.name for subject in tree))
+    choices = [s.name for s in tree if _display_names(s.name) and s.name != "本地演示课程"]
     if choices:
-        return f"目前可选的学习方向有{choices}。您想了解哪个方向？"
+        return _choices("您想学哪类课程？我可以按学习方向帮您选课。", choices)
     return "暂时没有可选的学习方向，请联系工作人员确认课程安排。"
 
 
@@ -214,9 +220,16 @@ class SalesChat:
         if isinstance(saved, dict) and isinstance(saved.get("lastReply"), str):
             context["lastReply"] = saved["lastReply"]
         last_course = saved.get("lastCourseName") if isinstance(saved, dict) else None
-        course_answer = self._course_inquiry(turn, previous, last_course)
-        decision = (Interpretation(SalesIntent.COURSE_INTRO) if course_answer
-                    else self._language.classify(turn.message, context))
+        # 明确选分类优先于按学习目标检索，避免把“推荐人工智能的课”当成课程全文检索。
+        if turn.message.strip() == "换个分类":
+            previous = DirectionState()
+            decision = Interpretation(SalesIntent.DIRECTION_GUIDE)
+        else:
+            decision = self._direction_choice(turn.message)
+        course_answer = None if decision else self._course_inquiry(turn, previous, last_course)
+        if not decision:
+            decision = (Interpretation(SalesIntent.COURSE_INTRO) if course_answer
+                        else self._language.classify(turn.message, context))
         state = replace(previous, intent=decision.intent)
         if course_answer:
             result = course_answer
@@ -265,6 +278,30 @@ class SalesChat:
         self._save_turn(turn, result.reply, sources)
         self._memory.set(key, snapshot, ttl_seconds=_MEMORY_TTL_SECONDS)
         return result
+
+    def _direction_choice(self, message: str) -> Interpretation | None:
+        term = direction_term(message)
+        if term is None:
+            return None
+        if not term:
+            return Interpretation(SalesIntent.COURSE_INTRO)
+        try:
+            tree = self._courses.get_all_subject()
+        except InternalErrorException:
+            return None
+        for subject in tree:
+            name = subject["subjectName"]
+            parent = course_name_key(name)
+            if term == parent:
+                return Interpretation(SalesIntent.DIRECTION_GUIDE, requested_direction=name)
+            for child in subject["children"]:
+                label = child["subSubjectName"]
+                key = course_name_key(label)
+                if term == key:
+                    return Interpretation(SalesIntent.COURSE_INTRO, requested_direction=label)
+                if term in (parent + key, parent + "的" + key, parent + "下的" + key, parent + "→" + key):
+                    return Interpretation(SalesIntent.COURSE_INTRO, requested_direction=name + "的" + label)
+        return None
 
     def _course_inquiry(
         self, turn: ChatTurn, previous: DirectionState, last_course: str | None,
@@ -450,9 +487,10 @@ class SalesChat:
                 reply = "如需选课建议，可请课程老师结合您的基础和目标推荐方向。"
                 return ChatReply(turn.conversation_id, reply, state)
             return ChatReply(turn.conversation_id, _ask_direction(tree, state.subject_id), state)
-        # 只选一级分类时，不能把浏览单门课推得的二级分类升级成访客选择。
-        if primary and not secondary and not previous.selection_confirmed:
+        # 重新点选一级时即使大类相同，也要退出上一岗位及其候选课程。
+        if primary and not secondary and (decision.requested_direction or not previous.selection_confirmed):
             previous = DirectionState()
+            suggestions = ()
         guide = advance_direction(previous, tree, subject_id=primary, sub_subject_id=secondary)
         confirmed = bool(guide.state.subject_id and (primary or secondary or previous.selection_confirmed))
         state = replace(guide.state, selection_confirmed=confirmed)
@@ -469,6 +507,14 @@ class SalesChat:
             for card in cards if has_safe_course_name(card["courseName"])
         ]
         if not cards:
+            alternatives = [
+                c.name for s in tree if s.id == state.subject_id for c in s.children
+                if c.id != state.sub_subject_id and _display_names(c.name)
+            ]
+            if alternatives and _display_names(state.sub_subject_name or ""):
+                reply = _choices(f"「{state.sub_subject_name}」目前没有匹配的课程。您也可以看看同类方向：",
+                                 alternatives)
+                return ChatReply(turn.conversation_id, reply, state)
             return ChatReply(turn.conversation_id, build_recommendation_reply([]), state)
         if suggestions and not decision.course_topics:
             by_id = {card["courseId"]: card for card in cards}
@@ -481,7 +527,7 @@ class SalesChat:
                 reply = "该方向暂时没有查到符合这些条件的课程。" + CONTACT_OPTION
                 return ChatReply(turn.conversation_id, reply, state)
         summaries = [CourseSummary(card["courseName"], card.get("intro") or "") for card in cards]
-        return ChatReply(
-            turn.conversation_id, self._language.recommend(summaries),
-            replace(state, stage=GuideStage.RECOMMENDED), cards,
-        )
+        reply = self._language.recommend(summaries)
+        if decision.requested_direction and len(cards) > 1 and _display_names(state.sub_subject_name or ""):
+            reply = f"想学「{state.sub_subject_name}」，可以看看这 {len(cards)} 门课。\n{reply}"
+        return ChatReply(turn.conversation_id, reply, replace(state, stage=GuideStage.RECOMMENDED), cards)
